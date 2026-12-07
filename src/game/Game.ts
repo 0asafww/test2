@@ -695,8 +695,8 @@ export class Game {
   }
   removeCar(c: Car) {
     this.scene.remove(c.model.group);
-    c.model.group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && m.geometry && !(m.geometry as THREE.BufferGeometry & { userData: { shared?: boolean } }).userData.shared) { /* geometri paylaşımlı olabilir */ } });
-    c.model.bodyMat.dispose();
+    // araç başına üretilen materyaller serbest bırakılır (paylaşılan geometri ve beamMat değil)
+    try { c.model.bodyMat.dispose(); c.model.head.dispose(); c.model.tail.dispose(); c.model.bar?.red.dispose(); c.model.bar?.blue.dispose(); } catch { /* */ }
     const i = this.cars.indexOf(c); if (i >= 0) this.cars.splice(i, 1);
     if (this.ms.car === c) this.ms.car = null;
   }
