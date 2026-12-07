@@ -260,6 +260,19 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
   return { group, rig, legL: dummy(), legR: dummy(), armL: dummy(), armR: dummy(), guns, anim };
 }
 
+/** Araba boyası: çevre yansıması güçlendirme + ince fresnel kenar ışığı (GLSL, ek dosya yok). */
+function polishPaint(m: THREE.MeshPhysicalMaterial) {
+  m.envMapIntensity = 1.35;
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `#include <opaque_fragment>
+      float rimK = pow(1.0 - abs(dot(normalize(vNormal), normalize(-vViewPosition))), 3.0);
+      gl_FragColor.rgb += rimK * vec3(0.055, 0.075, 0.11);`,
+    );
+  };
+}
+
 // ------------------------------------------------------------------ Quaternius araçları
 const Q_CARS: Partial<Record<CarType, string[]>> = { sedan: ['c_NormalCar1', 'c_NormalCar2', 'k_sedan', 'k_hatchback_sports'], suv: ['c_SUV', 'k_suv', 'k_suv_luxury'], taxi: ['c_Taxi', 'k_taxi'], police: ['c_Cop', 'k_police_car'], sport: ['c_SportsCar', 'c_SportsCar2', 'k_sedan_sports'], ambulance: ['k_ambulance'], van: ['k_delivery_van', 'k_garbage_truck', 'k_truck'], firetruck: ['k_firetruck'] };
 function makeQCar(type: CarType, color: number): CarModel | null {
@@ -293,6 +306,7 @@ function makeQCar(type: CarType, color: number): CarModel | null {
     m.material = Array.isArray(m.material) ? m.material.map(swap) : swap(m.material);
   });
   if (!bodyMat) bodyMat = new THREE.MeshPhysicalMaterial({ color });
+  polishPaint(bodyMat);
   for (const w of wheels) {
     const front = /front/i.test(w.name);
     const spin = new THREE.Group(), steer = new THREE.Group();

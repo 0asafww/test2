@@ -30,7 +30,7 @@ function finish(parts: Part[], m?: THREE.Matrix4): THREE.BufferGeometry {
 }
 const at = (g: THREE.BufferGeometry, x: number, y: number, z: number, ry = 0) => g.applyMatrix4(mat(x, y, z, ry));
 
-export type PropKind = 'bin' | 'bench' | 'hydrant' | 'dumpster' | 'crate' | 'news' | 'rack' | 'can' | 'paper' | 'bag';
+export type PropKind = 'bin' | 'bench' | 'hydrant' | 'dumpster' | 'crate' | 'news' | 'rack' | 'can' | 'paper' | 'bag' | 'awning' | 'ac' | 'balcony';
 const cache = new Map<PropKind, THREE.BufferGeometry>();
 
 function build(k: PropKind): THREE.BufferGeometry {
@@ -77,6 +77,25 @@ function build(k: PropKind): THREE.BufferGeometry {
       P.push({ g: new THREE.SphereGeometry(0.22, 8, 6).scale(1, 0.85, 0.9).translate(0, 0.18, 0), c: 0x15181a });
       P.push({ g: new THREE.SphereGeometry(0.16, 7, 5).scale(1, 0.8, 1).translate(0.24, 0.12, 0.08), c: 0x232a30 });
       break;
+    // ---- cephe detayı: tente, klima, balkon (her biri blok başına aynı mesh'e birleşir)
+    case 'awning': {
+      P.push({ g: at(rbox(2.6, 0.07, 1.15, 0.02).rotateX(0.22), 0, 3.05, 0.45), c: 0xa83232 });
+      P.push({ g: at(rbox(2.6, 0.06, 0.08, 0.01), 0, 2.95, 1.02), c: 0x6e1f1f });
+      for (const sx of [-1, 1]) P.push({ g: at(rbox(0.05, 0.72, 0.05, 0.005), sx * 1.16, 2.5, 0.08), c: 0x4a4a50 });
+      break;
+    }
+    case 'ac': {
+      P.push({ g: at(rbox(0.72, 0.46, 0.5, 0.03), 0, 0, 0), c: 0xbfc4c8 });
+      for (let i = 0; i < 5; i++) P.push({ g: at(rbox(0.6, 0.02, 0.02, 0.004), 0, 0.08 + i * 0.075, 0.26), c: 0x3a4046 });
+      P.push({ g: at(rbox(0.6, 0.06, 0.5, 0.01), 0, -0.05, 0), c: 0x555b60 });
+      break;
+    }
+    case 'balcony': {
+      P.push({ g: at(rbox(1.8, 0.09, 0.85, 0.015), 0, 0, 0.35), c: 0xd0c8ba });
+      for (let i = -2; i <= 2; i++) P.push({ g: at(rbox(0.05, 0.75, 0.05, 0.008), i * 0.4, 0.09, 0.75), c: 0x5a6068 });
+      P.push({ g: at(rbox(1.8, 0.05, 0.06, 0.008), 0, 0.84, 0.75), c: 0x777f88 });
+      break;
+    }
   }
   return finish(P);
 }
@@ -84,11 +103,11 @@ export const propGeo = (k: PropKind) => { let g = cache.get(k); if (!g) { g = bu
 
 export const propMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.15 });
 
-export interface PropPlace { k: PropKind; x: number; z: number; ry: number; s?: number }
+export interface PropPlace { k: PropKind; x: number; z: number; ry: number; s?: number; y?: number }
 /** Bir bloğun tüm mobilyasını tek mesh olarak birleştirir. */
 export function mergeProps(list: PropPlace[]): THREE.Mesh | null {
   if (!list.length) return null;
-  const gs = list.map((p) => { const g = propGeo(p.k).clone(); const m = mat(p.x, 0, p.z, p.ry); if (p.s) m.scale(new THREE.Vector3(p.s, p.s, p.s)); g.applyMatrix4(m); return g; });
+  const gs = list.map((p) => { const g = propGeo(p.k).clone(); const m = mat(p.x, p.y ?? 0, p.z, p.ry); if (p.s) m.scale(new THREE.Vector3(p.s, p.s, p.s)); g.applyMatrix4(m); return g; });
   const geo = mergeGeometries(gs, false); if (!geo) return null;
   const me = new THREE.Mesh(geo, propMaterial); me.castShadow = true; me.receiveShadow = true; me.matrixAutoUpdate = false;
   return me;

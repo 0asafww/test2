@@ -24,7 +24,31 @@ export class Venues {
     g.scene.add(this.group);
   }
   get inside() { return this.current !== null; }
-  update(dt: number) { if (this.current === 'clothes') for (const m of this.mannequins) m.anim?.update(dt); }
+  update(dt: number) {
+    if (this.current === 'clothes') for (const m of this.mannequins) m.anim?.update(dt);
+    for (const s of this.staff) if (s.id === this.current) s.m.anim?.update(dt);
+  }
+  /** Odadaki görevli: resepsiyonist, veznedar, aşçı, kasiyer, berber, antrenör (idle animasyonlu). */
+  private staff: { id: VenueId; m: HumanModel }[] = [];
+  private spawnStaff(id: VenueId, X: number, Z: number) {
+    const spec: Partial<Record<VenueId, { file: string; at: [number, number] }>> = {
+      hospital: { file: 'w_Suit', at: [0, -6.4] },
+      bank: { file: 'm_Suit', at: [-5, -5.6] },
+      restaurant: { file: 'm_Worker', at: [-2, -7.6] },
+      market: { file: 'w_Worker', at: [5, 6.8] },
+      barber: { file: 'm_Casual', at: [-4, -4.4] },
+      gym: { file: 'm_Casual2', at: [-6.4, -4.0] },
+    };
+    const s = spec[id]; if (!s) return;
+    try {
+      const m = makeHumanQ(s.file, { skin: 0xc89870, hair: 0x1a1209 });
+      m.group.position.set(X + s.at[0], 0.04, Z + s.at[1]);
+      m.group.rotation.y = 0;
+      m.anim!.play('idle', 1); m.anim!.update(0.05);
+      this.group.add(m.group);
+      this.staff.push({ id, m });
+    } catch { /* model yoksa mekan boş kalsın */ }
+  }
 
   enter(id: VenueId) {
     const g = this.g, V = VENUES[id]; this.ret = { x: g.player.x, z: g.player.z };
@@ -170,6 +194,7 @@ export class Venues {
         if (it.solid) solid(it.x - 0.6, it.x + 0.6, it.z - 0.6, it.z + 0.6, it.h);
       }
       this.addSpots(id, X, Z);
+      this.spawnStaff(id, X, Z);
       exitSpot(id + '_exit');
       return;
     }

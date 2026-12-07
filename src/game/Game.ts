@@ -61,6 +61,8 @@ const GradeShader = {
 };
 
 const CAR_COLORS = [0xd01830, 0x1a6fd8, 0xf2f2f2, 0x161616, 0xf0b020, 0x20a870, 0xa040d0, 0xe8e8ec, 0xff6a2a, 0x6a7a8a, 0xff4fa0, 0x2ad0d8];
+// Kamera sıcak yolunda yeniden kullanılan vektörler (dönüşte GC baskısını azaltır)
+const _camF = new THREE.Vector3(), _camR = new THREE.Vector3(), _camDv = new THREE.Vector3(), _camLook = new THREE.Vector3(), _camPivot = new THREE.Vector3(), _camDesired = new THREE.Vector3();
 const HAIRC = [0x1a1209, 0x6b4423, 0xd9b26a, 0xb8b8c0, 0x8a2be2, 0xd24a2a];
 const HAIRN = ['siyah', 'kahve', 'sarı', 'gri', 'mor', 'kızıl'];
 const PLACE_LABEL: Record<string, string> = {
@@ -200,6 +202,8 @@ export class Game {
   // kamera
   camYaw = -Math.PI / 2; camPitch = -0.12; camKick = 0; shake = 0; camMode = 0; mouseIdle = 0;
   private camPos = new THREE.Vector3();
+  private worldTarget = new THREE.Vector3();
+  private introT = 0;
   private cineA = Math.PI / 2;
   private cineFocus = new THREE.Vector3();
   private raf = 0;
@@ -507,6 +511,7 @@ export class Game {
     this.mode = 'playing'; this.paused = false;
     this.hour = 17.6; this.world.setHour(this.hour);
     this.camYaw = -Math.PI / 2; this.camPitch = -0.1;
+    this.introT = 1.6; // açılış: yüksekten oyuncuya inen kamera + siyahtan geçiş
     this.startMission(0);
     this.requestLock();
     this.hud.mode = 'playing';
@@ -663,7 +668,7 @@ export class Game {
       mode: 'loading', hp: 100, armor: 0, money: 0, stars: 0, starsFlash: false,
       weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, radio: STATIONS[0],
       clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
-      prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '',
+      prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '', intro: 0,
       shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: { open: false, incidents: [], msgs: [], people: [], places: [] }, map: false, gps: null, mini: null,
       gfx: { preset: 'high', auto: true, scale: 1, shadows: 2, bloom: true },
     };
@@ -911,6 +916,7 @@ export class Game {
     if (this.shadowFrame === 0) this.renderer.shadowMap.needsUpdate = true;
     this.perfTick(dt);
     this.clockT += dt;
+    this.introT = Math.max(0, this.introT - dt);
     if (this.mode === 'playing' && !this.paused) {
       this.acc += dt * this.slow;
       let n = 0;
@@ -931,7 +937,7 @@ export class Game {
     this.updateCamera(dt);
     this.updateLights(dt);
     this.updateBeams();
-    this.world.update(dt, this.clockT, this.camera, new THREE.Vector3(this.pl.x, 0, this.pl.z));
+    this.world.update(dt, this.clockT, this.camera, this.worldTarget.set(this.pl.x, 0, this.pl.z));
     // post
     this.weather.update(dt);
     this.grade.uniforms.time.value = this.clockT;
@@ -944,8 +950,10 @@ export class Game {
     this.hudT += dt;
     if (this.hudT > 0.09) { this.hudT = 0; this.emitHud(); }
     this.updateGps(dt);
-    if (this.mode === 'playing') this.drawMinimap();
+    this.mmT += dt;
+    if (this.mode === 'playing' && this.mmT > 0.12) { this.mmT = 0; this.drawMinimap(); }
   }
+  private mmT = 0;
   clockT = 0;
 
   private speedFx() {
@@ -1924,6 +1932,20 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- polis & arananlar
+  private lastSeen = { x: 0, z: 0 };
+  private roadblockT = 0;
+  /** 3+ yıldızda oyuncunun ilerlediği yönde, ilerideki kavşağa park etmiş barikat aracı. */
+  private spawnRoadblock() {
+    const v = this.targetVel;
+    const sp = Math.hypot(v.x, v.z);
+    const fx = sp > 0.5 ? v.x / sp : Math.sin(this.camYaw), fz = sp > 0.5 ? v.z / sp : Math.cos(this.camYaw);
+    const [sx, sz] = ROADS.snap(this.targetPos.x + fx * 65, this.targetPos.z + fz * 65);
+    const yaw = Math.atan2(fx, fz) + Math.PI / 2;
+    const c = this.spawnCar('police', 0x15151a, sx, sz, yaw, 'none', 'idle', true);
+    c.hand = true; c.brake = 1; c.throttle = 0; c.accel = 0;
+    this.toast('Önünde yol kesme: polis barikatı!');
+    this.phoneAddMsg('Polis', 'Takipteki araç için yol kesme kuruldu.');
+  }
   addWanted(n: number) {
     if (n > this.stars) {
       this.stars = Math.min(5, n);
@@ -1978,7 +2000,11 @@ export class Game {
           { const dd = Math.hypot(p.x - pl.x, p.z - pl.z); if (dd < 25 || (dd < 70 && !lineBlocked(this.col, p.x, p.z, pl.x, pl.z, 0.8))) seen = true; }
         }
       }
-      if (seen) this.unseenT = 0; else this.unseenT += dt;
+      if (seen) { this.unseenT = 0; this.lastSeen.x = this.targetPos.x; this.lastSeen.z = this.targetPos.z; }
+      else this.unseenT += dt;
+      // Görüş kaybolunca polis son görülen noktayı araştırır; 3+ yıldızda öne barikat kurulur.
+      this.roadblockT -= dt;
+      if (this.stars >= 3 && this.unseenT > 1.5 && this.roadblockT <= 0) { this.roadblockT = 16; this.spawnRoadblock(); }
       if (this.unseenT > 9) {
         this.unseenT = 0; this.stars--;
         if (this.stars <= 0) { this.stars = 0; this.toast('Polisten kurtuldun!'); }
@@ -2243,7 +2269,7 @@ export class Game {
     const k = this.keys;
     if (dlg) {
       const f = this.dialog.focus ? this.dialog.focus() : [pl.x, pl.z];
-      this.cineFocus.lerp(new THREE.Vector3(f[0], pl.y + 1.4, f[1]), Math.min(1, 3 * dt));
+      this.cineFocus.lerp(_camLook.set(f[0], pl.y + 1.4, f[1]), Math.min(1, 3 * dt));
       this.cineA += dt * 0.1;
       const r = 4.6, desired = new THREE.Vector3(this.cineFocus.x + Math.sin(this.cineA) * r, this.cineFocus.y + 0.4 + Math.sin(this.cineA * 0.7) * 0.4, this.cineFocus.z + Math.cos(this.cineA) * r);
       if (this.cam0) { this.cam0.lerp(desired, Math.min(1, 2.5 * dt)); } else this.cam0 = desired.clone();
@@ -2276,7 +2302,7 @@ export class Game {
         this.camPitch = damp(this.camPitch, -0.16, 2, dt);
       }
       yaw = this.camYaw;
-      pivot = new THREE.Vector3(car.x, car.y + 1.3, car.z);
+      pivot = _camPivot.set(car.x, car.y + 1.3, car.z);
       dist = (this.camMode === 1 ? 5.6 : 7.6) + Math.min(speed, 55) * 0.05;
       fov = 62 + Math.min(speed, 60) * 0.32;
       if (this.camMode === 2) {
@@ -2284,15 +2310,15 @@ export class Game {
         yaw = car.yaw + (this.camYaw - car.yaw) * 0.0; this.camYaw = damp(this.camYaw, car.yaw, 4, dt);
       }
     } else {
-      pivot = new THREE.Vector3(pl.x, pl.y + (this.swimming ? 1.9 : 1.75), pl.z);
+      pivot = _camPivot.set(pl.x, pl.y + (this.swimming ? 1.9 : 1.75), pl.z);
       dist = pl.aiming ? 2.4 : 4.6; shoulder = pl.aiming ? 0.85 : 0.55;
       fov = pl.aiming ? 48 : 62;
     }
-    const F = new THREE.Vector3(Math.sin(yaw) * Math.cos(cp), Math.sin(cp), Math.cos(yaw) * Math.cos(cp));
-    const R = new THREE.Vector3(-Math.cos(yaw), 0, Math.sin(yaw));
-    const desired = pivot.clone().addScaledVector(F, -dist).addScaledVector(R, shoulder);
+    const F = _camF.set(Math.sin(yaw) * Math.cos(cp), Math.sin(cp), Math.cos(yaw) * Math.cos(cp));
+    const R = _camR.set(-Math.cos(yaw), 0, Math.sin(yaw));
+    const desired = _camDesired.copy(pivot).addScaledVector(F, -dist).addScaledVector(R, shoulder);
     // çarpışma
-    const dv = desired.clone().sub(pivot);
+    const dv = _camDv.copy(desired).sub(pivot);
     const len = dv.length();
     if (len > 0.1) {
       dv.divideScalar(len);
@@ -2300,6 +2326,10 @@ export class Game {
       if (tHit < len + 0.4) desired.copy(pivot).addScaledVector(dv, Math.max(1.0, tHit - 0.4));
     }
     desired.y = Math.max(desired.y, 0.5 + groundHeight(desired.x, desired.z), WATER_Y + 0.55);
+    if (this.introT > 0) {
+      const k = clamp(1 - this.introT / 1.6, 0, 1), e = k * k * (3 - 2 * k);
+      desired.set(this.pl.x + 55 * (1 - e), desired.y + 26 * (1 - e), this.pl.z + 55 * (1 - e));
+    }
     if (car) this.camPos.lerp(desired, Math.min(1, 14 * dt)); else this.camPos.lerp(desired, Math.min(1, 24 * dt));
     if (this.camMode === 2 && car) this.camPos.copy(desired);
     cam.position.copy(this.camPos);
@@ -2307,7 +2337,7 @@ export class Game {
       const s = this.shake * this.shake * 0.35;
       cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; cam.position.z += (Math.random() - 0.5) * s;
     }
-    const look = pivot.clone().addScaledVector(R, shoulder).addScaledVector(F, 30);
+    const look = _camLook.copy(pivot).addScaledVector(R, shoulder).addScaledVector(F, 30);
     cam.lookAt(look);
     if (cam.aspect < 1) fov *= 1 + Math.min(0.55, (1 - cam.aspect) * 0.9); // dikey ekranda görüş alanını genişlet
     cam.fov = damp(cam.fov, Math.min(fov, 100), 6, dt); cam.updateProjectionMatrix();
@@ -2416,6 +2446,7 @@ export class Game {
     h.clock = this.clock();
     h.subtitle = this.subtitle;
     h.cine = this.dialog.active && this.dialog.blocking && this.mode === 'playing';
+    h.intro = this.introT / 1.6;
     h.banner = this.banner ? { title: this.banner.title, sub: this.banner.sub, kind: this.banner.kind } : null;
     h.toasts = this.toasts.map((t) => ({ id: t.id, text: t.text }));
     h.area = this.lastArea; h.areaKey = this.areaKey;

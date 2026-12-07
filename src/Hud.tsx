@@ -78,11 +78,11 @@ export function Menu({ onStart, onContinue, hasSave, ready, game, h }: { onStart
         <div className="text-4xl leading-none text-white md:text-6xl" style={{ fontFamily: FONT, letterSpacing: '0.06em', textShadow: '0 0 24px rgba(255,70,170,0.7)' }}>NEON <span style={{ color: '#ff5fb0' }}>COAST</span></div>
         <div className="mt-1 text-[11px] tracking-[0.4em] text-cyan-300 md:text-sm" style={{ fontFamily: BODY, fontWeight: 700 }}>BÖLÜM I · GÜN BATIMI</div>
       </div>
-      <nav className="absolute left-6 top-1/2 -translate-y-[40%] md:left-14" style={{ fontFamily: FONT }}>
+      <nav className="absolute left-6 top-1/2 -translate-y-[40%] rounded-2xl border border-white/10 bg-black/25 p-4 backdrop-blur-sm md:left-14" style={{ fontFamily: FONT }}>
         {items.map((it, i) => (
           <button key={it.id} disabled={it.off} onMouseEnter={() => !it.off && setSel(i)} onClick={() => { setSel(i); act(it); }}
             className="relative block py-1 text-left text-4xl tracking-wide transition md:text-5xl"
-            style={{ color: it.off ? 'rgba(255,255,255,0.3)' : '#fff', textShadow: '0 2px 8px rgba(0,0,0,0.7)', paddingLeft: 28, minHeight: 44 }}>
+            style={{ color: it.off ? 'rgba(255,255,255,0.3)' : '#fff', textShadow: '0 2px 8px rgba(0,0,0,0.7)', paddingLeft: 28, minHeight: 44, background: sel === i && !it.off ? 'rgba(255,255,255,0.10)' : 'transparent', borderRadius: 10 }}>
             {sel === i && !it.off && <span className="absolute left-0 top-1/2 -translate-y-1/2 text-3xl text-orange-300">›</span>}
             <span style={{ borderBottom: sel === i && !it.off ? '2px solid #ffb35c' : '2px solid transparent', paddingBottom: 2 }}>{it.label}</span>
           </button>
@@ -93,7 +93,7 @@ export function Menu({ onStart, onContinue, hasSave, ready, game, h }: { onStart
       <div className="absolute bottom-10 left-6 hidden items-center gap-5 text-sm text-white/85 md:left-14 md:flex" style={{ fontFamily: BODY, fontWeight: 600 }}>
         {[['W/S', 'GEZİN'], ['ENTER', 'SEÇ'], ['ESC', 'GERİ']].map(([k, v]) => (<span key={k} className="flex items-center gap-2"><span className="rounded border border-white/50 px-1.5 text-xs">{k}</span>{v}</span>))}
       </div>
-      <div className="absolute bottom-3 left-6 text-[11px] tracking-wider text-white/60 md:left-14" style={{ fontFamily: BODY }}>v0.3 · ERKEN ERİŞİM SÜRÜMÜ</div>
+      <div className="absolute bottom-3 left-6 text-[11px] tracking-wider text-white/60 md:left-14" style={{ fontFamily: BODY }}>v0.4 · ERKEN ERİŞİM SÜRÜMÜ</div>
       <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
       {panel && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/60 p-4" onClick={() => setPanel(null)}>
@@ -134,6 +134,7 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: React.RefObject<HTML
   return (
     <div className="pointer-events-none absolute inset-0 z-20 select-none" style={{ fontFamily: BODY, opacity: hide ? 0 : 1 }}>
       {h.perf && <div className="absolute left-1/2 top-1 -translate-x-1/2 rounded bg-black/70 px-3 py-1 font-mono text-xs text-lime-300">{h.perf}</div>}
+      {h.intro > 0 && <div className="absolute inset-0 bg-black" style={{ opacity: h.intro }} />}
       {h.swimming && !h.cine && <div className="absolute left-1/2 top-[56%] -translate-x-1/2 text-xl tracking-widest text-cyan-200" style={{ fontFamily: FONT }}>🏊 YÜZÜYORSUN</div>}
       {h.boss && !h.cine && (
         <div className="absolute left-1/2 top-4 w-[min(520px,70vw)] -translate-x-1/2">

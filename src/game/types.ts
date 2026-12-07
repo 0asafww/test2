@@ -67,7 +67,7 @@ export interface HudState {
   banner: { title: string; sub: string; kind: 'pass' | 'fail' | 'info' } | null;
   toasts: { id: number; text: string }[]; area: string; areaKey: number;
   prompt: string; aiming: boolean; armed: boolean; hit: boolean; hurt: number; speedFx: number; muted: boolean; night: number;
-  wasted: boolean; progress: string;
+  wasted: boolean; progress: string; intro: number;
   shop: ShopState | null; boss: { name: string; hp: number } | null; swimming: boolean; arrest: number; busted: boolean;
   hasSave: boolean; packages: string; side: string;
   map: boolean; gps: { dist: number; eta: number; wp: boolean } | null;

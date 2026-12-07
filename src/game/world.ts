@@ -175,6 +175,8 @@ export class World {
     scene.add(this.hemi);
 
     // Okyanus
+    // Okyanus: çok katmanlı dalga normalleri, derinliğe göre renk/şeffaflık,
+    // kıyıda iki bant köpük, geniş parıltı + ince pırıltı, ufuk sisine yumuşak geçiş.
     this.waterMat = new THREE.ShaderMaterial({
       fog: false, transparent: true,
       uniforms: {
@@ -185,27 +187,45 @@ export class World {
       vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
       fragmentShader: `
         varying vec3 vW; uniform float uTime,uNight; uniform vec3 uDeep,uShallow,uSkyTop,uSkyHor,uSunDir,uSunCol,uFog;
+        float wave(vec2 p, vec2 d, float k, float sp){ return dot(p,d)*k+uTime*sp; }
         void main(){
-          vec2 p=vW.xz; vec2 g=vec2(0.0); float fd0=length(cameraPosition-vW);
-          vec2 d1=normalize(vec2(1.0,0.6)),d2=normalize(vec2(-0.7,1.0)),d3=normalize(vec2(0.3,-1.0)),d4=normalize(vec2(-1.0,-0.2));
-          g+=d1*cos(dot(p,d1)*0.30+uTime*1.1)*0.045; g+=d2*cos(dot(p,d2)*0.55+uTime*1.5)*0.035;
-          g+=d3*cos(dot(p,d3)*1.30+uTime*2.1)*0.05*(1.0-smoothstep(25.0,140.0,fd0)); g+=d4*cos(dot(p,d4)*2.60+uTime*2.9)*0.03*(1.0-smoothstep(12.0,70.0,fd0));
-          g*=mix(1.0,0.06,smoothstep(40.0,260.0,fd0));
+          vec2 p=vW.xz;
+          float camd=length(cameraPosition-vW);
+          // Yönleri farklı ana dalgalar + yüksek frekanslı ince dalgalar
+          vec2 g=vec2(0.0);
+          float fade=1.0-smoothstep(40.0,320.0,camd);
+          g+=vec2(0.91,0.41)*cos(wave(p,vec2(0.91,0.41),0.22,1.0))*0.055;
+          g+=vec2(-0.55,0.83)*cos(wave(p,vec2(-0.55,0.83),0.37,1.35))*0.04;
+          g+=vec2(0.28,-0.96)*cos(wave(p,vec2(0.28,-0.96),0.83,2.1))*0.03*(1.0-smoothstep(25.0,140.0,camd));
+          g+=vec2(-0.72,-0.69)*cos(wave(p,vec2(-0.72,-0.69),1.45,2.6))*0.018*(1.0-smoothstep(12.0,70.0,camd));
+          g+=vec2(0.83,0.55)*cos(wave(p,vec2(0.83,0.55),2.7,3.4))*0.009*(1.0-smoothstep(6.0,36.0,camd));
+          g*=mix(1.0,0.08,smoothstep(40.0,260.0,camd));
           vec3 n=normalize(vec3(-g.x,1.0,-g.y));
           vec3 V=normalize(cameraPosition-vW);
-          float fr=pow(1.0-max(dot(n,V),0.0),4.0);
           vec3 R=reflect(-V,n);
-          vec3 refl=mix(uSkyHor,uSkyTop,clamp(R.y,0.0,1.0));
+          float fres=pow(1.0-max(dot(n,V),0.0),4.0);
+          // Kıyıdaki dikdörtgen kara mesafesi (physics.ts SHORE ile aynı)
           vec2 q=abs(vW.xz-vec2(-2.5,0.0))-vec2(382.5,360.0); float dist=max(q.x,q.y);
-          vec3 col=mix(uDeep,uShallow*(0.4+0.6*(1.0-uNight)),smoothstep(60.0,0.0,dist)*0.8);
-          col=mix(col,refl,0.12+0.88*fr);
-          vec3 H=normalize(uSunDir+V); float sp=pow(max(dot(n,H),0.0),400.0)*3.0+pow(max(dot(n,H),0.0),50.0)*0.25;
-          col+=uSunCol*sp*step(0.0,uSunDir.y+0.05);
-          float wave=0.5+0.5*sin(dist*0.9-uTime*1.4+sin(p.y*0.06)*3.0);
-          float foam=smoothstep(16.0,9.2,dist)*(0.35+0.65*wave)*smoothstep(8.5,9.6,dist);
-          col=mix(col,vec3(0.92,0.97,1.0)*(0.3+0.7*(1.0-uNight)),clamp(foam*0.85,0.0,0.9));
-          float fd=length(cameraPosition-vW); col=mix(col,uFog,smoothstep(60.0,1100.0,fd));
-          float al=mix(0.5,1.0,smoothstep(9.0,38.0,dist));
+          vec3 shallow=mix(uShallow*(0.4+0.6*(1.0-uNight)),uDeep,smoothstep(0.0,70.0,dist));
+          vec3 col=mix(shallow,uDeep,smoothstep(10.0,120.0,dist));
+          vec3 refl=mix(uSkyHor,uSkyTop,clamp(R.y,0.0,1.0));
+          col=mix(col,refl,0.10+0.90*fres);
+          // Güneş: geniş parıltı + dar spesüler + su yüzeyi pırıltısı
+          vec3 H=normalize(uSunDir+V);
+          float ndh=max(dot(n,H),0.0);
+          float wide=pow(ndh,40.0)*0.55;
+          float tight=pow(ndh,600.0)*3.4;
+          float twinkle=pow(max(0.0,sin(p.x*7.0+p.y*5.0+uTime*2.3)+sin(p.x*13.0-p.y*11.0-uTime*1.7)),16.0)*0.05;
+          col+=uSunCol*(wide+tight+twinkle*ndh)*step(0.0,uSunDir.y+0.05);
+          // Kıyı köpüğü: iki hareketli bant + kum üzerindeki ince köpük
+          float w1=0.5+0.5*sin(dist*1.1-uTime*1.5+sin(p.y*0.07)*3.0);
+          float w2=0.5+0.5*sin(dist*0.42+uTime*0.6+2.0);
+          float foam=smoothstep(11.0,6.2,dist)*(0.45+0.55*w1)*smoothstep(1.0,4.0,dist);
+          foam+=smoothstep(3.4,0.3,dist)*w2*0.55;
+          foam*=0.55+0.45*sin(p.x*0.8+p.y*0.5+uTime*0.4);
+          col=mix(col,vec3(0.9,0.96,1.0)*(0.32+0.68*(1.0-uNight)),clamp(foam,0.0,0.9));
+          float al=mix(0.42,1.0,smoothstep(3.0,34.0,dist));
+          col=mix(col,uFog,smoothstep(90.0,1100.0,camd));
           gl_FragColor=vec4(col,al);
         }`,
     });
@@ -256,7 +276,17 @@ export class World {
       const tg = new THREE.BufferGeometry();
       tg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); tg.setAttribute('color', new THREE.BufferAttribute(cl, 3)); tg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       tg.setIndex(idx); tg.computeVertexNormals();
-      const ground = new THREE.Mesh(tg, new THREE.MeshStandardMaterial({ map: sand, vertexColors: true, roughness: 1 }));
+      const grain = canvasTex(256, 256, (g) => {
+        g.fillStyle = '#808080'; g.fillRect(0, 0, 256, 256);
+        for (let i = 0; i < 14000; i++) {
+          const v = Math.floor(96 + Math.random() * 64);
+          g.fillStyle = `rgb(${v},${v},${v})`;
+          g.fillRect(Math.floor(Math.random() * 256), Math.floor(Math.random() * 256), 1, 1);
+        }
+      });
+      grain.wrapS = grain.wrapT = THREE.RepeatWrapping;
+      const groundMat = new THREE.MeshStandardMaterial({ map: sand, vertexColors: true, roughness: 0.95, bumpMap: grain, bumpScale: 0.05 });
+      const ground = new THREE.Mesh(tg, groundMat);
       ground.receiveShadow = true;
       this.scene.add(ground);
     }
@@ -460,11 +490,25 @@ export class World {
       const grpHi = new THREE.Group(), grpLo = new THREE.Group(); grp.add(grpHi, grpLo); grp.userData.hi = grpHi; grp.userData.lo = grpLo;
       this.kitInstances('Floor_4x4', fm, { parent: grp });
       const byN: THREE.Matrix4[][] = [[], [], []]; const cols: THREE.Color[][] = [[], [], []];
+      const facades: PropPlace[] = [];
       for (const p of places) {
         byN[p.n].push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, 0, p.z), new THREE.Quaternion().setFromAxisAngle(up, p.rot), new THREE.Vector3(1, 1, 1)));
         const k = (svc ? svc.tint : 0.85 + rnd() * 0.3);
         cols[p.n].push(new THREE.Color(k, k * (0.97 + rnd() * 0.06), k));
         col.addBox({ minX: p.box.minX, maxX: p.box.maxX, minZ: p.box.minZ, maxZ: p.box.maxZ, h: boxes[p.n].max.y });
+        // Cephe: giriş tentesi + kat arası klima/balkon. Blok başına tek mesh'te birleşir.
+        {
+          const H = boxes[p.n].max.y;
+          const side = rotOf.indexOf(p.rot);
+          const fx = side === 0 ? p.box.maxX + 0.22 : side === 1 ? p.box.minX - 0.22 : (p.box.minX + p.box.maxX) / 2;
+          const fz = side === 2 ? p.box.maxZ + 0.22 : side === 3 ? p.box.minZ - 0.22 : (p.box.minZ + p.box.maxZ) / 2;
+          const ry = side === 0 ? Math.PI / 2 : side === 1 ? -Math.PI / 2 : side === 2 ? 0 : Math.PI;
+          if (svc || rnd() < 0.45) facades.push({ k: 'awning', x: fx, z: fz, ry });
+          for (let lev = 4.6; lev < H - 1.2; lev += 3.2) {
+            if (rnd() < 0.55) facades.push({ k: 'ac', x: fx + (side < 2 ? 0 : 2.6), z: fz + (side < 2 ? 2.6 : 0), y: lev, ry });
+            if (rnd() < 0.5) facades.push({ k: 'balcony', x: fx, z: fz, y: lev, ry });
+          }
+        }
         if (!svc && rnd() < 0.3) {
           const side = rotOf.indexOf(p.rot);
           const wx = side === 0 ? p.box.maxX + 0.12 : side === 1 ? p.box.minX - 0.12 : (p.box.minX + p.box.maxX) / 2;
@@ -502,6 +546,7 @@ export class World {
           }
         }
         const sp = mergeProps(list); if (sp) grpHi.add(sp);
+        const fd = mergeProps(facades); if (fd) grpHi.add(fd);
       }
       this.scene.add(grp); blocks.push(grp);
       if (svc) {
