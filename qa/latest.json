@@ -1,14 +1,35 @@
 {
- "bootMs": 1995,
+ "bootMs": 1740,
  "profiles": {
   "low": {
-   "calls": 376,
-   "trisK": 1229,
-   "meshes": 4593,
+   "calls": 374,
+   "trisK": 1230,
+   "meshes": 4629,
    "instanced": 1578,
-   "skinned": 358,
-   "npc": 22,
-   "cars": 10,
+   "skinned": 353,
+   "npc": 21,
+   "cars": 13,
+   "updateP95": 0,
+   "sound": {
+    "active": 13,
+    "byCat": {
+     "gun": 11,
+     "ui": 2
+    },
+    "dropped": 0,
+    "stolen": 4,
+    "indoor": false
+   },
+   "perf": ""
+  },
+  "medium": {
+   "calls": 721,
+   "trisK": 3760,
+   "meshes": 4629,
+   "instanced": 1578,
+   "skinned": 353,
+   "npc": 21,
+   "cars": 13,
    "updateP95": 0,
    "sound": {
     "active": 1,
@@ -16,27 +37,7 @@
      "ui": 1
     },
     "dropped": 0,
-    "stolen": 0,
-    "indoor": false
-   },
-   "perf": ""
-  },
-  "medium": {
-   "calls": 722,
-   "trisK": 3816,
-   "meshes": 4593,
-   "instanced": 1578,
-   "skinned": 358,
-   "npc": 22,
-   "cars": 10,
-   "updateP95": 0,
-   "sound": {
-    "active": 2,
-    "byCat": {
-     "ui": 2
-    },
-    "dropped": 0,
-    "stolen": 0,
+    "stolen": 4,
     "indoor": false
    },
    "perf": ""
@@ -44,13 +45,13 @@
  },
  "errors": [],
  "cheap": {
-  "calls": 492,
-  "trisK": 1110,
-  "meshes": 4604,
+  "calls": 515,
+  "trisK": 1115,
+  "meshes": 4608,
   "instanced": 1578,
-  "skinned": 358,
-  "npc": 22,
-  "cars": 11,
+  "skinned": 343,
+  "npc": 20,
+  "cars": 13,
   "updateP95": 0,
   "sound": {
    "active": 1,
@@ -64,13 +65,13 @@
   "perf": ""
  },
  "cheapShadows": {
-  "calls": 535,
-  "trisK": 2232,
-  "meshes": 4604,
+  "calls": 537,
+  "trisK": 2239,
+  "meshes": 4608,
   "instanced": 1578,
-  "skinned": 358,
-  "npc": 22,
-  "cars": 11,
+  "skinned": 343,
+  "npc": 20,
+  "cars": 13,
   "updateP95": 0,
   "sound": {
    "active": 2,
@@ -83,12 +84,22 @@
   },
   "perf": ""
  },
+ "soundStress": {
+  "active": 13,
+  "byCat": {
+   "ui": 2,
+   "gun": 11
+  },
+  "dropped": 0,
+  "stolen": 4,
+  "indoor": false
+ },
  "indoor": {
-  "calls": 238,
-  "trisK": 1206,
-  "meshes": 4422,
+  "calls": 172,
+  "trisK": 1079,
+  "meshes": 4428,
   "instanced": 1578,
-  "skinned": 300,
+  "skinned": 298,
   "npc": 16,
   "cars": 6,
   "updateP95": 0,
@@ -98,7 +109,7 @@
     "ui": 1
    },
    "dropped": 0,
-   "stolen": 0,
+   "stolen": 4,
    "indoor": true
   },
   "perf": ""
