@@ -4,6 +4,7 @@
 // Kullanım: node qa/perf.cjs http://127.0.0.1:4173 qa/latest.json
 // Üretilen görüntüler: day, night, snow, sea, car, ped (yakın), ped_full (tam boy), barber, home.
 // `profiles.*.skin.reasons` iskelet birleştirmenin neden reddedildiğini sayar (merged 0 ise bak).
+// `walk` dizisi: 12 sn yürüyüşte 0,5 s'de bir çağrı/üçgen/geometri/doku/bellek (sızıntı kontrolü).
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');

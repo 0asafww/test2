@@ -497,7 +497,8 @@ export class World {
       }
       const grp = new THREE.Group(); grp.userData.c = [bx, bz];
       const grpHi = new THREE.Group(), grpLo = new THREE.Group(); grp.add(grpHi, grpLo); grp.userData.hi = grpHi; grp.userData.lo = grpLo;
-      this.kitInstances('Floor_4x4', fm, { parent: grp });
+      // zemin ve binalar global örneklemeye toplanır (blok başına mesh yok)
+      for (const m of fm) this.floorMats.push(m);
       const byN: THREE.Matrix4[][] = [[], [], []]; const cols: THREE.Color[][] = [[], [], []];
       const facades: PropPlace[] = [];
       for (const p of places) {
@@ -525,7 +526,11 @@ export class World {
           signs.push({ x: wx, z: wz, y: 6.4, face: side, text: SIGNS[Math.floor(rnd() * SIGNS.length)], color: SCOL[Math.floor(rnd() * SCOL.length)], w: Math.min(8, p.w - 4) });
         }
       }
-      for (let n = 0; n < 3; n++) if (byN[n].length) { this.kitInstances(NAMES[n], byN[n], { cast: true, colors: cols[n], parent: grpHi }); }
+      for (let n = 0; n < 3; n++) {
+        const e = this.cityMats.get(NAMES[n]) ?? { mats: [], cols: [] };
+        for (let i = 0; i < byN[n].length; i++) { e.mats.push(byN[n][i]); e.cols.push(cols[n][i]); }
+        this.cityMats.set(NAMES[n], e);
+      }
       // Uzak LOD kopyası KALDIRILDI: her blok için geometriyi ikinci kez üretiyordu (~yüz MB).
       // Uzakta da aynı örnekli (instanced) hi grubu gösterilir; blok görünürlüğü mesafeyle kapanır.
       this.kitMerged([], [], [], grpLo);
@@ -564,12 +569,13 @@ export class World {
             }
           }
         }
-        const sp = mergeProps(list); if (sp) grpHi.add(sp);
+        // sokak mobilyası ve cephe detayı global listeye gider: tüm şehir TEK mesh
+        for (const q of list) this.propAll.push(q);
         // çöp yerleri toplanır, tek seferde örneklenir (blok başına mesh yok → çizim çağrısı patlamaz)
         for (const lp of litterPlaces) if (this.litterAll.length < 420) this.litterAll.push(lp);
-        const fd = mergeProps(facades); if (fd) grpHi.add(fd);
+        for (const q of facades) this.propAll.push(q);
       }
-      this.scene.add(grp); blocks.push(grp);
+      blocks.push(grp);
       if (svc) {
         const p = places[0];
         signs.push({ x: (p.box.minX + p.box.maxX) / 2 - 0.6, z: p.box.maxZ + 0.14, y: 9, face: 2, text: svc.text, color: svc.sc, w: 14 });
@@ -577,6 +583,12 @@ export class World {
       }
     }
     this.cityBlocks = blocks;
+    // TÜM şehir tek seferde örneklenir: parça başına bir InstancedMesh (≈10 çağrı),
+    // sokak mobilyası tek birleşik mesh. Önce blok başına ~12 mesh vardı (~800 çağrı).
+    for (const [name, e] of this.cityMats) this.kitInstances(name, e.mats, { cast: true, colors: e.cols });
+    if (this.floorMats.length) this.kitInstances('Floor_4x4', this.floorMats);
+    if (this.propAll.length) { const sp = mergeProps(this.propAll); if (sp) this.scene.add(sp); }
+    this.cityMats.clear(); this.propAll.length = 0; this.floorMats.length = 0;
     // blok zeminleri tek InstancedMesh (Floor_4x4)
 
     // Sahil moteli (güvenli ev): Building_Small_1, cephe doğuya
@@ -764,6 +776,10 @@ export class World {
   }
 
   private litterAll: [number, number, number, number, number][] = [];
+  // Şehir tek seferde örneklenir: blok başına mesh yerine parça başına TEK InstancedMesh.
+  private cityMats = new Map<string, { mats: THREE.Matrix4[]; cols: THREE.Color[] }>();
+  private floorMats: THREE.Matrix4[] = [];
+  private propAll: PropPlace[] = [];
   /** Tüm çöp tek seferde, model başına tek örnekli mesh (≤6 çizim çağrısı). */
   private buildLitter() {
     if (!glbReady() || !this.litterAll.length) return;
