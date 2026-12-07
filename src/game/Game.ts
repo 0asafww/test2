@@ -12,7 +12,7 @@ import {
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
-import { makeHumanQ, glbReady } from './glbmodels';
+import { makeHumanQ, glbReady, setShadow, skinMergeInfo } from './glbmodels';
 import { Particles, Tracers, softTexture } from './fx';
 import { stepCar, carVsCar, rayCar, circlesOf, nearestNode, pickNext } from './vehicles';
 import { stepPed, nearestSide, pickPedNext, civReact, hearGun } from './peds';
@@ -377,6 +377,7 @@ export class Game {
   private respawnT = 0; private slow = 1;
   private lastCrash = 0;
   private shadowFrame = 0;
+  private shadowCullT = 0;
   private updAcc = 0; private updN = 0; private updWin: number[] = [];
   private updP95 = 0;
   private gotShotgun = false;
@@ -911,8 +912,8 @@ export class Game {
   // ---------------------------------------------------------------- ana döngü
   private frame(dt: number) {
     this.renderer.info.reset();
-    // gölge haritası her 2. karede bir güncellenir (çağrı/üçgen yarıya iner)
-    this.shadowFrame = (this.shadowFrame + 1) & 1;
+    // gölge haritası her 3. karede bir güncellenir (çağrı/üçgen üçte bire iner)
+    this.shadowFrame = (this.shadowFrame + 1) % 3;
     if (this.shadowFrame === 0) this.renderer.shadowMap.needsUpdate = true;
     this.perfTick(dt);
     this.clockT += dt;
@@ -1307,6 +1308,8 @@ export class Game {
   readonly roads = ROADS;
   fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter;
   gpsInfo() { return this.gpsRoute ? this.gpsRoute.length : 0; }
+  /** QA: iskeletli gövde birleştirme sayıları (kaç model, kaç parça, kaç başarısız). */
+  skinInfo() { return skinMergeInfo(); }
   private saveN = 0;
   private snapshot(): SaveData {
     const pl = this.pl;
@@ -2150,6 +2153,13 @@ export class Game {
 
   private updateSpawns(dt: number) {
     const pl = this.pl;
+    // Gölge atanlar mesafeyle sınırlı: uzak ped/araçlar gölge geçişinden çıkar (0.25 s'de bir).
+    this.shadowCullT -= dt;
+    if (this.shadowCullT <= 0) {
+      this.shadowCullT = 0.25;
+      for (const c of this.cars) setShadow(c.model.group, !c.dead && Math.hypot(c.x - pl.x, c.z - pl.z) < 70);
+      for (const p of this.peds) setShadow(p.model.group, p.state !== 'dead' && Math.hypot(p.x - pl.x, p.z - pl.z) < 40);
+    }
     this.spawnT -= dt; this.pedSpawnT -= dt;
     const normal = this.cars.filter((c) => !c.keep && !c.police);
     if (this.spawnT <= 0 && normal.length < this.gfx.traffic) { this.spawnT = 0.7; this.spawnTraffic(110, 260); }

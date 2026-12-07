@@ -156,6 +156,92 @@ function qMaterials(file: string, root: THREE.Object3D, o: QHumanOpts) {
 
 const Rq = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ'));
 
+// ------------------------------------------------------------------ iskeletli mesh birleştirme
+// Quaternius insanı ~11 ayrı SkinnedMesh çiziyor (ten, saç, gömlek, pantolon, ayakkabı…).
+// Aynı iskeleti ve aynı bağlama matrisini paylaşan, dokusuz ve opak parçalar tek SkinnedMesh'e
+// indirilir; parça renkleri vertex rengine pişirilir. Görünüm aynı kalır, çizim çağrısı düşer.
+// Herhangi bir doğrulama geçmezse HİÇBİR ŞEY değiştirilmez (geçmişte birleştirme karakterleri
+// bozmuştu: dev kafa, kayıp kollar). Doğrulama: aynı iskelet, aynı bindMatrix, aynı dünya
+// dönüşümü, aynı ebeveyn, aynı öznitelik kümesi, tutan köşe sayısı.
+interface SkinMerge { geo: THREE.BufferGeometry; mat: THREE.Material; parts: number }
+const skinMergeCache = new Map<string, SkinMerge | null>();
+export const skinMergeStats = { models: 0, parts: 0, merged: 0, failed: 0 };
+export const skinMergeInfo = () => ({ ...skinMergeStats, cached: skinMergeCache.size });
+
+const MERGE_ATTRS = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight'] as const;
+const sameMat4 = (a: THREE.Matrix4, b: THREE.Matrix4) => {
+  const x = a.elements, y = b.elements;
+  for (let i = 0; i < 16; i++) if (Math.abs(x[i] - y[i]) > 1e-4) return false;
+  return true;
+};
+
+/** Birleştirilebilir parçalar: dokusuz, opak, iskeletli, tek materyalli. */
+function mergeableParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
+  const out: THREE.SkinnedMesh[] = [];
+  root.traverse((o) => {
+    const m = o as THREE.SkinnedMesh;
+    if (!m.isSkinnedMesh || !m.skeleton || Array.isArray(m.material)) return;
+    const mt = m.material as THREE.MeshStandardMaterial;
+    if (!mt || mt.map || mt.alphaMap || mt.transparent || (mt.opacity ?? 1) < 0.999) return;
+    if (!m.geometry.getAttribute('skinIndex') || !m.geometry.getAttribute('skinWeight')) return;
+    out.push(m);
+  });
+  return out;
+}
+
+function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
+  if (parts.length < 2) return null;
+  const p0 = parts[0], skel = p0.skeleton;
+  for (const p of parts) {
+    if (p.skeleton !== skel) return null;
+    if (p.parent !== p0.parent) return null;
+    if (!sameMat4(p.bindMatrix, p0.bindMatrix)) return null;
+    if (!sameMat4(p.matrixWorld, p0.matrixWorld)) return null;
+  }
+  const common = MERGE_ATTRS.filter((k) => parts.every((p) => !!p.geometry.getAttribute(k)));
+  if (!common.includes('position') || !common.includes('skinIndex') || !common.includes('skinWeight')) return null;
+  const geos: THREE.BufferGeometry[] = [];
+  let total = 0;
+  for (const p of parts) {
+    const g = p.geometry.index ? p.geometry.toNonIndexed() : p.geometry.clone();
+    for (const k of Object.keys(g.attributes)) if (!(common as readonly string[]).includes(k)) g.deleteAttribute(k);
+    for (const k of common) {
+      const a = g.getAttribute(k);
+      if (!(a.array instanceof Float32Array)) {   // kuantize (int16) öznitelik → float
+        const f = new Float32Array(a.count * a.itemSize);
+        for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = [a.getX, a.getY, a.getZ, a.getW][c].call(a, i);
+        g.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize));
+      }
+    }
+    const mt = p.material as THREE.MeshStandardMaterial;
+    const n = g.getAttribute('position').count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { col[i * 3] = mt.color.r; col[i * 3 + 1] = mt.color.g; col[i * 3 + 2] = mt.color.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    total += n;
+    geos.push(g);
+  }
+  const merged = mergeGeometries(geos, false);
+  for (const g of geos) if (g !== merged) g.dispose();
+  if (!merged || merged.getAttribute('position').count !== total || !merged.getAttribute('skinIndex')) { merged?.dispose(); return null; }
+  const mat = (p0.material as THREE.MeshStandardMaterial).clone();
+  mat.vertexColors = true; mat.map = null; mat.needsUpdate = true;
+  return { geo: merged, mat, parts: parts.length };
+}
+
+function applyMerged(parts: THREE.SkinnedMesh[], m: SkinMerge): THREE.SkinnedMesh {
+  const p0 = parts[0];
+  const mesh = new THREE.SkinnedMesh(m.geo, m.mat);
+  mesh.name = 'body-merged';
+  mesh.position.copy(p0.position); mesh.quaternion.copy(p0.quaternion); mesh.scale.copy(p0.scale);
+  mesh.castShadow = p0.castShadow; mesh.receiveShadow = p0.receiveShadow;
+  mesh.frustumCulled = false;                       // iskeletli mesh: bbox güvenilmez (eskisi gibi)
+  p0.parent!.add(mesh);
+  mesh.bind(p0.skeleton, p0.bindMatrix.clone());     // aynı iskelet, aynı bağlama uzayı
+  for (const p of parts) p.parent?.remove(p);
+  return mesh;
+}
+
 export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
   if (!PACK || !PACK.q[file]) throw new Error('Model yok: ' + file);
   const root = SkeletonUtils.clone(PACK.q[file].scene) as THREE.Group;
@@ -168,6 +254,16 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
   const hipsY = bones.Hips.position.y;
   const sgnL = bones.UpperArmL.getWorldPosition(new THREE.Vector3()).x >= 0 ? 1 : -1; // sol kol hangi yönde
   qMaterials(file, root, o);
+  // Gövde parçalarını tek SkinnedMesh'e indir (renkler vertex'e pişer); başarısızsa dokunulmaz.
+  const skinKey = `${file}|${o.skin}|${o.hair}|${o.tint}`;
+  const parts = mergeableParts(root);
+  if (parts.length >= 2) {
+    skinMergeStats.models++;
+    skinMergeStats.parts += parts.length;
+    let sm = skinMergeCache.get(skinKey);
+    if (sm === undefined || (sm && sm.parts !== parts.length)) { sm = buildMerged(parts); skinMergeCache.set(skinKey, sm); }
+    if (sm) { applyMerged(parts, sm); skinMergeStats.merged++; } else skinMergeStats.failed++;
+  }
   const group = new THREE.Group(), rig = new THREE.Group(), holder = new THREE.Group();
   holder.scale.setScalar(o.scale ?? 0.94); holder.add(root); rig.add(holder); group.add(rig);
 

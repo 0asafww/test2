@@ -56,6 +56,7 @@ const out = process.argv[3] || 'qa/latest.json';
       calls: i.calls, trisK: Math.round(i.triangles / 1000), meshes, instanced, skinned,
       npc: g.peds.length, cars: g.cars.length,
       updateP95: g['updP95'] ?? null,
+      skin: g.skinInfo ? g.skinInfo() : null,
       state: { paused: g.paused, mode: g.mode, ctxLost: !!g.ctxLost, updN: g['updN'], wins: (g['updWin'] || []).length },
       sound: g.audio.stats ? g.audio.stats() : null,
       perf: g.perfText,
@@ -163,6 +164,26 @@ const out = process.argv[3] || 'qa/latest.json';
   });
   await pg.waitForTimeout(1200);
   await shot('car');
+
+  // Yaya yakın çekim: iskelet birleştirmeden sonra karakter bozulmadı mı (göz kontrolü).
+  // Kamera kare çizilmeden hemen önce konur; arada kare geçerse updateCamera geri çeker.
+  await pg.waitForTimeout(600);
+  R.ped = await pg.evaluate(() => {
+    const g = window.__game;
+    const p = g.peds.find((q) => q.state !== 'dead' && q.kind === 'civ') ?? g.peds.find((q) => q.state !== 'dead');
+    if (!p) return null;
+    g.teleportPlayer(p.x, p.z + 2.2, Math.PI);
+    g.pl.model.group.visible = false;             // oyuncu gövdesi kadrajı kapatmasın
+    const cam = g.camera;
+    cam.position.set(p.x + 0.35, p.y + 1.5, p.z + 2.3);
+    cam.lookAt(p.x, p.y + 1.0, p.z);
+    cam.fov = 42; cam.updateProjectionMatrix();
+    let skinned = 0;
+    p.model.group.traverse((o) => { if (o.isSkinnedMesh) skinned++; });
+    return { kind: p.kind, state: p.state, skinnedInModel: skinned, skin: g.skinInfo ? g.skinInfo() : null };
+  });
+  await shot('ped');
+  await pg.evaluate(() => { const g = window.__game; g.pl.model.group.visible = true; });
 
   // Yeni iç mekan: berber (kamera doğrudan odanın içine)
   await pg.evaluate(() => {
