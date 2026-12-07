@@ -164,3 +164,15 @@ Aynı nokta (merkez kaldırım), `renderer.info.render` son kare; iki koşunun a
 - Bu sayılar FPS değildir; SwiftShader'da kare süresi anlamsızdır. Gerçek telefon FPS'i hâlâ ölçülmedi.
 - Görsel kontrol: gündüz karesinde cepheler, kaldırım, palmiye, NPC, çöp kutuları ve yol doğru çiziliyor; gece lamba havuzları ve neon tabelalar görünüyor. **İç mekan görüntüsü alınamadı**: görev 0 diyaloğu kamera yönetimini sinematik moda alıyor; sonda diyaloğu kapatsa da görev yeni diyalog açtığı için kare şehirde kalıyor (`indoor: true` bayrağı yine de doğrulandı). İç mekan aydınlatması/kamerası ayrıca doğrulanmalı; sonda düzeltmesi (görevi ve diyaloğu kapat) sıradaki iş.
 
+
+
+## Görünür içerik turu (2026-12-07)
+
+- **Altı yeni iç mekan** (`venuedef.ts` veri güdümlü, `venues.ts` inşa eder): Devlet Hastanesi, Neon Bank, Ristorante Costa, Neon Market, Berber Salih, Iron Coast Gym. Şehirdeki hizmet binalarının kapısında ışık halkası var; E ile girilir, içeride mobilya + tezgâh + etkileşim noktaları.
+- **Banka:** gişe/ATM kasaya para yatırır, oyun günü başına **%5** işler; faiziyle çekilir. Kasa bakiyesi ve başlangıç saati kayda yazılır.
+- **Berber:** $40'a saç rengini değiştirir (6 renk: siyah, kahve, sarı, gri, mor, kızıl) — karakter modeli yeniden kurulur, değişiklik görünür ve kayda yazılır; yıkama +10 can.
+- **Spor salonu:** ağırlık kondisyon zırhı +50 ($30), koşu bandı koşu hızını kademe başına **+%4** artırır (5 kademe, $20), ayna formu gösterir. Form kayda yazılır.
+- **Restoran:** sipariş +40 can ($25); masada oturmak +10 can ve 30 dk. **Market:** raftan atıştırmalık +20 can ($12); kasada çanta (can +30, zırh +20, 24 tabanca mermisi, $35).
+- **Telefon > Rehber:** sakinlerin yanına "Mekanlar" listesi eklendi — en yakın iş yerleri, tek dokunuşla waypoint.
+- **Kar:** `U` artık Açık → Yağmur → **Kar** döngüsü. Kar taneleri, ada üzerinde beyaz örtü düzlemi, soğuk sis; yağmur sesi/ıslak yol kar modunda kapanır.
+- Doğrulama: CI `tsc` + 28 test + iki derleme geçti. Görsel doğrulama için QA sondası `qa/shots/snow.png` ve `qa/shots/barber.png` üretir (görev 0 sinematik kamerası kapatıldı).
