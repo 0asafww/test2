@@ -1,35 +1,35 @@
 {
- "bootMs": 2150,
+ "bootMs": 2268,
  "profiles": {
   "low": {
-   "calls": 1018,
-   "trisK": 3318,
-   "meshes": 5032,
-   "instanced": 1578,
-   "skinned": 68,
+   "calls": 895,
+   "trisK": 3290,
+   "meshes": 5150,
+   "instanced": 1608,
+   "skinned": 74,
    "npc": 32,
-   "cars": 20,
-   "skinnedPerNpc": 2.13,
+   "cars": 24,
+   "skinnedPerNpc": 2.31,
    "updateP95": 0,
    "skin": {
-    "models": 63,
-    "parts": 670,
-    "merged": 73,
+    "models": 59,
+    "parts": 635,
+    "merged": 70,
     "failed": 0,
     "reasons": {},
-    "cached": 71
+    "cached": 69
    },
    "state": {
     "paused": false,
     "mode": "playing",
     "ctxLost": false,
-    "updN": 30,
+    "updN": 108,
     "wins": 0
    },
    "sound": {
-    "active": 8,
+    "active": 1,
     "byCat": {
-     "gun": 8
+     "foot": 1
     },
     "dropped": 0,
     "stolen": 4,
@@ -38,34 +38,34 @@
    "perf": ""
   },
   "medium": {
-   "calls": 1469,
-   "trisK": 7578,
-   "meshes": 5044,
-   "instanced": 1578,
-   "skinned": 69,
+   "calls": 1281,
+   "trisK": 6234,
+   "meshes": 5174,
+   "instanced": 1608,
+   "skinned": 76,
    "npc": 33,
-   "cars": 20,
-   "skinnedPerNpc": 2.09,
-   "updateP95": 0,
+   "cars": 25,
+   "skinnedPerNpc": 2.3,
+   "updateP95": 2.88,
    "skin": {
-    "models": 64,
-    "parts": 680,
-    "merged": 74,
+    "models": 60,
+    "parts": 645,
+    "merged": 72,
     "failed": 0,
     "reasons": {},
-    "cached": 72
+    "cached": 71
    },
    "state": {
     "paused": false,
     "mode": "playing",
     "ctxLost": false,
-    "updN": 36,
-    "wins": 0
+    "updN": 3,
+    "wins": 1
    },
    "sound": {
-    "active": 8,
+    "active": 1,
     "byCat": {
-     "gun": 8
+     "impact": 1
     },
     "dropped": 0,
     "stolen": 4,
@@ -76,18 +76,18 @@
  },
  "errors": [],
  "cheap": {
-  "calls": 995,
-  "trisK": 3296,
-  "meshes": 4793,
-  "instanced": 1578,
-  "skinned": 44,
-  "npc": 20,
-  "cars": 14,
-  "skinnedPerNpc": 2.2,
+  "calls": 1096,
+  "trisK": 3497,
+  "meshes": 4886,
+  "instanced": 1608,
+  "skinned": 47,
+  "npc": 21,
+  "cars": 16,
+  "skinnedPerNpc": 2.24,
   "updateP95": 0,
   "skin": {
-   "models": 50,
-   "parts": 537,
+   "models": 48,
+   "parts": 510,
    "merged": 58,
    "failed": 0,
    "reasons": {},
@@ -101,8 +101,10 @@
    "wins": 0
   },
   "sound": {
-   "active": 0,
-   "byCat": {},
+   "active": 1,
+   "byCat": {
+    "impact": 1
+   },
    "dropped": 0,
    "stolen": 0,
    "indoor": false
@@ -110,18 +112,18 @@
   "perf": ""
  },
  "cheapShadows": {
-  "calls": 1260,
-  "trisK": 5771,
-  "meshes": 4793,
-  "instanced": 1578,
-  "skinned": 44,
-  "npc": 20,
-  "cars": 14,
-  "skinnedPerNpc": 2.2,
+  "calls": 1410,
+  "trisK": 5985,
+  "meshes": 4886,
+  "instanced": 1608,
+  "skinned": 47,
+  "npc": 21,
+  "cars": 16,
+  "skinnedPerNpc": 2.24,
   "updateP95": 0,
   "skin": {
-   "models": 50,
-   "parts": 537,
+   "models": 48,
+   "parts": 510,
    "merged": 58,
    "failed": 0,
    "reasons": {},
@@ -131,12 +133,14 @@
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 12,
+   "updN": 9,
    "wins": 0
   },
   "sound": {
-   "active": 0,
-   "byCat": {},
+   "active": 1,
+   "byCat": {
+    "impact": 1
+   },
    "dropped": 0,
    "stolen": 0,
    "indoor": false
@@ -153,51 +157,366 @@
   "indoor": false
  },
  "updateBench": {
-  "msPerStep": 0.955
+  "msPerStep": 1.193
  },
+ "walk": [
+  {
+   "calls": 1171,
+   "trisK": 3455,
+   "geo": 772,
+   "tex": 199,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 1152,
+   "trisK": 3409,
+   "geo": 779,
+   "tex": 199,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 1152,
+   "trisK": 3373,
+   "geo": 800,
+   "tex": 200,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 1153,
+   "trisK": 3372,
+   "geo": 807,
+   "tex": 201,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 1156,
+   "trisK": 3518,
+   "geo": 821,
+   "tex": 202,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 1128,
+   "trisK": 3421,
+   "geo": 830,
+   "tex": 203,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 1112,
+   "trisK": 3308,
+   "geo": 855,
+   "tex": 204,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 1064,
+   "trisK": 3152,
+   "geo": 863,
+   "tex": 205,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 1003,
+   "trisK": 3123,
+   "geo": 879,
+   "tex": 206,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 976,
+   "trisK": 2954,
+   "geo": 906,
+   "tex": 208,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 904,
+   "trisK": 2949,
+   "geo": 934,
+   "tex": 209,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 927,
+   "trisK": 2991,
+   "geo": 952,
+   "tex": 209,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 880,
+   "trisK": 3061,
+   "geo": 966,
+   "tex": 211,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 870,
+   "trisK": 3073,
+   "geo": 985,
+   "tex": 214,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 858,
+   "trisK": 3087,
+   "geo": 1009,
+   "tex": 215,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 855,
+   "trisK": 3186,
+   "geo": 1024,
+   "tex": 215,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 848,
+   "trisK": 3157,
+   "geo": 1037,
+   "tex": 218,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 837,
+   "trisK": 3166,
+   "geo": 1049,
+   "tex": 218,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 854,
+   "trisK": 3210,
+   "geo": 1064,
+   "tex": 220,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 865,
+   "trisK": 3218,
+   "geo": 1076,
+   "tex": 222,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 870,
+   "trisK": 3232,
+   "geo": 1079,
+   "tex": 222,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 871,
+   "trisK": 3235,
+   "geo": 1081,
+   "tex": 222,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 898,
+   "trisK": 3318,
+   "geo": 1101,
+   "tex": 223,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  },
+  {
+   "calls": 895,
+   "trisK": 3290,
+   "geo": 1101,
+   "tex": 223,
+   "mb": 368,
+   "npc": 32,
+   "cars": 23,
+   "lost": false,
+   "ms": 0,
+   "scale": 0.5,
+   "shadows": 0
+  }
+ ],
+ "walkErrs": [],
  "ped": {
-  "kind": "cop",
+  "kind": "civ",
   "state": "walk",
   "skinnedInModel": 1,
   "meshesInModel": 12,
   "skin": {
-   "models": 65,
-   "parts": 690,
-   "merged": 75,
+   "models": 61,
+   "parts": 657,
+   "merged": 73,
    "failed": 0,
    "reasons": {},
-   "cached": 73
+   "cached": 72
   }
  },
  "barber": {
-  "calls": 928,
+  "calls": 926,
   "trisK": 145,
-  "meshes": 4627,
-  "instanced": 1578,
+  "meshes": 4711,
+  "instanced": 1608,
   "skinned": 38,
   "npc": 16,
-  "cars": 6,
+  "cars": 9,
   "skinnedPerNpc": 2.38,
-  "updateP95": 0,
+  "updateP95": 2.88,
   "skin": {
-   "models": 65,
-   "parts": 690,
-   "merged": 75,
+   "models": 61,
+   "parts": 657,
+   "merged": 73,
    "failed": 0,
    "reasons": {},
-   "cached": 73
+   "cached": 72
   },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 99,
-   "wins": 0
+   "updN": 60,
+   "wins": 1
   },
   "sound": {
-   "active": 8,
+   "active": 1,
    "byCat": {
-    "gun": 8
+    "impact": 1
    },
    "dropped": 0,
    "stolen": 4,
@@ -206,28 +525,28 @@
   "perf": ""
  },
  "indoor": {
-  "calls": 116,
+  "calls": 114,
   "trisK": 140,
-  "meshes": 4627,
-  "instanced": 1578,
+  "meshes": 4711,
+  "instanced": 1608,
   "skinned": 38,
   "npc": 16,
-  "cars": 6,
+  "cars": 9,
   "skinnedPerNpc": 2.38,
-  "updateP95": 1.93,
+  "updateP95": 2.88,
   "skin": {
-   "models": 65,
-   "parts": 690,
-   "merged": 75,
+   "models": 61,
+   "parts": 657,
+   "merged": 73,
    "failed": 0,
    "reasons": {},
-   "cached": 73
+   "cached": 72
   },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 12,
+   "updN": 72,
    "wins": 1
   },
   "sound": {
