@@ -163,7 +163,7 @@ const Rq = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEu
 // Herhangi bir doğrulama geçmezse HİÇBİR ŞEY değiştirilmez (geçmişte birleştirme karakterleri
 // bozmuştu: dev kafa, kayıp kollar). Doğrulama: aynı iskelet, aynı bindMatrix, aynı dünya
 // dönüşümü, aynı ebeveyn, aynı öznitelik kümesi, tutan köşe sayısı.
-interface SkinMerge { geo: THREE.BufferGeometry; mat: THREE.Material; parts: number }
+interface SkinMerge { geo: THREE.BufferGeometry; mat: THREE.Material; parts: number; bind: THREE.Matrix4 }
 const skinMergeCache = new Map<string, SkinMerge | null>();
 export const skinMergeStats = { models: 0, parts: 0, merged: 0, failed: 0 };
 const failReasons: Record<string, number> = {};
@@ -171,6 +171,7 @@ export const skinMergeInfo = () => ({ ...skinMergeStats, reasons: { ...failReaso
 const fail = (why: string): null => { failReasons[why] = (failReasons[why] ?? 0) + 1; return null; };
 
 const MERGE_ATTRS = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight'] as const;
+const tmpM = new THREE.Matrix4();
 const sameMat4 = (a: THREE.Matrix4, b: THREE.Matrix4) => {
   const x = a.elements, y = b.elements;
   for (let i = 0; i < 16; i++) if (Math.abs(x[i] - y[i]) > 1e-4) return false;
@@ -194,14 +195,15 @@ function mergeableParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
   return out;
 }
 
-function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
+function buildMerged(parts: THREE.SkinnedMesh[], root: THREE.Object3D): SkinMerge | null {
   if (parts.length < 2) return fail('parts');
   const p0 = parts[0];
-  // Aynı bağlama uzayı: kemik listesi, bindMatrix ve dünya dönüşümü aynı olmalı.
+  const R = root.matrixWorld.clone(), Rt = new THREE.Matrix4().copy(R).invert();
+  // Her parça kendi dünya matrisiyle pişirilir (T = R⁻¹ · MW). Bu, parçaların farklı konumda
+  // olmasını da kapsar. Şart: bindMatrix = matrixWorld (GLB yüklemesinde böyle) ve ortak iskelet.
   for (const p of parts) {
     if (!sameSkeleton(p.skeleton, p0.skeleton)) return fail('skeleton');
-    if (!sameMat4(p.bindMatrix, p0.bindMatrix)) return fail('bind');
-    if (!sameMat4(p.matrixWorld, p0.matrixWorld)) return fail('world');
+    if (!sameMat4(p.bindMatrix, p.matrixWorld)) return fail('bindworld');
   }
   const common = MERGE_ATTRS.filter((k) => {
     const a0 = p0.geometry.getAttribute(k);
@@ -222,6 +224,7 @@ function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
       }
     }
     const mt = p.material as THREE.MeshStandardMaterial;
+    g.applyMatrix4(tmpM.copy(Rt).multiply(p.matrixWorld));   // parça dünya matrisini bağlama uzayına pişir
     const n = g.getAttribute('position').count;
     const col = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { col[i * 3] = mt.color.r; col[i * 3 + 1] = mt.color.g; col[i * 3 + 2] = mt.color.b; }
@@ -234,18 +237,16 @@ function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
   if (!merged || merged.getAttribute('position').count !== total || !merged.getAttribute('skinIndex')) { merged?.dispose(); return fail('merge'); }
   const mat = (p0.material as THREE.MeshStandardMaterial).clone();
   mat.vertexColors = true; mat.map = null; mat.needsUpdate = true;
-  return { geo: merged, mat, parts: parts.length };
+  return { geo: merged, mat, parts: parts.length, bind: R };
 }
 
-function applyMerged(parts: THREE.SkinnedMesh[], m: SkinMerge): THREE.SkinnedMesh {
-  const p0 = parts[0];
+function applyMerged(parts: THREE.SkinnedMesh[], m: SkinMerge, root: THREE.Object3D): THREE.SkinnedMesh {
   const mesh = new THREE.SkinnedMesh(m.geo, m.mat);
   mesh.name = 'body-merged';
-  mesh.position.copy(p0.position); mesh.quaternion.copy(p0.quaternion); mesh.scale.copy(p0.scale);
-  mesh.castShadow = p0.castShadow; mesh.receiveShadow = p0.receiveShadow;
+  mesh.castShadow = true; mesh.receiveShadow = true;
   mesh.frustumCulled = false;                       // iskeletli mesh: bbox güvenilmez (eskisi gibi)
-  p0.parent!.add(mesh);
-  mesh.bind(p0.skeleton, p0.bindMatrix.clone());     // aynı iskelet, aynı bağlama uzayı
+  root.add(mesh);
+  mesh.bind(parts[0].skeleton, m.bind.clone());     // ortak iskelet, kök bağlama uzayı
   for (const p of parts) p.parent?.remove(p);
   return mesh;
 }
@@ -269,8 +270,8 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
     skinMergeStats.models++;
     skinMergeStats.parts += parts.length;
     let sm = skinMergeCache.get(skinKey);
-    if (sm === undefined || (sm && sm.parts !== parts.length)) { sm = buildMerged(parts); skinMergeCache.set(skinKey, sm); }
-    if (sm) { applyMerged(parts, sm); skinMergeStats.merged++; } else skinMergeStats.failed++;
+    if (sm === undefined || (sm && sm.parts !== parts.length)) { sm = buildMerged(parts, root); skinMergeCache.set(skinKey, sm); }
+    if (sm) { applyMerged(parts, sm, root); skinMergeStats.merged++; } else skinMergeStats.failed++;
   }
   const group = new THREE.Group(), rig = new THREE.Group(), holder = new THREE.Group();
   holder.scale.setScalar(o.scale ?? 0.94); holder.add(root); rig.add(holder); group.add(rig);
