@@ -176,3 +176,17 @@ Aynı nokta (merkez kaldırım), `renderer.info.render` son kare; iki koşunun a
 - **Telefon > Rehber:** sakinlerin yanına "Mekanlar" listesi eklendi — en yakın iş yerleri, tek dokunuşla waypoint.
 - **Kar:** `U` artık Açık → Yağmur → **Kar** döngüsü. Kar taneleri, ada üzerinde beyaz örtü düzlemi, soğuk sis; yağmur sesi/ıslak yol kar modunda kapanır.
 - Doğrulama: CI `tsc` + 28 test + iki derleme geçti. Görsel doğrulama için QA sondası `qa/shots/snow.png` ve `qa/shots/barber.png` üretir (görev 0 sinematik kamerası kapatıldı).
+
+
+## Görsel iyileştirme turu (2026-12-07, devam)
+
+- **Deniz:** su shader'ı yeniden yazıldı — 5 katman dalga normali, derinliğe göre renk/şeffaflık, kıyıda iki hareketli köpük bandı, geniş parıltı + dar spesüler + ince pırıltı, ufuk sisine yumuşak geçiş.
+- **Kum/sahil:** zemin artık ince taneli bump map (`grain`) taşıyor; kum rengi/ıslak bant korunuyor.
+- **Araç boyası:** `polishPaint` — `envMapIntensity = 1.35` ve `onBeforeCompile` ile fresnel kenar ışığı; metalik/clearcoat ayarları korunuyor.
+- **Şehir cephesi:** her binada tente, kat arası klima ve balkon; `streetprops.ts`'e `awning/ac/balcony` eklendi, blok başına tek mesh'e birleşiyor (yeni çizim çağrısı blok başına en fazla 1).
+- **Polis:** son görülen nokta (`lastSeen`) tutuluyor; 3+ yıldızda oyuncunun ilerlediği yönde, ilerideki kavşağa park etmiş **barikat aracı** kuruluyor (16 sn bekleme).
+- **Açılış:** `beginStory` kamerayı yüksekten oyuncuya indiriyor, siyahtan yumuşak geçiş (`introT`).
+- **Dönüş performansı:** minimap 60 Hz yerine 8 Hz çiziliyor; kamera vektörleri havuzlandı, `world.update` hedef vektörü yeniden kullanılıyor (dönüşte GC yükü az).
+- **İç mekan görevlileri:** resepsiyonist, veznedar, aşçı, kasiyer, berber, antrenör — idle animasyonlu, yalnız içerideyken güncellenir.
+- **Menü:** seçim kartı arka planı bulanıklaştırılmış panel, sürüm v0.4.
+- Görsel doğrulama: QA sondası `qa/shots/sea.png` ve `qa/shots/car.png` da üretiyor.
