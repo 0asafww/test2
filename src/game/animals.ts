@@ -6,6 +6,12 @@ import { sideX } from './physics';
 interface Animal { rig: AnimalRig; u: number; v: number; tu: number; tv: number; x: number; z: number; yaw: number; speed: number; wait: number; axis: 0 | 1; cat: boolean; friend?: boolean; love?: number; petT?: number; name?: string }
 const KINDS: [string, number, number][] = [['k_husky', 1.1, 1.3], ['k_shiba', 0.9, 1.2], ['k_cat', 0.55, 1.0], ['k_pug', 0.6, 0.9]];
 const partner = (u: number) => (u & 1 ? u + 1 : u - 1);
+/** Hayvanın kameraya göre sağ/sol konumu (-1..1) ve uzaklığa göre ses seviyesi. */
+function voice(g: Game, x: number, z: number): { pan: number; volume: number } {
+  const cam = g.camera, dx = x - cam.position.x, dz = z - cam.position.z, d = Math.hypot(dx, dz) || 1;
+  const pan = Math.max(-1, Math.min(1, (dx * Math.cos(g.camYaw) - dz * Math.sin(g.camYaw)) / d));
+  return { pan, volume: Math.max(0.05, Math.min(1, 1 - d / 45)) };
+}
 
 export class AnimalManager {
   list: Animal[] = []; private spawnT = 0;
@@ -14,7 +20,8 @@ export class AnimalManager {
   petNearest(): boolean {
     const g = this.g, a = this.nearest(); if (!a || g.inCar) return false;
     a.petT = 3; a.wait = Math.max(a.wait, 3); a.yaw = Math.atan2(g.pl.x - a.x, g.pl.z - a.z); a.love = (a.love ?? 0) + 1;
-    g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: 0.35, cooldown: 0.5 });
+    const vc = voice(g, a.x, a.z);
+    g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: 0.35 * vc.volume, cooldown: 0.5, pan: vc.pan });
     if (!a.friend) { a.friend = true; g.toast(a.cat ? 'Kedi seni sevdi — artık peşinden geliyor' : 'Köpeğin kuyruğu çalışıyor — artık peşinden geliyor'); return true; }
     if (a.love > 1 && g.charge(5, 'pet-food')) { a.love = 0; g.toast('Mama verdin (-$5) · çok mutlu'); g.audio.cash(); return true; }
     g.toast(a.cat ? 'Kediyi sevdin' : 'Köpeği sevdin'); return true;
@@ -44,6 +51,13 @@ export class AnimalManager {
       // oyuncu/araç yaklaşırsa kaç
       let flee = d < 6 && Math.hypot(g.pl.vx ?? 0, g.pl.vz ?? 0) > 6;
       if (a.petT && a.petT > 0) a.petT -= dt;
+      // dost hayvan: oyuncu dururken yanına oturur, arada bir ses verir (konumlu)
+      if (a.friend && d < 3.4 && !g.inCar) {
+        a.rig.play('idle'); a.yaw = Math.atan2(g.pl.x - a.x, g.pl.z - a.z);
+        a.rig.obj.position.set(a.x, 0, a.z); a.rig.obj.rotation.y = a.yaw; a.rig.update(dt);
+        if (Math.random() < dt * (a.cat ? 0.25 : 0.5)) { const vc = voice(g, a.x, a.z); g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: (a.cat ? 0.18 : 0.28) * vc.volume, cooldown: 1.6, pan: vc.pan }); }
+        continue;
+      }
       if (a.friend && !(a.petT && a.petT > 0)) {
         // arkadaş: oyuncuyu takip et (kaldırım/yol sınırı gözetmeksizin; arabadayken uzakta bekler)
         const fd = d, want = Math.atan2(g.pl.x - a.x, g.pl.z - a.z); let da = want - a.yaw; da = Math.atan2(Math.sin(da), Math.cos(da)); a.yaw += da * Math.min(1, dt * 7);
@@ -68,7 +82,7 @@ export class AnimalManager {
       }
       a.rig.obj.position.set(a.x, 0, a.z); a.rig.obj.rotation.y = a.yaw;
       a.rig.update(dt);
-      if (d < 14 && a.wait > 0 && Math.random() < dt * 0.04) g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: 0.25, cooldown: 4 });
+      if (d < 14 && a.wait > 0 && Math.random() < dt * 0.04) { const vc = voice(g, a.x, a.z); g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: 0.25 * vc.volume, cooldown: 4, pan: vc.pan }); }
     }
   }
 }

@@ -404,6 +404,12 @@ export class SoundEngine {
     const o = this.open('foot', at, run ? 0.9 : 0.7, 3, 'step' + surface, 4); if (o) B.step(o.ctx, surface, run);
   }
   splash(at?: At) { const o = this.open('impact', at, 0.6, 6, 'splash', 6); if (o) B.splash(o.ctx); }
+  /** Trafik ışığı rölesi: kısa, konumlu tıkırtı (yakındaki kavşaktan gelir). */
+  relay(at?: At) {
+    const o = this.open('impact', at, 0.3, 4, 'relay', 8); if (!o) return;
+    o.ctx.burst({ dur: 0.045, type: 'bandpass', f0: 2400, q: 3.5, vol: 0.5 });
+    o.ctx.tone({ type: 'square', f0: 300, f1: 170, dur: 0.03, vol: 0.12 });
+  }
   pickup() { const o = this.open('ui', undefined, 0.5, 8, 'pickup'); if (!o) return; [0, 4, 7, 12].forEach((s, i) => o.ctx.tone({ type: 'triangle', f0: mtof(72 + s), dur: 0.15, vol: 0.22, delay: i * 0.05 })); }
   cash() {
     this.fx2('ka-ching', { volume: 0.5 });

@@ -7,7 +7,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { AudioEngine, STATIONS } from './audio';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
-  Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName,
+  Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, lightState,
   roadC, sideX, ISLAND, CITY_HALF, P, NB, VENUES, INT, CAFE, WATER_Y, waterDepth, mulberry32, lineBlocked,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
@@ -378,6 +378,7 @@ export class Game {
   private lastCrash = 0;
   private shadowFrame = 0;
   private shadowCullT = 0;
+  private tlPrev = '';
   private updAcc = 0; private updN = 0; private updWin: number[] = [];
   private updP95 = 0;
   private gotShotgun = false;
@@ -845,6 +846,10 @@ export class Game {
     // iskele tekneleri
     this.spawnCar('boat', 0xf4f6fa, -455, -89, -Math.PI / 2, 'none', 'idle', true);
     this.spawnCar('boat', 0xd22030, -455, -111, -Math.PI / 2, 'none', 'idle', true);
+    // motosikletler: merkez yol ve sahil kenarında park halinde
+    this.spawnCar('moto', 0xff3fa4, 7.5, 24, Math.PI / 2, 'none', 'idle', true);
+    this.spawnCar('moto', 0x38e8ff, 7.5, 34, Math.PI / 2, 'none', 'idle', true);
+    this.spawnCar('moto', 0xffd23f, -8.5, 62, -Math.PI / 2, 'none', 'idle', true);
     // plaj yaşamı
     for (let i = 0; i < 8; i++) { const z = -250 + rnd() * 330 + (rnd() < 0.5 ? 0 : 0); this.spawnPed('sunbather', -374 + rnd() * 18, i % 2 ? z : z + 170, { keep: true }); }
     for (let i = 0; i < 6; i++) this.spawnPed('swimmer', -412 + rnd() * 4, -200 + rnd() * 400, { keep: true });
@@ -978,6 +983,17 @@ export class Game {
     this.toasts = this.toasts.filter((t) => t.t > 0);
     if (this.banner) { this.banner.t -= dt; if (this.banner.t <= 0) this.banner = null; }
     this.world.signalT = this.time;
+    // trafik ışığı değişimi: yakındaki kavşakta röle tıkırtısı (konumlu ses)
+    {
+      const lt = lightState('z', this.time) + lightState('x', this.time);
+      if (lt !== this.tlPrev) {
+        this.tlPrev = lt;
+        const px = this.pl.x, pz = this.pl.z;
+        const nx = Math.round(px / P) * P, nz = Math.round(pz / P) * P;
+        const ax = nx + 11 * (px >= nx ? 1 : -1), az = nz + 11 * (pz >= nz ? 1 : -1);
+        if (Math.hypot(ax - px, az - pz) < 42) this.audio.relay({ x: ax, y: 6.7, z: az });
+      }
+    }
     this.incidents.update(dt);
     this.cityEvents.update(dt);
     this.fires.update(dt);
@@ -1018,6 +1034,8 @@ export class Game {
 
     // araçlar
     for (const c of this.cars) stepCar(this, c, dt);
+    // motosiklet virajda yatar (gövde eğimi hıza bağlı)
+    for (const c of this.cars) if (c.type === 'moto') c.model.body.rotation.z = -c.steerCur * Math.min(0.42, Math.hypot(c.vx, c.vz) * 0.02);
     for (let i = 0; i < this.cars.length; i++) for (let j = i + 1; j < this.cars.length; j++) carVsCar(this, this.cars[i], this.cars[j]);
     this.carInteractions(dt);
     this.carSolids();
@@ -1102,7 +1120,21 @@ export class Game {
   private animatePlayer(dt: number, sp: number) {
     const pl = this.pl, m = pl.model;
     pl.phase += dt * (3 + sp * 1.5);
-    m.group.visible = !this.inCar;
+    m.group.visible = !this.inCar || this.inCar.type === 'moto';   // motosiklette sürücü görünür
+    if (this.inCar?.type === 'moto' && !pl.dead) {
+      // Motosiklet sürüş pozu: gövde öne eğik, bacaklar bükük, kollar gidonda; virajda yatma.
+      const c = this.inCar;
+      m.rig.rotation.x = 0.16; m.rig.position.y = 0.04; m.rig.position.z = 0.02;
+      m.legL.rotation.x = -1.2; m.legR.rotation.x = -1.2;
+      m.legL.rotation.z = 0.2; m.legR.rotation.z = -0.2;
+      m.armL.rotation.x = -1.3; m.armR.rotation.x = -1.3;
+      m.armL.rotation.z = -0.22; m.armR.rotation.z = 0.22;
+      m.guns.forEach((g) => (g.visible = false));
+      m.group.position.set(c.x, c.y + 0.05, c.z);
+      m.group.rotation.set(0, c.yaw, -c.steerCur * Math.min(0.42, Math.hypot(c.vx, c.vz) * 0.02));
+      if (m.anim) { m.anim.pose = 'sit'; m.anim.play('idle', 1); m.anim.update(dt); }
+      return;
+    }
     if (this.swimming && !pl.dead) {
       const s2 = Math.sin(pl.phase * 1.3);
       m.rig.rotation.x = 1.3; m.rig.position.y = 0; m.rig.position.z = 0;
@@ -2326,8 +2358,9 @@ export class Game {
         this.camPitch = damp(this.camPitch, -0.16, 2, dt);
       }
       yaw = this.camYaw;
-      pivot = _camPivot.set(car.x, car.y + 1.3, car.z);
-      dist = (this.camMode === 1 ? 5.6 : 7.6) + Math.min(speed, 55) * 0.05;
+      pivot = _camPivot.set(car.x, car.y + (car.type === 'moto' ? 1.05 : 1.3), car.z);
+      // motosiklette kamera daha yakın: motor hissi
+      dist = (car.type === 'moto' ? (this.camMode === 1 ? 4.2 : 5.4) : (this.camMode === 1 ? 5.6 : 7.6)) + Math.min(speed, 55) * 0.05;
       fov = 62 + Math.min(speed, 60) * 0.32;
       if (this.camMode === 2) {
         pivot.set(car.x + Math.sin(car.yaw) * 0.4, car.y + 1.2, car.z + Math.cos(car.yaw) * 0.4); dist = 0.01; fov = 74 + Math.min(speed, 60) * 0.2;
