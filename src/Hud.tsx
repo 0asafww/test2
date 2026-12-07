@@ -12,7 +12,7 @@ export function Controls() {
     ['W A S D', 'Yürü / Sür'], ['FARE', 'Kamera'], ['SOL TIK', 'Ateş et'], ['SAĞ TIK', 'Nişan al'],
     ['SHIFT', 'Koş'], ['SPACE', 'Zıpla / El freni'], ['F', 'Araca bin / in'], ['R', 'Şarjör değiştir'],
     ['1 – 5 / TEKERLEK', 'Silah seç'], ['Q', 'Radyo istasyonu'], ['H', 'Korna'], ['V', 'Araç kamerası'],
-    ['T', 'Zamanı ileri al'], ['M', 'Sesi kapat'], ['ENTER', 'Diyaloğu geç'], ['ESC / P', 'Duraklat'],
+    ['T', 'Zamanı ileri al'], ['U', 'Hava: açık / yağmur / kar'], ['M', 'Sesi kapat'], ['ENTER', 'Diyaloğu geç'], ['ESC / P', 'Duraklat'],
   ];
   return (
     <div className="grid grid-cols-2 gap-x-8 gap-y-1.5 text-sm" style={{ fontFamily: BODY }}>
