@@ -125,7 +125,7 @@ Yapılmadı / sınırlı: kargo gemisi (model uzay gemisi çıktı, kaldırıld�
 ### Temel (Faz 1)
 - `economy.ts` `Ledger`: tek yetkili bakiye, negatif/NaN reddi, üst sınır, `charge` yetersizse hiç düşmez, `once` anahtarıyla çift ödeme koruması, 200 kayıtlık gerekçeli log. `Game.money` artık bu deftere bağlı; dükkân `charge`, hayvan maması `charge`, zorunlu ücretler `chargeUpTo`.
 - 3 kayıt slotu (`neoncoast_save_v2_s1..3`) + ayarlarda Kaydet/Yükle; ana anahtar (hızlı kayıt) korunuyor, slot başına `.bak` ve bozuk kayıt kurtarma aynı.
-- `vitest` paketleri: ledger (6), kayıt (7), yol grafiği (5), ses sınırı (4), sakin programı (5) — toplam 27 test.
+- `vitest` paketleri: ledger (6), kayıt (7), yol grafiği (5), ses sınırı (4), sakin programı (6) — toplam **28 test**; CI'da 5 dosya yeşil.
 - CI (`.github/workflows/ci.yml`): `npm ci` → `tsc --noEmit` → `vitest` → çok dosyalı `vite build` → `SINGLE=1` tek HTML derlemesi; vitest/playwright yalnız CI'da `--no-save` kurulur, `package.json`/kilit senkron kalır.
 - Çıktı artık varsayılan **çok dosyalı**: `dist/index.html` 0.4 kB, JS 1.39 MB (gzip 399 kB), modeller ayrı `assets/` dosyaları. `SINGLE=1 npm run build` tek 15 MB HTML üretmeye devam eder.
 - `qa/perf.cjs` + `qa.yml`: başsız Chromium/SwiftShader ile ön ayar başına çizim çağrısı/üçgen/mesh/iskelet/update p95/ses istatistiği ölçer, gündüz/gece/ev ekran görüntülerini `qa/shots/` altına yazar.
