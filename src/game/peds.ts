@@ -1,6 +1,7 @@
 import type { Game } from './Game';
 import type { Ped } from './types';
 import { sideX, clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
+import { setShadow } from './glbmodels';
 
 const hit = { nx: 0, nz: 0, pen: 0 };
 const pt = { x: 0, z: 0 };
@@ -492,4 +493,9 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     const dx = p.x - g.pl.x, dz = p.z - g.pl.z;
     if (dx * dx + dz * dz > 3600) { p.lodT = ((p.lodT ?? 0) + dt); if (((p.id + Math.floor(performance.now() / 16)) & 1) === 0) { an.update(p.lodT); p.lodT = 0; } } else { p.lodT = 0; an.update(dt); }
   }
+  // mesafe LOD: 150 m ötede hiç çizilmez, 70 m ötede gölge atmaz (gölge geçişini yarıya indirir)
+  const cdx = p.x - g.camera.position.x, cdz = p.z - g.camera.position.z;
+  const cd2 = cdx * cdx + cdz * cdz;
+  p.model.group.visible = cd2 < 22500;
+  setShadow(p.model.group, cd2 < 4900);
 }

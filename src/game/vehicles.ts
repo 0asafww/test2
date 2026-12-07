@@ -3,6 +3,7 @@ import { ROADS } from './roadgraph';
 import type { Game } from './Game';
 import type { Car } from './types';
 import { P, roadC, clamp, angleDiff, damp, resolveCircle, groundHeight, inBounds, lineBlocked, rayBox, lightState, waterDepth, WATER_Y, boatBounds } from './physics';
+import { setShadow } from './glbmodels';
 
 const hit = { nx: 0, nz: 0, pen: 0 };
 const pt = { x: 0, z: 0 };
@@ -268,6 +269,8 @@ export function stepCar(g: Game, c: Car, dt: number) {
   const reversing = vF < -0.5 && thr < 0;
   (m.tail.color as THREE.Color).copy(c.dead ? TAIL_OFF : brake > 0.2 || reversing || (c.driver === 'player' && g.keys.has('Space')) ? TAIL_ON : lights ? TAIL_DIM : TAIL_OFF);
   const near = Math.hypot(c.x - g.camera.position.x, c.z - g.camera.position.z) < 110;
+  setShadow(m.group, near);
+  m.group.visible = Math.hypot(c.x - g.camera.position.x, c.z - g.camera.position.z) < 320;
   for (const b of m.beams) b.visible = lights && near;
   if (m.glow) (m.glow.material as THREE.MeshBasicMaterial).opacity = (c.dead ? 0 : 0.1 + 0.4 * night) * (occupied ? 1 : 0.5);
   if (m.bar) {

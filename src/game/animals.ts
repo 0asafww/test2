@@ -16,7 +16,7 @@ export class AnimalManager {
     a.petT = 3; a.wait = Math.max(a.wait, 3); a.yaw = Math.atan2(g.pl.x - a.x, g.pl.z - a.z); a.love = (a.love ?? 0) + 1;
     g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: 0.35, cooldown: 0.5 });
     if (!a.friend) { a.friend = true; g.toast(a.cat ? 'Kedi seni sevdi — artık peşinden geliyor' : 'Köpeğin kuyruğu çalışıyor — artık peşinden geliyor'); return true; }
-    if (a.love > 1 && g.money >= 5) { g.money -= 5; a.love = 0; g.toast('Mama verdin (-$5) · çok mutlu'); g.audio.cash(); return true; }
+    if (a.love > 1 && g.charge(5, 'pet-food')) { a.love = 0; g.toast('Mama verdin (-$5) · çok mutlu'); g.audio.cash(); return true; }
     g.toast(a.cat ? 'Kediyi sevdin' : 'Köpeği sevdin'); return true;
   }
   dismissFriends() { for (const a of this.list) a.friend = false; }

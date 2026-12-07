@@ -5,16 +5,31 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import cityUrl from '../assets/models/city.glb?inline';
-import cityLodUrl from '../assets/models/city_lod.glb?inline';
+import cityUrl from '../assets/models/city.glb?url';
+import cityLodUrl from '../assets/models/city_lod.glb?url';
 import { makeGun, beamMat, beamGeo, addHeadlightFX, setQCarFactory, type HumanModel, type CarModel, type CarType, CAR_SPECS } from './models';
 
-// Quaternius (CC0) düşük çokgenli insan/araç paketleri: dosya adı -> data URI
-const Q_URLS = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob('../assets/models/{m,w,c,k,f}_*.glb', { query: '?inline', import: 'default', eager: true });
+// Quaternius (CC0) düşük çokgenli insan/araç paketleri: dosya adı -> URL (çok dosyalı çıktıda ayrı yüklenir)
+const Q_URLS = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob('../assets/models/{m,w,c,k,f}_*.glb', { query: '?url', import: 'default', eager: true });
 
 interface Pack { city: GLTF; q: Record<string, GLTF> }
 let PACK: Pack | null = null;
 export const glbReady = () => !!PACK;
+
+// Model ölçüleri bir kez hesaplanır: her klonda Box3.setFromObject (tüm ağacı gezmek) pahalıdır.
+const _v3 = new THREE.Vector3();
+const boxCache = new Map<string, THREE.Box3>();
+function cachedBox(key: string, obj: THREE.Object3D): THREE.Box3 {
+  let b = boxCache.get(key);
+  if (!b) { obj.updateMatrixWorld(true); b = new THREE.Box3().setFromObject(obj); boxCache.set(key, b); }
+  return b;
+}
+/** Bir nesne ağacında gölge atmayı topluca açar/kapatır (yalnız değer değişince gezer). */
+export function setShadow(o: THREE.Object3D, on: boolean) {
+  if (o.userData.shOn === on) return;
+  o.userData.shOn = on;
+  o.traverse((n) => { const m = n as THREE.Mesh; if (m.isMesh) m.castShadow = on; });
+}
 
 async function parse(url: string, loader: GLTFLoader): Promise<GLTF> {
   const buf = await (await fetch(url)).arrayBuffer();
@@ -26,7 +41,7 @@ export async function loadGlbAssets(): Promise<void> {
   const [city, cityLod] = await Promise.all([parse(cityUrl, loader), parse(cityLodUrl, loader)]);
   const q: Record<string, GLTF> = {};
   await Promise.all(Object.entries(Q_URLS).map(async ([path, url]) => { const nm = path.split('/').pop()!.replace('.glb', ''); q[nm] = await parse(url, loader); }));
-  for (const g of Object.values(q)) g.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
+  for (const g of Object.values(q)) g.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; if (!(m as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh) m.frustumCulled = true; } });
   // doku kalitesi: piksel (Nearest) örneklemeyi kaldır; mipmap + anisotropi
   const seen = new Set<THREE.Texture>();
   for (const g of [city, cityLod, ...Object.values(q)]) g.scene.traverse((o) => {
@@ -43,7 +58,7 @@ export async function loadGlbAssets(): Promise<void> {
 /** CC0 GLB prop (Kenney): yüksekliğe göre ölçeklenir, tabanı y=0'a oturur. */
 export function cloneProp(name: string, height: number): THREE.Group | null {
   const src = PACK?.q[name]; if (!src) return null;
-  const root = src.scene.clone(true); const bb = new THREE.Box3().setFromObject(root), sz = bb.getSize(new THREE.Vector3());
+  const root = src.scene.clone(true); const bb = cachedBox(name, src.scene), sz = bb.getSize(_v3);
   const k = height / Math.max(0.0001, sz.y); const g = new THREE.Group(); const h = new THREE.Group(); h.scale.setScalar(k);
   root.position.set(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2); h.add(root); g.add(h);
   root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = true; } });
@@ -54,7 +69,7 @@ export function cloneProp(name: string, height: number): THREE.Group | null {
 export function instProp(name: string, height: number, pl: [number, number, number, number, number][], cast = true): THREE.Group | null {
   const src = PACK?.q[name]; if (!src || !pl.length) return null;
   const root = src.scene.clone(true); root.updateMatrixWorld(true);
-  const bb = new THREE.Box3().setFromObject(root), sz = bb.getSize(new THREE.Vector3());
+  const bb = cachedBox('inst:' + name, src.scene), sz = bb.getSize(_v3);
   const k = height / Math.max(0.0001, sz.y);
   const norm = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2));
   const grp = new THREE.Group(); grp.name = name; const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
@@ -68,7 +83,9 @@ export function instProp(name: string, height: number, pl: [number, number, numb
     else if (mat.name === 'woodBark') { mat = mat.clone(); mat.color.setHex(0x7a5a38); mat.roughness = 0.95; mat.map = null; }
     const im = new THREE.InstancedMesh(geo, mat, pl.length);
     pl.forEach(([x, y, z, r, s], i) => { e.set(0, r, 0); q.setFromEuler(e); im.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s, s))); });
-    im.castShadow = cast; im.receiveShadow = true; im.frustumCulled = false; grp.add(im);
+    im.castShadow = cast; im.receiveShadow = true; im.frustumCulled = true;
+    (im as THREE.InstancedMesh & { computeBoundingSphere?: () => void }).computeBoundingSphere?.();
+    grp.add(im);
   });
   return grp;
 }
@@ -250,7 +267,7 @@ function makeQCar(type: CarType, color: number): CarModel | null {
   const file = files[Math.floor(Math.random() * files.length)];
   const spec = CAR_SPECS[type];
   const root = PACK.q[file].scene.clone(true);
-  const bb = new THREE.Box3().setFromObject(root), size = bb.getSize(new THREE.Vector3());
+  const bb = cachedBox('car:' + file, PACK.q[file].scene), size = bb.getSize(_v3);
   const sc = spec.len / size.z;
   const group = new THREE.Group(), body = new THREE.Group(), holder = new THREE.Group();
   holder.scale.setScalar(sc); holder.add(root); body.add(holder); group.add(body);

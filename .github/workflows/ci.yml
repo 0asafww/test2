@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      # vitest yalnızca CI'da kurulur (--no-save): package.json/lock senkron kalır,
+      # FreeMilk yayınındaki npm ci bozulmaz.
+      - name: Install test runner (not saved to the project)
+        run: npm install --no-save --no-audit --no-fund vitest@3.2.7
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Unit tests
+        run: npx vitest run
+
+      - name: Build (multi-file)
+        run: npm run build
+
+      - name: Build (single HTML flag)
+        run: npm run build:single
+
+      - name: Report sizes
+        run: |
+          set -e
+          echo "=== multi-file dist ==="
+          du -sh dist
+          ls -la dist | head -20
+          echo "=== index.html size ==="
+          wc -c dist/index.html

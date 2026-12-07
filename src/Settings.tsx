@@ -22,6 +22,7 @@ function Slider({ label, v, min = 0, max = 1, step = 0.05, on, fmt }: { label: s
 export function SettingsPanel({ game, h, light = false, onDownload }: { game: Game | null; h: HudState; light?: boolean; onDownload?: () => void }) {
   const [tab, setTab] = useState<Tab>('gfx');
   const [cap, setCap] = useState<string | null>(null);
+  const [, setSlotTick] = useState(0);
   const touch = !!game?.isTouch;
   const o = h.opts, v = h.vol, b = h.binds;
   const chip = (on: boolean) => 'rounded-full px-4 py-1.5 text-[15px] font-semibold transition ' + (on ? 'bg-pink-500 text-white' : light ? 'bg-white/20' : 'bg-white/10 hover:bg-white/20');
@@ -89,6 +90,19 @@ export function SettingsPanel({ game, h, light = false, onDownload }: { game: Ga
         <div className="space-y-2">
           <Slider label="Gün/gece hızı" v={o?.dayRate ?? 1} min={0.25} max={4} step={0.25} on={(n) => game?.setOpt('dayRate', n)} fmt={(n) => n.toFixed(2) + '×'} />
           {tgl('Kamera sarsıntısı', !!o?.shake, () => game?.setOpt('shake', !o?.shake))}
+          <div className="pt-2 text-[12px] tracking-widest opacity-60">KAYIT SLOTLARI</div>
+          {[1, 2, 3].map((i) => {
+            const s = game?.slots()[i - 1] ?? null;
+            return (
+              <div key={i} className="flex items-center justify-between rounded-xl bg-white/10 px-3 py-2 text-[14px]">
+                <span>Slot {i}<span className="block text-[11px] opacity-60">{s ? `${new Date(s.t).toLocaleString('tr-TR')} · $${s.money}` : 'boş'}</span></span>
+                <span className="flex gap-2">
+                  <button className="rounded-lg bg-white/15 px-3 py-1 text-[13px] hover:bg-white/25" onClick={() => { game?.saveSlot(i); setSlotTick((t) => t + 1); }}>Kaydet</button>
+                  <button className="rounded-lg bg-white/15 px-3 py-1 text-[13px] hover:bg-white/25 disabled:opacity-40" onClick={() => { game?.loadSlot(i); setSlotTick((t) => t + 1); }} disabled={!s}>Yükle</button>
+                </span>
+              </div>
+            );
+          })}
           {onDownload && <button onClick={onDownload} className={chip(false) + ' w-full !rounded-xl !py-2.5'}>Kaydı dosyaya indir</button>}
         </div>
       )}

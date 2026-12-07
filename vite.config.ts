@@ -8,13 +8,21 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// https://vite.dev/config/
-export default defineConfig({
-  assetsInclude: ["**/*.glb"],
-  plugins: [react(), tailwindcss(), viteSingleFile()],
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "src"),
+// Varsayılan çıktı çok dosyalıdır (modeller ayrı yüklenir, ilk açılış hızlı).
+// Tek taşınabilir HTML için: SINGLE=1 npm run build
+export default defineConfig(() => {
+  const single = process.env.SINGLE === "1";
+  return {
+    assetsInclude: ["**/*.glb"],
+    plugins: [react(), tailwindcss(), ...(single ? [viteSingleFile()] : [])],
+    resolve: {
+      alias: {
+        "@": path.resolve(__dirname, "src"),
+      },
     },
-  },
+    build: {
+      assetsInlineLimit: single ? 100000000 : 4096,
+      chunkSizeWarningLimit: 6000,
+    },
+  };
 });

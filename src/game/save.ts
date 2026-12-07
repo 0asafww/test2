@@ -56,3 +56,18 @@ export function writeSave(key: string, d: SaveData, nOutfits: number): boolean {
     return localStorage.getItem(key) === json;       // geri okuma doğrulaması
   } catch { return false; }
 }
+
+
+// ---- Kayıt slotları (3 adet). Ana anahtar (SAVE_KEY) hızlı kayıt olarak korunur.
+export const slotKey = (slot: number) => `neoncoast_save_v2_s${slot}`;
+
+export interface SlotInfo { slot: number; t: number; money: number; mIdx: number }
+
+export function readSlot(slot: number, nOutfits: number): LoadResult { return readSave(slotKey(slot), nOutfits); }
+export function writeSlot(slot: number, d: SaveData, nOutfits: number): boolean { return writeSave(slotKey(slot), d, nOutfits); }
+
+/** Slot özeti (boşsa null) — arayüzde tarih/para göstermek için. */
+export function slotInfo(slot: number, nOutfits: number): SlotInfo | null {
+  const r = readSlot(slot, nOutfits);
+  return r ? { slot, t: r.data.t, money: r.data.money, mIdx: r.data.mIdx } : null;
+}

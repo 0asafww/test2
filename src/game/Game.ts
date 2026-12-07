@@ -86,7 +86,8 @@ import { AnimalManager } from './animals';
 import { FireManager } from './fires';
 import { Cafe } from './cafe';
 import { Venues } from './venues';
-import { SAVE_VERSION, migrate, readSave, writeSave, type SaveData } from './save';
+import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, type SaveData, type SlotInfo } from './save';
+import { Ledger } from './economy';
 const SAVE_KEY = 'neoncoast_save_v2', GFX_KEY = 'neoncoast_gfx_v1';
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
@@ -130,7 +131,9 @@ export class Game {
   targetPos = { x: 0, z: 0 };
   targetVel = { x: 0, z: 0 };
   stars = 0;
-  money = 250;
+  private ledger = new Ledger(250);
+  get money() { return this.ledger.balance; }
+  set money(v: number) { this.ledger.balance = v; }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
   gfx: Gfx = { preset: 'high', auto: true, scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42 };
   spots: Spot[] = [];
@@ -307,6 +310,9 @@ export class Game {
   private spawnT = 0; private pedSpawnT = 0; private copSpawnT = 0; unseenT = 0;
   private respawnT = 0; private slow = 1;
   private lastCrash = 0;
+  private shadowFrame = 0;
+  private updAcc = 0; private updN = 0; private updWin: number[] = [];
+  private updP95 = 0;
   private gotShotgun = false;
   missions: Mission[] = [];
   private mIdx = 0; private sIdx = 0; private stepStarted = false; private mActive = false; private mDelay = 0; private retryT = 0;
@@ -404,6 +410,17 @@ export class Game {
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ctxLost = true; try { this.saveGame(true); } catch { /* */ } this.toast('Grafik bağlamı kayboldu, toparlanıyor...'); });
     this.canvas.addEventListener('webglcontextrestored', () => { this.ctxLost = false; this.applyGfx(); this.world.updateEnv(true); this.toast('Grafik bağlamı geri yüklendi'); });
     this.perf = new PerfMeter(this.renderer);
+    this.audio.occl = (x, z) => this.occluded(x, z);
+    this.perf.extra = () => {
+      let meshes = 0, skinned = 0;
+      this.scene.traverse((o) => {
+        const m = o as THREE.Mesh & { isSkinnedMesh?: boolean };
+        if (!(m as THREE.Mesh).isMesh && !(o as THREE.InstancedMesh).isInstancedMesh) return;
+        meshes++;
+        if (m.isSkinnedMesh) skinned++;
+      });
+      return { meshes, skinned, npc: this.peds.length, cars: this.cars.length, updP95: this.updP95, scene: this.scene.children.length };
+    };
     this.last = performance.now() / 1000;
     this.hud.mode = 'menu';
     this.emitHud(true);
@@ -827,13 +844,18 @@ export class Game {
   // ---------------------------------------------------------------- ana döngü
   private frame(dt: number) {
     this.renderer.info.reset();
+    // gölge haritası her 2. karede bir güncellenir (çağrı/üçgen yarıya iner)
+    this.shadowFrame = (this.shadowFrame + 1) & 1;
+    if (this.shadowFrame === 0) this.renderer.shadowMap.needsUpdate = true;
     this.perfTick(dt);
     this.clockT += dt;
     if (this.mode === 'playing' && !this.paused) {
       this.acc += dt * this.slow;
       let n = 0;
+      const t0 = performance.now();
       while (this.acc >= 1 / 60 && n < 4) { this.update(1 / 60); this.acc -= 1 / 60; n++; }
       if (n === 4) this.acc = 0;
+      this.updAcc += performance.now() - t0; this.updN += n;
     } else if (this.mode === 'menu') {
       this.time += dt;
       this.hour += dt / 400; this.hourT += dt;
@@ -1185,7 +1207,7 @@ export class Game {
       const day = Math.floor(this.hour / 24); this.hour = (this.hour % 24 >= 8 ? day + 1 : day) * 24 + 8;
       this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.stars = 0; this.unseenT = 0; this.saveGame(true);
     } else ok = false;
-    if (ok) { this.spend(it.price); this.audio.cash(); if (it.price > 0) this.toast(`-$${it.price} · ${it.label}`); }
+    if (ok) { this.charge(it.price, 'shop:' + it.id); this.audio.cash(); if (it.price > 0) this.toast(`-$${it.price} · ${it.label}`); }
     this.shop.state = this.buildShop(this.shop.kind);
     this.emitHud(true);
   }
@@ -1206,17 +1228,36 @@ export class Game {
   fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter;
   gpsInfo() { return this.gpsRoute ? this.gpsRoute.length : 0; }
   private saveN = 0;
-  saveGame(silent: boolean) {
+  private snapshot(): SaveData {
     const pl = this.pl;
-    const d: SaveData = { v: SAVE_VERSION, money: this.money, mIdx: this.mIdx, storyDone: this.storyDone, owned: pl.owned, mag: pl.mag, reserve: pl.reserve, hour: this.hour, outfit: this.outfit, ownedOutfits: this.ownedOutfits, packages: [...this.packagesFound], t: Date.now(), n: ++this.saveN };
-    if (writeSave(SAVE_KEY, d, OUTFITS.length)) { this.saveExists = true; this.toast(silent ? 'Otomatik kayıt' : 'Oyun kaydedildi'); }
+    return { v: SAVE_VERSION, money: this.money, mIdx: this.mIdx, storyDone: this.storyDone, owned: pl.owned.slice(), mag: pl.mag.slice(), reserve: pl.reserve.slice(), hour: this.hour, outfit: this.outfit, ownedOutfits: this.ownedOutfits.slice(), packages: [...this.packagesFound], t: Date.now(), n: ++this.saveN };
+  }
+  saveGame(silent: boolean) {
+    if (writeSave(SAVE_KEY, this.snapshot(), OUTFITS.length)) { this.saveExists = true; this.toast(silent ? 'Otomatik kayıt' : 'Oyun kaydedildi'); }
     else this.toast('Kayıt yapılamadı');
   }
-  /** Tek ekonomi giriş noktası: para yalnızca earn/spend ile değişir (NaN/negatif reddedilir, bakiye < 0 olamaz). */
-  readonly moneyLog: { t: number; d: number; bal: number }[] = [];
-  earn(n: number) { if (!isFinite(n) || n <= 0) return; this.money = Math.min(99_999_999, this.money + Math.floor(n)); this.logMoney(n); }
-  spend(n: number) { if (!isFinite(n) || n <= 0) return; const d = Math.min(this.money, Math.floor(n)); this.money -= d; this.logMoney(-d); }
-  private logMoney(d: number) { this.moneyLog.push({ t: Date.now(), d, bal: this.money }); if (this.moneyLog.length > 100) this.moneyLog.shift(); }
+  slots(): (SlotInfo | null)[] { return [1, 2, 3].map((i) => slotInfo(i, OUTFITS.length)); }
+  saveSlot(i: number): boolean {
+    const ok = writeSlot(i, this.snapshot(), OUTFITS.length);
+    this.toast(ok ? `Slot ${i} kaydedildi` : `Slot ${i} kaydedilemedi`);
+    return ok;
+  }
+  loadSlot(i: number): boolean {
+    const r = readSlot(i, OUTFITS.length);
+    if (!r) { this.toast(`Slot ${i} boş`); return false; }
+    this.applySave(r.data, r.from);
+    this.world.setHour(this.hour); this.world.updateEnv(true);
+    this.toast(r.from === 'backup' ? `Slot ${i} yedekten yüklendi` : `Slot ${i} yüklendi`);
+    this.emitHud(true);
+    return true;
+  }
+  /** Tek ekonomi giriş noktası: para yalnızca earn/charge/spend ile değişir (NaN/negatif reddedilir, bakiye < 0 olamaz). */
+  get moneyLog() { return this.ledger.log; }
+  earn(n: number, reason = 'earn') { return this.ledger.earn(n, reason); }
+  /** Tam tutar düşer; yetersizse düşmez ve false döner. */
+  charge(n: number, reason = 'charge', once?: string) { return this.ledger.charge(n, reason, once); }
+  /** Bakiyenin elverdiği kadarını düşer (zorunlu ücretler). */
+  spend(n: number, reason = 'spend') { return this.ledger.chargeUpTo(n, reason); }
   exportSave(): string | null { const r = readSave(SAVE_KEY, OUTFITS.length); return r ? JSON.stringify(r.data) : null; }
   importSave(text: string): boolean {
     try {
@@ -1226,8 +1267,12 @@ export class Game {
   }
   private loadGame(): boolean {
     const r = readSave(SAVE_KEY, OUTFITS.length); if (!r) return false;
-    const d = r.data; const pl = this.pl; this.saveN = d.n;
-    if (r.from === 'backup') this.toast('Kayıt bozuktu, yedekten yüklendi');
+    this.applySave(r.data, r.from);
+    return true;
+  }
+  private applySave(d: SaveData, from: 'main' | 'backup') {
+    const pl = this.pl; this.saveN = d.n;
+    if (from === 'backup') this.toast('Kayıt bozuktu, yedekten yüklendi');
     this.money = d.money;
     this.mIdx = clamp(d.mIdx, 0, this.missions.length - 1); this.storyDone = d.storyDone;
     pl.owned = d.owned.slice(); pl.mag = d.mag.slice(); pl.reserve = d.reserve.slice();
@@ -1237,7 +1282,6 @@ export class Game {
     for (const n of d.packages) this.packagesFound.add(n);
     for (const pk of [...this.pickups]) if (pk.kind === 'package' && this.packagesFound.has(pk.value)) this.removePickup(pk);
     pl.weapon = pl.owned[1] ? 1 : 0;
-    return true;
   }
   continueGame() {
     this.audio.init(); this.audio.resume(); plinkUnlock();
@@ -1288,6 +1332,8 @@ export class Game {
   private saveGfx() { try { localStorage.setItem(GFX_KEY, JSON.stringify({ ...this.gfx, scale: this.baseScale })); } catch { /* */ } }
   private applyGfx() {
     const g = this.gfx, w = window.innerWidth, h = window.innerHeight;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     const pr = (this.isTouch ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)) * g.scale;
     this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false);
     this.composer.setPixelRatio(pr); this.composer.setSize(w, h);
@@ -1307,6 +1353,13 @@ export class Game {
     if (this.adaptT >= 2) {
       const avg = (this.ftAcc / this.ftN) * 1000;
       this.ftAcc = 0; this.ftN = 0; this.adaptT = 0;
+      if (this.updN) {
+        this.updWin.push(this.updAcc / this.updN);
+        if (this.updWin.length > 60) this.updWin.shift();
+        this.updAcc = 0; this.updN = 0;
+        const sorted = [...this.updWin].sort((a, b) => a - b);
+        this.updP95 = +sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))].toFixed(2);
+      }
       if (this.gfx.auto && !this.paused && this.mode === 'playing') {
         if (avg > 26 && this.gfx.scale <= 0.5 && this.viewK > 0.6) { this.viewK -= 0.1; this.goodT = 0; this.applyGfx(); }
         else if (avg > 26 && this.gfx.scale > 0.5) { this.gfx.scale = Math.max(0.5, this.gfx.scale - 0.08); this.goodT = 0; this.applyGfx(); }
@@ -1431,7 +1484,7 @@ export class Game {
     }
     c.driver = 'player'; c.mode = 'idle'; c.hand = false;
     this.inCar = c; this.camMode = this.camMode === 2 ? 0 : this.camMode;
-    this.audio.door();
+    this.audio.door({ x: c.x, y: c.y + 0.8, z: c.z });
     this.mouse.delete(2);
     if (c.police) this.toast('Polis aracı çalındı!');
   }
@@ -1447,7 +1500,7 @@ export class Game {
     c.driver = 'none'; c.throttle = 0; c.steer = 0; c.hand = c.type !== 'boat'; c.brake = 0.3;
     this.inCar = null;
     this.camYaw = c.yaw; this.camPitch = -0.1;
-    this.audio.honk(false); this.audio.door();
+    this.audio.honk(false); this.audio.door({ x: c.x, y: c.y + 0.8, z: c.z });
     this.pl.model.group.visible = true;
   }
   ejectToWater(c: Car) { if (this.inCar === c) { this.exitCar(true); this.toast('Araç suya battı!'); } }
@@ -1540,7 +1593,7 @@ export class Game {
     const muzzle = this.muzzlePos(new THREE.Vector3());
     const moving = Math.hypot(pl.vx, pl.vz) > 1.5;
     const spread = w.spread * (pl.aiming ? 0.55 : 1) * (moving ? 1.5 : 1);
-    this.audio.gun(w.id, 1);
+    this.audio.gun(w.id, 1, { x: pl.x, y: pl.y + 1.4, z: pl.z });
     this.alertPeds(pl.x, pl.z, 55);
     hearGun(this, pl.x, pl.z, 75);
     if (this.copNear(60) && w.id !== 0) this.addWanted(1);
@@ -1565,25 +1618,25 @@ export class Game {
     if (r.kind === 'ped' && r.ped) {
       this.damagePed(r.ped, dmg * (r.head ? 2.6 : 1), d, true);
       this.fx.smokePuff(end.x, end.y, end.z, 0, 0.5, 0, 0.5, 0.5, 0x8a1a1a, 0.6);
-      this.audio.bodyHit(0.6); this.hitT = 0.25; if (r.head) this.audio.hitmark();
+      this.audio.bodyHit(0.6, { x: end.x, y: end.y, z: end.z }); this.hitT = 0.25; if (r.head) this.audio.hitmark();
     } else if (r.kind === 'car' && r.car) {
       this.damageCar(r.car, dmg * 0.8, true);
       this.fx.spark(end.x, end.y, end.z, 5);
-      this.audio.impact(0.7);
+      this.audio.impact(0.7, { x: end.x, y: end.y, z: end.z });
       if (r.car.police && r.car.driver === 'cop') this.addWanted(2);
     } else if (r.kind === 'prop' && r.prop) {
       const p = r.prop; p.awake = true; p.vx += d.x * 5; p.vz += d.z * 5; p.vy = 3; p.wx = rand(-8, 8); p.wz = rand(-8, 8);
     } else if (r.kind === 'world') {
       this.fx.spark(end.x, end.y, end.z, 4);
       this.fx.smokePuff(end.x, end.y, end.z, 0, 0.4, 0, 0.5, 0.7, 0x9a9a9a, 0.35);
-      if (Math.random() < 0.4) this.audio.impact(0.35);
+      if (Math.random() < 0.4) this.audio.impact(0.35, { x: end.x, y: end.y, z: end.z });
     }
   }
 
   private punch() {
     const pl = this.pl;
     pl.fireCd = WEAPONS[0].rate; pl.punchT = 0.25; pl.fireT = 0;
-    this.audio.gun(0, 1);
+    this.audio.gun(0, 1, { x: pl.x, y: pl.y + 1.2, z: pl.z });
     const fx = Math.sin(pl.yaw), fz = Math.cos(pl.yaw);
     for (const p of this.peds) {
       if (p.state === 'dead' || p.kind === 'ally') continue;
@@ -1651,10 +1704,10 @@ export class Game {
       else this.fx.spark(to.x, to.y, to.z, 3);
     }
     this.tracers.add(from, to, new THREE.Color(3, 0.9, 0.5));
-    this.audio.gun(weapon, clamp(1 - d / 90, 0.15, 0.8));
+    this.audio.gun(weapon, clamp(1 - d / 90, 0.15, 0.8), { x: from.x, y: from.y, z: from.z });
     this.fx.fireBall(from.x, from.y, from.z, 0, 0, 0, 0.4, 0.06, 0xffc070, 1);
     if (hitIt && !blocked) { this.hurtPlayer(dmg); }
-    else if (d < 25) this.audio.impact(0.3);
+    else if (d < 25) this.audio.impact(0.3, { x: to.x, y: to.y, z: to.z });
   }
 
   // ---------------------------------------------------------------- hasar sistemi
@@ -1715,7 +1768,7 @@ export class Game {
     if (fromPlayer && c.police && c.driver === 'cop') this.addWanted(Math.max(2, this.stars));
     this.fx.spark(x, c.y + 0.6, z, Math.min(10, Math.floor(imp)));
     const d = Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z);
-    if (this.time - this.lastCrash > 0.12 && d < 70) { this.lastCrash = this.time; this.audio.crash(clamp(imp / 14, 0.15, 1) * (1 - d / 90)); }
+    if (this.time - this.lastCrash > 0.12 && d < 70) { this.lastCrash = this.time; this.audio.crash(clamp(imp / 14, 0.15, 1) * (1 - d / 90), { x: c.x, y: c.y + 0.8, z: c.z }); }
     if (mine) {
       this.shake = Math.max(this.shake, clamp(imp * 0.04, 0.1, 1));
       if (imp > 14) this.hurtPlayer((imp - 12) * 1.2);
@@ -1728,7 +1781,7 @@ export class Game {
     if (car) this.fires.add(x, z, Math.max(groundHeight(x, z), y - 0.8), 70, 0.9);
     this.boomLight.position.set(x, y + 2, z); this.boomLight.intensity = 600;
     const cd = Math.hypot(x - this.camera.position.x, z - this.camera.position.z);
-    this.audio.explosion(clamp(1.2 - cd / 220, 0.15, 1.2));
+    this.audio.explosion(clamp(1.2 - cd / 220, 0.15, 1.2), { x, y, z });
     if (cd < 90) this.shake = Math.max(this.shake, 1.3 * (1 - cd / 90));
     const from = new THREE.Vector3();
     for (const o of this.cars) {
@@ -2218,9 +2271,28 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- ses
+  private camFwd = new THREE.Vector3();
+  private occlCache = new Map<string, { t: number; v: boolean }>();
+  /** Dünya sesi için oklüzyon: kamera→kaynak ışını (0.3 s önbellek, sınırlı sayıda). */
+  private occluded(x: number, z: number): boolean {
+    const key = ((x * 0.25) | 0) + ':' + ((z * 0.25) | 0);
+    const c = this.occlCache.get(key);
+    if (c && this.time - c.t < 0.3) return c.v;
+    if (this.occlCache.size > 48) this.occlCache.clear();
+    const cam = this.camera.position;
+    const v = lineBlocked(this.col, cam.x, cam.z, x, z, Math.max(1.2, cam.y));
+    this.occlCache.set(key, { t: this.time, v });
+    return v;
+  }
   private updateAudio(dt: number) {
     const a = this.audio;
     if (!a.started) return;
+    const cam = this.camera;
+    this.camFwd.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    a.setListener(
+      { x: cam.position.x, y: cam.position.y, z: cam.position.z },
+      { x: this.camFwd.x, y: this.camFwd.y, z: this.camFwd.z },
+    );
     const c = this.inCar;
     a.setRadioLevel(!!c);
     if (c && !c.dead) {
@@ -2228,12 +2300,27 @@ export class Game {
       a.setEngine(vF, Math.max(0, c.throttle), true);
       a.setSkid(c.skid);
     } else { a.setEngine(0, 0, false); a.setSkid(0); }
-    let sd = 1e9;
-    for (const o of this.cars) if ((o.police || o.type === 'ambulance' || o.type === 'firetruck') && !o.dead && (o.mode === 'dispatch' || (this.stars > 0 && o.driver === 'cop'))) sd = Math.min(sd, Math.hypot(o.x - this.camera.position.x, o.z - this.camera.position.z));
-    a.setSiren(clamp(1 - sd / 150, 0, 1));
+    // en yakın ekip aracı → konumsal siren
+    let sd = 1e9, sp: { x: number; z: number } | null = null;
+    for (const o of this.cars) if ((o.police || o.type === 'ambulance' || o.type === 'firetruck') && !o.dead && (o.mode === 'dispatch' || (this.stars > 0 && o.driver === 'cop'))) {
+      const d = Math.hypot(o.x - cam.position.x, o.z - cam.position.z);
+      if (d < sd) { sd = d; sp = { x: o.x, z: o.z }; }
+    }
+    a.setSiren(clamp(1 - sd / 150, 0, 1), sp ? { x: sp.x, y: 1.5, z: sp.z } : undefined);
+    // yakın araç motorları (kendi aracı hariç, en yakın 3)
+    const near = this.cars
+      .filter((o) => o !== c && !o.dead && Math.abs(o.x - cam.position.x) < 90 && Math.abs(o.z - cam.position.z) < 90)
+      .map((o) => ({ o, d: Math.hypot(o.x - cam.position.x, o.z - cam.position.z) }))
+      .sort((p, q) => p.d - q.d).slice(0, 3)
+      .map(({ o }) => ({ x: o.x, z: o.z, speed: Math.hypot(o.vx, o.vz), throttle: Math.max(0, o.throttle), yaw: o.yaw }));
+    a.setTraffic(near);
     const px = this.pl.x;
     const water = Math.max(clamp((-px - 250) / 120, 0, 1), clamp((px - 260) / 120, 0, 1));
-    a.updateAmbient(dt, { night: this.world.night, water, speed: c ? Math.hypot(c.vx, c.vz) : 0 });
+    let nCars = 0, nPeds = 0;
+    for (const o of this.cars) if (Math.abs(o.x - cam.position.x) < 60 && Math.abs(o.z - cam.position.z) < 60) nCars++;
+    for (const p of this.peds) if (Math.abs(p.x - cam.position.x) < 30 && Math.abs(p.z - cam.position.z) < 30 && p.state !== 'dead') nPeds++;
+    const indoor = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside);
+    a.updateAmbient(dt, { night: this.world.night, water, speed: c ? Math.hypot(c.vx, c.vz) : 0, indoors: indoor, nearCars: nCars, nearPeds: nPeds });
   }
 
   // ---------------------------------------------------------------- HUD
