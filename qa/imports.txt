@@ -1,0 +1,57 @@
+# Import grafiği
+src/App.tsx: Game, Hud, Phone, glbmodels, touch, types
+src/Hud.tsx: types
+src/Phone.tsx: Game, types
+src/assets.d.ts: 
+src/game/Game.ts: activities, audio, events, fx, glbmodels, incidents, interior, missions, models, peds, physics, touch, types, vehicles, world
+src/game/activities.ts: Game, missions, types
+src/game/audio.ts: 
+src/game/events.ts: Game, physics, types, vehicles
+src/game/fx.ts: 
+src/game/glbmodels.ts: city.glb?inline, city_lod.glb?inline, ferrari.glb?inline, models
+src/game/incidents.ts: Game, types, vehicles
+src/game/interior.ts: Game, physics
+src/game/missions.ts: Game, physics, types, world
+src/game/models.ts: 
+src/game/peds.ts: Game, physics, types
+src/game/physics.ts: 
+src/game/streetprops.ts: 
+src/game/touch.ts: Game
+src/game/types.ts: models
+src/game/vehicles.ts: Game, physics, types
+src/game/world.ts: fx, glbmodels, physics, streetprops
+src/main.tsx: 
+src/utils/cn.ts: 
+
+# Hiçbir yerde kullanılmayan export'lar
+src/Hud.tsx: Controls
+src/game/models.ts: CarSpec
+src/game/models.ts: setFerrariFactory
+src/game/physics.ts: ROAD_HALF
+src/game/physics.ts: SHORE
+src/game/physics.ts: SLOPE
+src/game/physics.ts: SEA
+src/game/physics.ts: onBlockSlab
+src/game/physics.ts: onPier
+src/game/physics.ts: inInterior
+src/game/physics.ts: Box
+src/game/physics.ts: Circ
+src/game/physics.ts: Hit
+src/game/missions.ts: Step
+src/game/Game.ts: WEAPONS
+src/game/Game.ts: QualityPreset
+src/game/Game.ts: Gfx
+src/game/Game.ts: GFX_PRESETS
+src/game/Game.ts: Dialog
+src/game/glbmodels.ts: makeFerrariModel
+src/game/glbmodels.ts: QHumanOpts
+src/game/glbmodels.ts: KitPart
+src/game/interior.ts: MiniView
+src/game/incidents.ts: IncidentKind
+src/game/incidents.ts: Incident
+src/game/incidents.ts: IncidentView
+src/game/streetprops.ts: propGeo
+src/game/streetprops.ts: propMaterial
+src/game/types.ts: PedKind
+src/game/types.ts: PedState
+src/utils/cn.ts: cn

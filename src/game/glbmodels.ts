@@ -1,0 +1,347 @@
+// Gerçek (GLB) modeller: Ferrari 458 (araç), Mixamo karakterleri (Michelle, Vanguard).
+// Kaynak/lisanslar için bkz. CREDITS.md
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import cityUrl from '../assets/models/city.glb?inline';
+import cityLodUrl from '../assets/models/city_lod.glb?inline';
+import { makeGun, beamMat, beamGeo, addHeadlightFX, setQCarFactory, type HumanModel, type CarModel, type CarType, CAR_SPECS } from './models';
+
+// Quaternius (CC0) düşük çokgenli insan/araç paketleri: dosya adı -> data URI
+const Q_URLS = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob('../assets/models/{m,w,c,k,f}_*.glb', { query: '?inline', import: 'default', eager: true });
+
+interface Pack { city: GLTF; q: Record<string, GLTF> }
+let PACK: Pack | null = null;
+export const glbReady = () => !!PACK;
+
+async function parse(url: string, loader: GLTFLoader): Promise<GLTF> {
+  const buf = await (await fetch(url)).arrayBuffer();
+  return loader.parseAsync(buf, '');
+}
+export async function loadGlbAssets(): Promise<void> {
+  if (PACK) return;
+  const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
+  const [city, cityLod] = await Promise.all([parse(cityUrl, loader), parse(cityLodUrl, loader)]);
+  const q: Record<string, GLTF> = {};
+  await Promise.all(Object.entries(Q_URLS).map(async ([path, url]) => { const nm = path.split('/').pop()!.replace('.glb', ''); q[nm] = await parse(url, loader); }));
+  for (const g of Object.values(q)) g.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
+  // doku kalitesi: piksel (Nearest) örneklemeyi kaldır; mipmap + anisotropi
+  const seen = new Set<THREE.Texture>();
+  for (const g of [city, cityLod, ...Object.values(q)]) g.scene.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    for (const mt of Array.isArray(m.material) ? m.material : [m.material]) for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) {
+      const t = (mt as THREE.MeshStandardMaterial)[key] as THREE.Texture | null; if (!t || seen.has(t)) continue; seen.add(t);
+      t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+    }
+  });
+  buildKit(city); buildKit(cityLod);
+  PACK = { city, q };
+}
+
+/** CC0 GLB prop (Kenney): yüksekliğe göre ölçeklenir, tabanı y=0'a oturur. */
+export function cloneProp(name: string, height: number): THREE.Group | null {
+  const src = PACK?.q[name]; if (!src) return null;
+  const root = src.scene.clone(true); const bb = new THREE.Box3().setFromObject(root), sz = bb.getSize(new THREE.Vector3());
+  const k = height / Math.max(0.0001, sz.y); const g = new THREE.Group(); const h = new THREE.Group(); h.scale.setScalar(k);
+  root.position.set(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2); h.add(root); g.add(h);
+  root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = true; } });
+  return g;
+}
+
+/** Statik GLB'yi (tek/çok mesh) InstancedMesh'e çevirir. yerleşim: [x,y,z,rotY,ölçek]; height = ölçek 1'deki yükseklik. */
+export function instProp(name: string, height: number, pl: [number, number, number, number, number][], cast = true): THREE.Group | null {
+  const src = PACK?.q[name]; if (!src || !pl.length) return null;
+  const root = src.scene.clone(true); root.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(root), sz = bb.getSize(new THREE.Vector3());
+  const k = height / Math.max(0.0001, sz.y);
+  const norm = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2));
+  const grp = new THREE.Group(); grp.name = name; const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  root.traverse((o) => {
+    const m = o as THREE.Mesh; if (!m.isMesh) return;
+    const geo = m.geometry.clone();
+    for (const an of ['position', 'normal']) { const a = geo.getAttribute(an) as THREE.BufferAttribute | undefined; if (a && !(a.array instanceof Float32Array)) { const f = new Float32Array(a.count * 3); for (let q2 = 0; q2 < a.count; q2++) { f[q2 * 3] = a.getX(q2); f[q2 * 3 + 1] = a.getY(q2); f[q2 * 3 + 2] = a.getZ(q2); } geo.setAttribute(an, new THREE.BufferAttribute(f, 3)); } }
+    geo.applyMatrix4(tmp.copy(norm).multiply(m.matrixWorld));
+    let mat = m.material as THREE.MeshStandardMaterial;
+    if (mat.name === 'leafsGreen') { mat = mat.clone(); mat.color.setHex(0x3c8a34); mat.roughness = 0.85; mat.map = null; }
+    else if (mat.name === 'woodBark') { mat = mat.clone(); mat.color.setHex(0x7a5a38); mat.roughness = 0.95; mat.map = null; }
+    const im = new THREE.InstancedMesh(geo, mat, pl.length);
+    pl.forEach(([x, y, z, r, s], i) => { e.set(0, r, 0); q.setFromEuler(e); im.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s, s))); });
+    im.castShadow = cast; im.receiveShadow = true; im.frustumCulled = false; grp.add(im);
+  });
+  return grp;
+}
+
+/** Animasyonlu hayvan (husky/shiba/kedi). */
+export interface AnimalRig { obj: THREE.Group; play(clip: 'idle' | 'walk' | 'run'): void; update(dt: number): void }
+export function makeAnimal(name: string, length: number): AnimalRig | null {
+  const src = PACK?.q[name]; if (!src) return null;
+  const root = SkeletonUtils.clone(src.scene) as THREE.Group;
+  // Skinned + quantized geometri: bbox yanlış çıkar; kemik konumlarından ölçü al
+  root.updateMatrixWorld(true);
+  const bb = new THREE.Box3(), tv = new THREE.Vector3();
+  root.traverse((o) => { if ((o as THREE.Bone).isBone) bb.expandByPoint(o.getWorldPosition(tv)); });
+  const sz = bb.getSize(new THREE.Vector3());
+  const k = length * 1.1 / Math.max(0.0001, Math.max(sz.x, sz.z));
+  const g = new THREE.Group(), h = new THREE.Group(); h.scale.setScalar(k); root.position.y = -bb.min.y + 0.02 / k; h.add(root); g.add(h);
+  root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = false; } });
+  const mixer = new THREE.AnimationMixer(root);
+  const find = (re: RegExp) => src.animations.find((a) => re.test(a.name) && !/HitReact|Death|Attack/.test(a.name));
+  const clips = { idle: find(/(^|\|)Idle$/) ?? find(/Idle/), walk: find(/(^|\|)Walk$/) ?? find(/Jump/), run: find(/(Gallop|Run)$/) ?? find(/Walk/) };
+  let cur = ''; let act: THREE.AnimationAction | null = null;
+  return { obj: g, update: (dt) => mixer.update(dt), play(c) {
+    if (cur === c) return; cur = c; const clip = clips[c]; if (!clip) return;
+    const n = mixer.clipAction(clip); n.reset().fadeIn(0.2).play(); if (act) act.fadeOut(0.2); act = n;
+  } };
+}
+
+// ------------------------------------------------------------------ insanlar
+export interface GlbAnim {
+  play(clip: 'idle' | 'walk' | 'run' | 'dance', timeScale: number): void;
+  update(dt: number): void;
+  pose: 'none' | 'aim' | 'up' | 'phone' | 'cower' | 'sit';
+  pitch: number;
+  /** havada mı (zıplama/düşme) */
+  air: boolean;
+}
+
+
+
+
+// ------------------------------------------------------------------ Quaternius insanları (prosedürel iskelet animasyonu)
+const QO = ['Root', 'Hips', 'Abdomen', 'Torso', 'Chest', 'Neck', 'Head', 'ShoulderL', 'UpperArmL', 'LowerArmL', 'HandL', 'ShoulderR', 'UpperArmR', 'LowerArmR', 'HandR', 'UpperLegL', 'LowerLegL', 'FootL', 'UpperLegR', 'LowerLegR', 'FootR'];
+const SKIN_NAMES = new Set(['Skin']), HAIR_NAMES = new Set(['Hair', 'Hair_Blond', 'Hair_Brown', 'Eyebrows', 'Hair_Black']), KEEP_NAMES = new Set(['Eye', 'Visor']);
+const qMatCache = new Map<string, Map<string, THREE.Material>>();
+export interface QHumanOpts { skin?: number; hair?: number; tint?: number; scale?: number }
+
+function qMaterials(file: string, root: THREE.Object3D, o: QHumanOpts) {
+  const key = `${file}|${o.skin}|${o.hair}|${o.tint}`;
+  let map = qMatCache.get(key);
+  if (!map) {
+    map = new Map();
+    root.traverse((n) => {
+      const m = n as THREE.Mesh; if (!m.isMesh) return;
+      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+        if (map!.has(mat.uuid)) continue;
+        const c = mat.clone() as THREE.MeshStandardMaterial;
+        if (SKIN_NAMES.has(mat.name) && o.skin !== undefined) c.color.setHex(o.skin);
+        else if (HAIR_NAMES.has(mat.name) && o.hair !== undefined) c.color.setHex(o.hair);
+        else if (!KEEP_NAMES.has(mat.name) && !SKIN_NAMES.has(mat.name) && !HAIR_NAMES.has(mat.name) && o.tint !== undefined) c.color.multiply(new THREE.Color(o.tint));
+        c.roughness = Math.max(c.roughness, 0.7); c.metalness = 0;
+        map!.set(mat.uuid, c);
+      }
+    });
+    qMatCache.set(key, map);
+  }
+  root.traverse((n) => { const m = n as THREE.Mesh; if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map((x) => map!.get(x.uuid) ?? x) : (map!.get(m.material.uuid) ?? m.material); });
+}
+
+const Rq = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ'));
+
+export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
+  if (!PACK || !PACK.q[file]) throw new Error('Model yok: ' + file);
+  const root = SkeletonUtils.clone(PACK.q[file].scene) as THREE.Group;
+  root.updateMatrixWorld(true);
+  const bones: Record<string, THREE.Object3D> = {};
+  root.traverse((n) => { const nm = n.name; if (QO.includes(nm)) bones[nm] = n; });
+  const restM: Record<string, THREE.Quaternion> = {}, restL: Record<string, THREE.Quaternion> = {}, parent: Record<string, string | null> = {};
+  for (const n of QO) { const b = bones[n]; if (!b) continue; restM[n] = b.getWorldQuaternion(new THREE.Quaternion()); restL[n] = b.quaternion.clone(); parent[n] = b.parent && QO.includes(b.parent.name) ? b.parent.name : null; }
+  const P0 = bones.Root.parent ? bones.Root.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion();
+  const hipsY = bones.Hips.position.y;
+  const sgnL = bones.UpperArmL.getWorldPosition(new THREE.Vector3()).x >= 0 ? 1 : -1; // sol kol hangi yönde
+  qMaterials(file, root, o);
+  const group = new THREE.Group(), rig = new THREE.Group(), holder = new THREE.Group();
+  holder.scale.setScalar(o.scale ?? 0.94); holder.add(root); rig.add(holder); group.add(rig);
+
+  const cur: Record<string, THREE.Quaternion> = {}, tgt: Record<string, THREE.Quaternion | undefined> = {};
+  for (const n of QO) cur[n] = new THREE.Quaternion();
+  const tmp2 = new THREE.Quaternion();
+  const tq = (n: string, q: THREE.Quaternion) => { tgt[n] = (tgt[n] ?? new THREE.Quaternion()).copy(q).multiply(restM[n]); };
+
+  let clip: 'idle' | 'walk' | 'run' | 'dance' = 'idle', ts = 1, phase = Math.random() * 6.28, blend = 0, t = 0, airB = 0;
+  const hand = bones.HandR, handV = new THREE.Vector3();
+  const guns = [new THREE.Group(), makeGun(1), makeGun(2), makeGun(3), makeGun(4)];
+  const pivot = new THREE.Group(); root.add(pivot);
+  for (let i = 1; i < guns.length; i++) pivot.add(guns[i]);
+
+  const anim: GlbAnim = {
+    pose: 'none', pitch: 0, air: false,
+    play(c, s) { clip = c; ts = s; },
+    update(dt) {
+      t += dt;
+      const moving = clip === 'walk' || clip === 'run';
+      const base = clip === 'run' ? 9 : 5.7;
+      if (moving) phase += dt * base * ts;
+      blend += ((moving ? 1 : 0) - blend) * Math.min(1, dt * 8);
+      const a = (clip === 'run' ? 0.85 : 0.42) * blend, kmax = (clip === 'run' ? 1.5 : 0.75) * blend;
+      const sn = Math.sin(phase), cs = Math.cos(phase);
+      for (const k of QO) tgt[k] = undefined;
+      const sway = Math.sin(t * 1.6) * 0.03 * (1 - blend);
+      // gövde: ileri eğim + omuz/kalça karşıt dönüşü (yürürken sağ omuz, sol bacakla birlikte ileri), baş sabit
+      airB += ((anim.air ? 1 : 0) - airB) * Math.min(1, dt * 12);
+      const lean = (clip === 'run' ? 0.2 : 0.05) * blend, tw = (clip === 'run' ? 0.3 : 0.15) * blend * sn * sgnL;
+      tq('Hips', Rq(0, -tw * 0.5, 0)); tq('Abdomen', Rq(lean, tw * 0.5, 0)); tq('Torso', Rq(lean * 1.1, tw * 0.9, 0)); tq('Chest', Rq(lean * 1.2, tw, 0));
+      tgt['Head'] = restM['Head'].clone().premultiply(Rq(lean * 0.4, 0, 0));
+      // bacaklar
+      for (const side of ['L', 'R'] as const) {
+        const sg = side === 'L' ? 1 : -1, s1 = sn * sg, c1 = cs * sg;
+        const th = -a * s1, k = kmax * Math.max(0, c1);
+        tq('UpperLeg' + side, Rq(th, 0, 0)); tq('LowerLeg' + side, Rq(th + k, 0, 0)); tq('Foot' + side, Rq((th > 0 ? Math.min(th, 0.8) * 0.9 : th * 0.25) * blend + k * 0.12, 0, 0));
+      }
+      if (anim.pose === 'cower' || anim.pose === 'sit') for (const side of ['L', 'R'] as const) { tq('UpperLeg' + side, Rq(-1.45, 0, 0)); tq('LowerLeg' + side, Rq(-1.45 + 1.55, 0, 0)); tq('Foot' + side, Rq(0, 0, 0)); }
+      // kollar
+      const armSide = (side: 'L' | 'R') => {
+        const sd = side === 'L' ? sgnL : -sgnL, sg = side === 'L' ? 1 : -1;
+        const down = Rq(0, 0, -sd * 1.3 + sway * sd);
+        if (anim.pose === 'aim') {
+          const q = Rq(-anim.pitch, 0, 0).multiply(Rq(0, -sd * (side === 'R' ? 1.5 : 1.35), 0));
+          tq('UpperArm' + side, q); tq('LowerArm' + side, q); tq('Hand' + side, q);
+        } else if (anim.pose === 'up') {
+          const q = Rq(-0.15, 0, 0).multiply(Rq(0, 0, sd * 1.35)); tq('UpperArm' + side, q); tq('LowerArm' + side, q); tq('Hand' + side, q);
+        } else if (anim.pose === 'cower') {
+          const q = Rq(-2.5, 0, 0).multiply(Rq(0, 0, sd * 0.35)); tq('UpperArm' + side, q); tq('LowerArm' + side, Rq(-2.9, 0, 0).multiply(Rq(0, 0, sd * 0.35))); tq('Hand' + side, q);
+        } else if (anim.pose === 'sit') {
+          tq('UpperArm' + side, Rq(-0.7, 0, 0).multiply(down)); tq('LowerArm' + side, Rq(-1.5 + Math.sin(t * 1.3 + (side === 'L' ? 1 : 0)) * 0.12, 0, 0).multiply(down));
+        } else if (anim.pose === 'phone' && side === 'R') {
+          tq('UpperArm' + side, Rq(-0.35, 0, 0).multiply(down)); tq('LowerArm' + side, Rq(-2.2, 0, 0).multiply(down));
+        } else {
+          const sw = a * 0.8 * sn * sg;
+          const bend = 0.12 + (clip === 'run' ? 0.9 : 0.25) * blend;
+          tq('UpperArm' + side, Rq(sw, 0, 0).multiply(down)); tq('LowerArm' + side, Rq(sw - bend, 0, 0).multiply(down));
+        }
+      };
+      armSide('L'); armSide('R');
+      if (airB > 0.02) {   // zıplama / düşüş: bir diz yukarı, kollar yukarı-yana
+        const mix = (n: string, q: THREE.Quaternion) => { const t0 = tgt[n] ?? restM[n].clone(); tgt[n] = t0.clone().slerp(q.clone().multiply(restM[n]), airB); };
+        mix('UpperLegL', Rq(-0.95, 0, 0)); mix('LowerLegL', Rq(0.35, 0, 0)); mix('FootL', Rq(0.35, 0, 0));
+        mix('UpperLegR', Rq(0.3, 0, 0)); mix('LowerLegR', Rq(0.95, 0, 0)); mix('FootR', Rq(0.5, 0, 0));
+        for (const side of ['L', 'R'] as const) { const sd = side === 'L' ? sgnL : -sgnL, q = Rq(-0.6, 0, 0).multiply(Rq(0, 0, sd * 2.0)); mix('UpperArm' + side, q); mix('LowerArm' + side, q); mix('Hand' + side, q); }
+      }
+      // iskelet zincirini uygula (üst -> alt)
+      for (const n of QO) {
+        const b = bones[n]; if (!b) continue;
+        const pn = parent[n], pq = pn ? cur[pn] : P0, tg = tgt[n];
+        if (tg) { tmp2.copy(pq).invert(); b.quaternion.copy(tmp2.multiply(tg)); cur[n].copy(tg); }
+        else { b.quaternion.copy(restL[n]); cur[n].copy(pq).multiply(restL[n]); }
+      }
+      // Bacaklar açıldıkça kalça alçalmalı (düz bacak L*cosθ); aksi halde ayaklar yerden kalkar ve karakter "zıplıyor/uzuyor" görünür.
+      const thMax = Math.max(Math.abs(a * sn), Math.abs(a * sn) + 0) ; // iki bacak karşıt fazda: aynı genlik
+      const kneeLift = Math.max(0, cs) * kmax * 0.5;                 // sallanan bacağın dizi bükülünce biraz yükselir
+      const cowerDrop = anim.pose === 'cower' ? hipsY * 0.42 : anim.pose === 'sit' ? hipsY * 0.46 : 0;
+      bones.Hips.position.y = hipsY - cowerDrop - hipsY * (clip === 'run' ? 0.8 : 0.96) * (1 - Math.cos(thMax)) + hipsY * 0.04 * Math.abs(cs) * blend * (clip === 'run' ? 1 : 0.5) - hipsY * 0.0 * kneeLift;
+      // silah ele
+      if (guns.some((g, i) => i > 0 && g.visible)) {
+        root.updateMatrixWorld(true);
+        hand.getWorldPosition(handV); root.worldToLocal(handV);
+        pivot.position.copy(handV);
+        if (anim.pose === 'aim') pivot.quaternion.copy(Rq(-anim.pitch, 0, 0)); else pivot.quaternion.copy(Rq(1.15, 0, 0));
+      }
+    },
+  };
+  const dummy = () => new THREE.Group();
+  return { group, rig, legL: dummy(), legR: dummy(), armL: dummy(), armR: dummy(), guns, anim };
+}
+
+// ------------------------------------------------------------------ Quaternius araçları
+const Q_CARS: Partial<Record<CarType, string[]>> = { sedan: ['c_NormalCar1', 'c_NormalCar2', 'k_sedan', 'k_hatchback_sports'], suv: ['c_SUV', 'k_suv', 'k_suv_luxury'], taxi: ['c_Taxi', 'k_taxi'], police: ['c_Cop', 'k_police_car'], sport: ['c_SportsCar', 'c_SportsCar2', 'k_sedan_sports'], ambulance: ['k_ambulance'], van: ['k_delivery_van', 'k_garbage_truck', 'k_truck'], firetruck: ['k_firetruck'] };
+function makeQCar(type: CarType, color: number): CarModel | null {
+  const files = Q_CARS[type]; if (!PACK || !files) return null;
+  const file = files[Math.floor(Math.random() * files.length)];
+  const spec = CAR_SPECS[type];
+  const root = PACK.q[file].scene.clone(true);
+  const bb = new THREE.Box3().setFromObject(root), size = bb.getSize(new THREE.Vector3());
+  const sc = spec.len / size.z;
+  const group = new THREE.Group(), body = new THREE.Group(), holder = new THREE.Group();
+  holder.scale.setScalar(sc); holder.add(root); body.add(holder); group.add(body);
+  const head = new THREE.MeshBasicMaterial({ color: 0x222222 }), tail = new THREE.MeshBasicMaterial({ color: 0x330000 });
+  let bodyMat: THREE.MeshPhysicalMaterial | null = null;
+  const recolor = type !== 'taxi' && type !== 'police';
+  const spins: THREE.Object3D[] = [], steers: THREE.Object3D[] = [];
+  const wheels: THREE.Object3D[] = [];
+  root.traverse((n) => {
+    if (/wheel/i.test(n.name) && n.parent === root) wheels.push(n);
+    const m = n as THREE.Mesh; if (!m.isMesh) return;
+    m.castShadow = true;
+    const swap = (mat: THREE.Material) => {
+      if (mat.name === 'Paint') {
+        if (!bodyMat) { const sm = mat as THREE.MeshStandardMaterial; bodyMat = new THREE.MeshPhysicalMaterial({ color: recolor ? color : sm.color, metalness: 0.7, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 }); }
+        return bodyMat;
+      }
+      if (mat.name === 'LampHead') return head;
+      if (mat.name === 'LampTail') return tail;
+      const sm = mat as THREE.MeshStandardMaterial; if (sm.isMeshStandardMaterial) { sm.metalness = Math.min(sm.metalness, 0.35); }
+      return mat;
+    };
+    m.material = Array.isArray(m.material) ? m.material.map(swap) : swap(m.material);
+  });
+  if (!bodyMat) bodyMat = new THREE.MeshPhysicalMaterial({ color });
+  for (const w of wheels) {
+    const front = /front/i.test(w.name);
+    const spin = new THREE.Group(), steer = new THREE.Group();
+    steer.position.copy(w.position); w.position.set(0, 0, 0);
+    root.remove(w); spin.add(w); steer.add(spin); root.add(steer);
+    spins.push(spin); if (front) steers.push(steer);
+  }
+  const H = size.y * sc, L = spec.len;
+  const beams: THREE.Mesh[] = [];
+  for (const sx of [-1, 1]) { const bm = new THREE.Mesh(beamGeo, beamMat); bm.position.set(sx * 0.6, H * 0.4, L / 2 - 0.1); bm.rotation.x = 0.07; bm.visible = false; body.add(bm); beams.push(bm); }
+  addHeadlightFX(body, [-spec.wid / 2 + 0.38, spec.wid / 2 - 0.38], H * 0.4, L / 2 - 0.1, beams);
+  let bar: CarModel['bar'];
+  if (type === 'police' || type === 'ambulance' || type === 'firetruck') {
+    const red = new THREE.MeshBasicMaterial({ color: 0x220000 }), blue = new THREE.MeshBasicMaterial({ color: 0x000022 });
+    const geo = new THREE.BoxGeometry(0.42, 0.1, 0.22);
+    const r = new THREE.Mesh(geo, red), b = new THREE.Mesh(geo, blue);
+    r.position.set(-0.24, H + 0.02, -0.1); b.position.set(0.24, H + 0.02, -0.1); body.add(r, b);
+    bar = { red, blue };
+  }
+  return { group, body, spins, steers, head, tail, bar, bodyMat, beams, spec };
+}
+setQCarFactory((type, color) => {
+  return makeQCar(type, color);
+});
+
+
+// ------------------------------------------------------------------ Quaternius Downtown City MegaKit (CC0)
+export interface KitPart { geo: THREE.BufferGeometry; mat: THREE.Material }
+const KIT = new Map<string, KitPart[]>();
+function buildKit(gltf: GLTF) {
+  gltf.scene.updateMatrixWorld(true);
+  for (const child of gltf.scene.children) {
+    const parts: KitPart[] = [];
+    child.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const geo = m.geometry.clone();
+      // meshopt/quantization: normalize edilmiş int16 öznitelikleri float'a çevir (matris uygularken kırpılmasın)
+      for (const k of Object.keys(geo.attributes)) {
+        const a = geo.getAttribute(k) as THREE.BufferAttribute;
+        if (!(a.array instanceof Float32Array) || (a as unknown as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute) {
+          const f = new Float32Array(a.count * a.itemSize);
+          for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = [a.getX, a.getY, a.getZ, a.getW][c].call(a, i);
+          geo.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize));
+        }
+      }
+      geo.applyMatrix4(m.matrixWorld);
+      geo.deleteAttribute('color'); // vertex rengi paketin aşınma maskesi; kapalı
+      const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
+      mat.vertexColors = false; mat.needsUpdate = true;
+      parts.push({ geo, mat });
+    });
+    // aynı materyali paylaşan parçaları tek geometride birleştir (çizim çağrısı sayısını düşürür, görünüm aynı)
+    const by = new Map<string, KitPart[]>();
+    for (const q of parts) { const l = by.get(q.mat.uuid) ?? []; l.push(q); by.set(q.mat.uuid, l); }
+    const merged: KitPart[] = [];
+    for (const l of by.values()) {
+      if (l.length === 1) { merged.push(l[0]); continue; }
+      const keys = Object.keys(l[0].geo.attributes).filter((k) => l.every((q) => q.geo.attributes[k]));
+      for (const q of l) for (const k of Object.keys(q.geo.attributes)) if (!keys.includes(k)) q.geo.deleteAttribute(k);
+      for (const q of l) if (!q.geo.index) q.geo.setIndex([...Array(q.geo.attributes.position.count).keys()]);
+      const g = mergeGeometries(l.map((q) => q.geo), false);
+      merged.push(g ? { geo: g, mat: l[0].mat } : l[0]);
+    }
+    KIT.set(child.name, merged);
+  }
+}
+export const kit = (name: string): KitPart[] => { const k = KIT.get(name); if (!k) throw new Error('Kit parçası yok: ' + name); return k; };
+export const kitBox = (name: string) => { const b = new THREE.Box3(); for (const p of kit(name)) { p.geo.computeBoundingBox(); b.union(p.geo.boundingBox!); } return b; };

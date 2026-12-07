@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+html, body, #root { margin: 0; height: 100%; background: #000; overflow: hidden; }
+body { user-select: none; -webkit-user-select: none; cursor: default; }
+canvas { display: block; outline: none; }
+
+@keyframes slideIn { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes areaIn { 0% { opacity: 0; transform: translateY(8px); } 8% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes bannerIn { from { transform: translateX(-50%) scale(1.8); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
+@keyframes wastedIn { 0% { opacity: 0; transform: scale(1.5); letter-spacing: 0.4em; } 40% { opacity: 1; } 100% { opacity: 1; transform: scale(1); letter-spacing: 0.08em; } }
+@keyframes blinkStar { 50% { opacity: 0.15; } }

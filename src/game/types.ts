@@ -1,0 +1,75 @@
+import type * as THREE from 'three';
+import type { CarModel, CarType, HumanModel } from './models';
+
+export interface Car {
+  id: number; type: CarType; model: CarModel; color: number;
+  lodT?: number;
+  x: number; y: number; z: number; yaw: number; vx: number; vz: number; vy: number; yawRate: number;
+  hp: number; maxHp: number; driver: 'none' | 'ai' | 'cop' | 'player';
+  mode: 'traffic' | 'chase' | 'idle' | 'dispatch';
+  throttle: number; steer: number; brake: number; hand: boolean; steerCur: number;
+  pitch: number; roll: number; rollV: number; lastVF: number;
+  nodeA: number; nodeB: number; prevA: number; prevB: number;
+  burn: number; dead: boolean; exploded: boolean; halfLen: number; halfW: number; keep: boolean;
+  stuck: number; reverse: number; revSteer: number; police: boolean; mass: number; accel: number; maxSpeed: number;
+  smokeT: number; copsSpawned: boolean; shootCd: number; thinkT: number; skid: number; clear: boolean; blocked: number;
+  lastHit: number;
+  dest?: { x: number; z: number };
+  fleeing?: boolean; sink?: number; wakeT?: number; waitRed?: number;
+}
+
+export type PedKind = 'civ' | 'gang' | 'cop' | 'ally' | 'doc' | 'boss' | 'hostage' | 'swimmer' | 'sunbather';
+export type PedState =
+  | 'walk' | 'flee' | 'dead' | 'idle' | 'attack'
+  | 'patrol' | 'alert' | 'search' | 'cover' | 'cower' | 'phone' | 'surrender' | 'arrest' | 'follow' | 'swim' | 'lie' | 'chat';
+
+export interface Ped {
+  id: number; kind: PedKind; model: HumanModel;
+  lodT?: number;
+  /** Ekip görevi: hedefe yürü, varınca pose ile çalış (IncidentManager yönetir) */
+  script?: { x: number; z: number; spd: number; r: number; pose?: 'cower' | 'phone' | 'aim' | 'none'; face?: number; arrived: boolean };
+  // günlük rutin
+  sched?: { homeU: number; homeV: number; workU: number; workV: number; lunch: boolean; night: boolean };
+  goalU?: number; goalV?: number; goalName?: string; goalHold?: number; schedT?: number;
+  x: number; y: number; z: number; yaw: number; vx: number; vz: number; vy: number;
+  hp: number; maxHp: number; state: PedState;
+  tu: number; tv: number; pu: number; pv: number; fear: number; thx: number; thz: number;
+  shootCd: number; keep: boolean; phase: number; deadT: number; hostile: boolean; speedMul: number;
+  weapon: number; dmg: number; strafe: number; strafeT: number; fallT: number; losT: number; los: boolean;
+  tough: boolean; dropped: boolean; aimPitch: number;
+  // yapay zekâ
+  homeX: number; homeZ: number; lkx: number; lkz: number; reactT: number; stateT: number; role: number; lookYaw?: number; idleKind?: 'talk' | 'phone' | 'look' | 'stretch';
+  coverX: number; coverZ: number; hasCover: boolean; coverT: number; peekT: number; burst: number;
+  stuckT: number; avoidT: number; avoidDir: number; lastX: number; lastZ: number; checkT: number;
+  callT: number; witness: boolean; name?: string; warned: boolean; waveId: number;
+  wpx: number; wpz: number; wpT: number; riding: boolean; follow: boolean; decided: boolean; barkT: number; origKind?: PedKind; dodgeT: number;
+}
+
+export interface Pickup {
+  kind: 'cash' | 'health' | 'armor' | 'ammo' | 'weapon' | 'bag' | 'case' | 'package';
+  x: number; z: number; value: number; weapon?: number; mesh: THREE.Object3D; t: number; keep: boolean; life: number;
+}
+
+export interface Rocket { mesh: THREE.Object3D; x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; own: boolean }
+
+export interface ShopItem { id: string; label: string; price: number; note?: string; disabled?: boolean }
+export interface ShopState { title: string; subtitle: string; items: ShopItem[] }
+
+export interface HudState {
+  mode: 'loading' | 'menu' | 'playing' | 'paused' | 'dead';
+  hp: number; armor: number; money: number; stars: number; starsFlash: boolean;
+  weapon: { id: number; name: string; mag: number; reserve: number; reloading: boolean };
+  inCar: boolean; speed: number; gear: number; carHp: number; radio: string;
+  clock: string; objective: string; mission: string; timer: number;
+  subtitle: { speaker: string; text: string } | null; cine: boolean;
+  banner: { title: string; sub: string; kind: 'pass' | 'fail' | 'info' } | null;
+  toasts: { id: number; text: string }[]; area: string; areaKey: number;
+  prompt: string; aiming: boolean; armed: boolean; hit: boolean; hurt: number; speedFx: number; muted: boolean; night: number;
+  wasted: boolean; progress: string;
+  shop: ShopState | null; boss: { name: string; hp: number } | null; swimming: boolean; arrest: number; busted: boolean;
+  hasSave: boolean; packages: string; side: string;
+  map: boolean; gps: { dist: number; eta: number; wp: boolean } | null;
+  phone: { open: boolean; incidents: { id: number; label: string; status: string; eta: number }[]; msgs: { from: string; text: string; t: string }[] };
+  mini: { title: string; text: string; meter: number; lo: number; hi: number; score: number; shots: number } | null;
+  opts?: { autoGas: boolean; assist: boolean; tilt: boolean; dayRate: number; shake: boolean; sens: number }; binds?: Record<string, string>; vol?: { music: number; sfx: number; amb: number }; perf: string; gfx: { preset: string; auto: boolean; scale: number; shadows: number; bloom: boolean };
+}

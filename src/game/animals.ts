@@ -1,0 +1,74 @@
+// Sokak hayvanları: Kenney/Quaternius CC0 husky, shiba, kedi. Blok kaldırımında dolaşır (yol karşıya geçmez).
+import type { Game } from './Game';
+import { makeAnimal, type AnimalRig } from './glbmodels';
+import { sideX } from './physics';
+
+interface Animal { rig: AnimalRig; u: number; v: number; tu: number; tv: number; x: number; z: number; yaw: number; speed: number; wait: number; axis: 0 | 1; cat: boolean; friend?: boolean; love?: number; petT?: number; name?: string }
+const KINDS: [string, number, number][] = [['k_husky', 1.1, 1.3], ['k_shiba', 0.9, 1.2], ['k_cat', 0.55, 1.0], ['k_pug', 0.6, 0.9]];
+const partner = (u: number) => (u & 1 ? u + 1 : u - 1);
+
+export class AnimalManager {
+  list: Animal[] = []; private spawnT = 0;
+  /** E ile: en yakın hayvanı sev (arkadaş olur ve takip eder); arkadaşsa ve paran varsa mama ver. true = işlendi. */
+  nearest(maxD = 2.6): Animal | null { const g = this.g; let b: Animal | null = null, bd = maxD; for (const a of this.list) { const d = Math.hypot(a.x - g.pl.x, a.z - g.pl.z); if (d < bd) { bd = d; b = a; } } return b; }
+  petNearest(): boolean {
+    const g = this.g, a = this.nearest(); if (!a || g.inCar) return false;
+    a.petT = 3; a.wait = Math.max(a.wait, 3); a.yaw = Math.atan2(g.pl.x - a.x, g.pl.z - a.z); a.love = (a.love ?? 0) + 1;
+    g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: 0.35, cooldown: 0.5 });
+    if (!a.friend) { a.friend = true; g.toast(a.cat ? 'Kedi seni sevdi — artık peşinden geliyor' : 'Köpeğin kuyruğu çalışıyor — artık peşinden geliyor'); return true; }
+    if (a.love > 1 && g.money >= 5) { g.money -= 5; a.love = 0; g.toast('Mama verdin (-$5) · çok mutlu'); g.audio.cash(); return true; }
+    g.toast(a.cat ? 'Kediyi sevdin' : 'Köpeği sevdin'); return true;
+  }
+  dismissFriends() { for (const a of this.list) a.friend = false; }
+  constructor(private g: Game) {}
+  private spawn() {
+    const g = this.g;
+    for (let i = 0; i < 20; i++) {
+      const u = Math.floor(Math.random() * 18), v = Math.floor(Math.random() * 18), x = sideX(u), z = sideX(v), d = Math.hypot(x - g.pl.x, z - g.pl.z);
+      if (d < 35 || d > 150) continue;
+      const [nm, len, sp] = KINDS[Math.floor(Math.random() * KINDS.length)];
+      const rig = makeAnimal(nm, len); if (!rig) return;
+      rig.obj.position.set(x, 0, z); g.scene.add(rig.obj); rig.play('idle');
+      this.list.push({ rig, u, v, tu: u, tv: v, x, z, yaw: 0, speed: sp, wait: Math.random() * 3, axis: Math.random() < 0.5 ? 0 : 1, cat: nm === 'k_cat' }); return;
+    }
+  }
+  update(dt: number) {
+    const g = this.g;
+    if (g.interior?.inside || g.cafe?.inside || g.venues?.inside) { for (const a of this.list) a.rig.obj.visible = false; return; }
+    this.spawnT -= dt;
+    if (this.spawnT <= 0) { this.spawnT = 2; if (this.list.filter((q) => !q.friend).length < 6 && !(g.hour >= 23 || g.hour < 5)) this.spawn(); }
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const a = this.list[i], d = Math.hypot(a.x - g.pl.x, a.z - g.pl.z);
+      if (d > 220 && !a.friend) { g.scene.remove(a.rig.obj); this.list.splice(i, 1); continue; }
+      a.rig.obj.visible = true;
+      // oyuncu/araç yaklaşırsa kaç
+      let flee = d < 6 && Math.hypot(g.pl.vx ?? 0, g.pl.vz ?? 0) > 6;
+      if (a.petT && a.petT > 0) a.petT -= dt;
+      if (a.friend && !(a.petT && a.petT > 0)) {
+        // arkadaş: oyuncuyu takip et (kaldırım/yol sınırı gözetmeksizin; arabadayken uzakta bekler)
+        const fd = d, want = Math.atan2(g.pl.x - a.x, g.pl.z - a.z); let da = want - a.yaw; da = Math.atan2(Math.sin(da), Math.cos(da)); a.yaw += da * Math.min(1, dt * 7);
+        if (fd > 2.4 && !g.inCar) { const sp = fd > 9 ? a.speed * 3.2 : fd > 5 ? a.speed * 2.2 : a.speed * 1.3; a.x += Math.sin(a.yaw) * sp * dt; a.z += Math.cos(a.yaw) * sp * dt; a.rig.play(fd > 5 ? 'run' : 'walk'); }
+        else a.rig.play('idle');
+        if (fd > 60 || g.inCar && fd > 25) { a.friend = false; }
+        a.rig.obj.position.set(a.x, 0, a.z); a.rig.obj.rotation.y = a.yaw; a.rig.update(dt); continue;
+      }
+      if (a.wait > 0) { a.wait -= dt; a.rig.play('idle'); }
+      else {
+        const tx = sideX(a.tu), tz = sideX(a.tv), dx = tx - a.x, dz = tz - a.z, dist = Math.hypot(dx, dz);
+        if (dist < 0.4) {
+          a.u = a.tu; a.v = a.tv; a.axis = a.axis ? 0 : 1;
+          const nu = a.axis === 0 ? partner(a.u) : a.u, nv = a.axis === 1 ? partner(a.v) : a.v;
+          if (nu < 0 || nu > 17 || nv < 0 || nv > 17) { a.axis = a.axis ? 0 : 1; } else { a.tu = nu; a.tv = nv; }
+          a.wait = Math.random() < 0.4 ? 1 + Math.random() * 4 : 0;
+        } else {
+          const sp = a.speed * (flee ? 3 : 1), want = Math.atan2(dx, dz); let da = want - a.yaw; da = Math.atan2(Math.sin(da), Math.cos(da));
+          a.yaw += da * Math.min(1, dt * 6); a.x += Math.sin(a.yaw) * sp * dt; a.z += Math.cos(a.yaw) * sp * dt;
+          a.rig.play(flee ? 'run' : 'walk');
+        }
+      }
+      a.rig.obj.position.set(a.x, 0, a.z); a.rig.obj.rotation.y = a.yaw;
+      a.rig.update(dt);
+      if (d < 14 && a.wait > 0 && Math.random() < dt * 0.04) g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: 0.25, cooldown: 4 });
+    }
+  }
+}

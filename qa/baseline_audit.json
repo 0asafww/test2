@@ -1,0 +1,490 @@
+{
+ "boot": {
+  "bootMs": 2627,
+  "mode": "menu",
+  "canvas": true,
+  "renderer": "WebGL2",
+  "hasSave": false
+ },
+ "missions": [
+  {
+   "i": 0,
+   "title": "Gün Batımı",
+   "steps": 3,
+   "markers": [
+    {
+     "step": 1,
+     "x": -261,
+     "z": 10,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 1,
+   "title": "İlk Teslimat",
+   "steps": 3,
+   "markers": [
+    {
+     "step": 0,
+     "x": -125,
+     "z": 163,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": 127,
+     "z": 78,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 2,
+   "title": "Kırmızı Şimşek",
+   "steps": 2,
+   "markers": [
+    {
+     "step": 0,
+     "x": -121,
+     "z": 161,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": -254,
+     "z": 200,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 3,
+   "title": "Depo 7",
+   "steps": 3,
+   "markers": [
+    {
+     "step": 1,
+     "x": -226,
+     "z": 222,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": -212,
+     "z": 228,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": -198,
+     "z": 224,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": -234,
+     "z": 216,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": -204,
+     "z": 216,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": -190,
+     "z": 228,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": -220,
+     "z": 232,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": -212,
+     "z": 206,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 4,
+   "title": "Kaçış",
+   "steps": 1,
+   "markers": [],
+   "err": null
+  },
+  {
+   "i": 5,
+   "title": "Sokak Yarışı",
+   "steps": 4,
+   "markers": [
+    {
+     "step": 1,
+     "x": 5,
+     "z": 30,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 0,
+     "z": 85,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 6,
+   "title": "Sinek",
+   "steps": 2,
+   "markers": [
+    {
+     "step": 0,
+     "x": -165,
+     "z": 10,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 7,
+   "title": "Silah Dükkanı Baskını",
+   "steps": 4,
+   "markers": [
+    {
+     "step": 0,
+     "x": 212,
+     "z": 78,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": 196,
+     "z": 86,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": 226,
+     "z": 84,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": 212,
+     "z": 92,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 194,
+     "z": 72,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 230,
+     "z": 74,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 206,
+     "z": 92,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 220,
+     "z": 92,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 8,
+   "title": "Polis Dosyası",
+   "steps": 3,
+   "markers": [
+    {
+     "step": 0,
+     "x": -127,
+     "z": -6,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": -121,
+     "z": -3,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 9,
+   "title": "Büyük Vurgun",
+   "steps": 4,
+   "markers": [
+    {
+     "step": 0,
+     "x": 42,
+     "z": -6,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": 28,
+     "z": -50,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": 56,
+     "z": -50,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": 28,
+     "z": -34,
+     "blocked": false
+    },
+    {
+     "step": 1,
+     "x": 56,
+     "z": -34,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": -352,
+     "z": -240,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 10,
+   "title": "Lale Kaçırıldı",
+   "steps": 7,
+   "markers": [
+    {
+     "step": 1,
+     "x": 212,
+     "z": -216,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 200,
+     "z": -222,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 222,
+     "z": -220,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 212,
+     "z": -212,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 194,
+     "z": -210,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": 228,
+     "z": -208,
+     "blocked": false
+    },
+    {
+     "step": 3,
+     "x": 212,
+     "z": -208,
+     "blocked": false
+    },
+    {
+     "step": 5,
+     "x": 127,
+     "z": 78,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 11,
+   "title": "Diego’nun Konvoyu",
+   "steps": 2,
+   "markers": [
+    {
+     "step": 0,
+     "x": 89,
+     "z": 177,
+     "blocked": false
+    },
+    {
+     "step": 0,
+     "x": 89,
+     "z": 193,
+     "blocked": false
+    },
+    {
+     "step": 0,
+     "x": 89,
+     "z": 209,
+     "blocked": false
+    }
+   ],
+   "err": null
+  },
+  {
+   "i": 12,
+   "title": "Son Hesaplaşma",
+   "steps": 5,
+   "markers": [
+    {
+     "step": 1,
+     "x": -452,
+     "z": -100,
+     "blocked": false
+    },
+    {
+     "step": 2,
+     "x": -440,
+     "z": -100,
+     "blocked": false
+    },
+    {
+     "step": 3,
+     "x": -455,
+     "z": -66,
+     "blocked": false
+    }
+   ],
+   "err": null
+  }
+ ],
+ "sides": [
+  {
+   "id": "courier",
+   "markers": [],
+   "active": false
+  },
+  {
+   "id": "race",
+   "markers": [],
+   "active": false
+  },
+  {
+   "id": "vigilante",
+   "markers": [],
+   "active": false
+  }
+ ],
+ "save": {
+  "roundtrip": true,
+  "corruptNoThrow": true,
+  "badFieldsNoThrow": true,
+  "backupKeys": 0,
+  "versioned": true
+ },
+ "shop": {
+  "firstBuy": 0,
+  "secondBuy": 0,
+  "owned": [
+   true,
+   true
+  ],
+  "brokeCannotBuy": true
+ },
+ "sim": {
+  "traffic": {
+   "n": 10,
+   "moved": 10
+  },
+  "civs": {
+   "n": 9,
+   "moved": 9
+  },
+  "carsAlive": 54,
+  "pedsAlive": 40,
+  "stuckSamples": {
+   "still": 11,
+   "total": 116
+  },
+  "cpuMsPer30sGameTime": 1561,
+  "updateMsPerStep": 0.87
+ },
+ "player": {
+  "walkDist": 7.8,
+  "jumpHeight": 0.87,
+  "spontaneousJumpFrames": 34,
+  "carEnterTried": true,
+  "swimmingInSea": false,
+  "stars": 2,
+  "copsSpawned": 2
+ },
+ "profile": {
+  "low": {
+   "calls": 1150,
+   "trisK": 1562,
+   "geometries": 695,
+   "textures": 980,
+   "programs": 41,
+   "cars": 26,
+   "peds": 38,
+   "perf": ""
+  },
+  "medium": {
+   "calls": 2131,
+   "trisK": 3761,
+   "geometries": 753,
+   "textures": 993,
+   "programs": 88,
+   "cars": 26,
+   "peds": 38,
+   "perf": ""
+  },
+  "high": {
+   "calls": 2428,
+   "trisK": 5528,
+   "geometries": 860,
+   "textures": 993,
+   "programs": 89,
+   "cars": 26,
+   "peds": 38,
+   "perf": ""
+  }
+ },
+ "errors": [
+  "console: Failed to load resource: net::ERR_TUNNEL_CONNECTION_FAILED"
+ ],
+ "warnCount": 4,
+ "warnSample": [
+  "[.WebGL-0x37740036c400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels",
+  "[.WebGL-0x37740036c400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+ ]
+}

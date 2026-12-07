@@ -1,0 +1,108 @@
+{
+ "low": {
+  "sidewalk": {
+   "all": [
+    566,
+    1041
+   ],
+   "pedsCost": [
+    151,
+    138
+   ],
+   "carsCost": [
+    116,
+    24
+   ],
+   "nPeds": 21,
+   "nCars": 13,
+   "worldChildren": 1150
+  },
+  "plaza": {
+   "all": [
+    712,
+    1465
+   ],
+   "pedsCost": [
+    181,
+    155
+   ],
+   "carsCost": [
+    217,
+    68
+   ],
+   "nPeds": 24,
+   "nCars": 15,
+   "worldChildren": 1150
+  },
+  "coast": {
+   "all": [
+    562,
+    1084
+   ],
+   "pedsCost": [
+    144,
+    121
+   ],
+   "carsCost": [
+    157,
+    19
+   ],
+   "nPeds": 19,
+   "nCars": 10,
+   "worldChildren": 1150
+  }
+ },
+ "medium": {
+  "sidewalk": {
+   "all": [
+    1064,
+    3291
+   ],
+   "pedsCost": [
+    328,
+    279
+   ],
+   "carsCost": [
+    188,
+    38
+   ],
+   "nPeds": 22,
+   "nCars": 11,
+   "worldChildren": 1150
+  },
+  "plaza": {
+   "all": [
+    1158,
+    3321
+   ],
+   "pedsCost": [
+    388,
+    332
+   ],
+   "carsCost": [
+    235,
+    51
+   ],
+   "nPeds": 26,
+   "nCars": 13,
+   "worldChildren": 1150
+  },
+  "coast": {
+   "all": [
+    1000,
+    2236
+   ],
+   "pedsCost": [
+    328,
+    284
+   ],
+   "carsCost": [
+    251,
+    52
+   ],
+   "nPeds": 22,
+   "nCars": 14,
+   "worldChildren": 1150
+  }
+ }
+}
