@@ -410,6 +410,41 @@ export class SoundEngine {
     o.ctx.burst({ dur: 0.045, type: 'bandpass', f0: 2400, q: 3.5, vol: 0.5 });
     o.ctx.tone({ type: 'square', f0: 300, f1: 170, dur: 0.03, vol: 0.12 });
   }
+  // ---------------------------------------------------------------- ortam sesleri (panlı)
+  /** Panlı ortam çıkışı (ucuz stereo panner, ortam veriyoluna bağlı). */
+  private ambNode(pan: number) {
+    const s = this.ctx.createStereoPanner();
+    s.pan.value = Math.max(-1, Math.min(1, pan));
+    s.connect(this.ambBus);
+    return s;
+  }
+  /** Kuş cıvıltısı (gündüz, park/banliyö): 2–4 heceli. */
+  bird(pan = 0, vol = 1) {
+    if (!this.started || this.muted) return;
+    const o = this.ambNode(pan), f = 2100 + Math.random() * 1600, n = 2 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < n; i++) this.tone(o, { type: 'sine', f0: f, f1: f * (1.15 + Math.random() * 0.22), dur: 0.05 + Math.random() * 0.05, vol: 0.07 * vol, delay: i * (0.06 + Math.random() * 0.07) });
+  }
+  /** Martı çığlığı (kıyı): uzun, düşen çift ton. */
+  gull(pan = 0, vol = 1) {
+    if (!this.started || this.muted) return;
+    const o = this.ambNode(pan), f = 880 + Math.random() * 420;
+    this.tone(o, { type: 'sawtooth', f0: f, f1: f * 0.7, dur: 0.3, vol: 0.055 * vol, rev: 0.45 });
+    this.tone(o, { type: 'sine', f0: f * 1.1, f1: f * 0.78, dur: 0.36, vol: 0.04 * vol, delay: 0.17, rev: 0.45 });
+  }
+  /** Uzakta geçen araba: whoosh + lastik hışırtısı. */
+  whoosh(pan = 0, vol = 1) {
+    if (!this.started || this.muted) return;
+    const o = this.ambNode(pan);
+    this.burst(o, { dur: 0.55, type: 'bandpass', f0: 950, f1: 330, q: 0.8, vol: 0.07 * vol });
+    this.tone(o, { type: 'sawtooth', f0: 130, f1: 92, dur: 0.5, vol: 0.022 * vol });
+  }
+  /** Neon/trafo uğultusu (gece, şehir). */
+  hum(pan = 0, vol = 1) {
+    if (!this.started || this.muted) return;
+    const o = this.ambNode(pan);
+    this.tone(o, { type: 'sawtooth', f0: 100, f1: 98, dur: 0.9, vol: 0.035 * vol });
+    this.tone(o, { type: 'sine', f0: 200, f1: 202, dur: 0.9, vol: 0.018 * vol, delay: 0.02 });
+  }
   pickup() { const o = this.open('ui', undefined, 0.5, 8, 'pickup'); if (!o) return; [0, 4, 7, 12].forEach((s, i) => o.ctx.tone({ type: 'triangle', f0: mtof(72 + s), dur: 0.15, vol: 0.22, delay: i * 0.05 })); }
   cash() {
     this.fx2('ka-ching', { volume: 0.5 });
@@ -480,7 +515,8 @@ export class SoundEngine {
     const t = this.ctx.currentTime;
     this.indoors = !!o.indoors;
     this.ambLP.frequency.setTargetAtTime(o.indoors ? 850 : 18000, t, 0.25);
-    this.waveGain.gain.setTargetAtTime(0.03 + o.water * 0.28, t, 0.5);
+    // deniz: dalga seviyesi kısıldı (eski 0.28 çok yüksekti, kıyıda her şeyi bastırıyordu)
+    this.waveGain.gain.setTargetAtTime(0.02 + o.water * 0.11, t, 0.5);
     const cars = clamp01((o.nearCars ?? 4) / 6);
     this.cityGain.gain.setTargetAtTime((0.02 + cars * 0.16) * (1 - o.water * 0.6), t, 0.5);
     this.crowdGain.gain.setTargetAtTime(clamp01((o.nearPeds ?? 4) / 12) * 0.055, t, 0.6);

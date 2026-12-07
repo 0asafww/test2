@@ -248,6 +248,7 @@ export class World {
     this.buildTrafficLights();
     this.buildRiver();
     this.buildSuburbHouses();
+    this.buildLitter();
     this.buildBeach();
     this.buildProps();
     this.buildClouds();
@@ -561,16 +562,8 @@ export class World {
           }
         }
         const sp = mergeProps(list); if (sp) grpHi.add(sp);
-        // yerdeki çöp: gerçek modeller (k_fries, k_donut…), küçük ve yatık; havada durmaz
-        if (glbReady()) {
-          const kinds = ['k_fries', 'k_donut', 'k_hot_dog', 'k_taco', 'k_cupcake', 'k_pizza'];
-          for (let i = 0; i < kinds.length; i++) {
-            const part = litterPlaces.filter((_, q) => q % kinds.length === i);
-            if (!part.length) continue;
-            const im = instProp(kinds[i], 0.12, part, false);
-            if (im) grpHi.add(im);
-          }
-        }
+        // çöp yerleri toplanır, tek seferde örneklenir (blok başına mesh yok → çizim çağrısı patlamaz)
+        for (const lp of litterPlaces) if (this.litterAll.length < 420) this.litterAll.push(lp);
         const fd = mergeProps(facades); if (fd) grpHi.add(fd);
       }
       this.scene.add(grp); blocks.push(grp);
@@ -764,6 +757,19 @@ export class World {
         im.setMatrixAt(i, dummy.matrix);
       });
       im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); this.scene.add(im);
+    }
+  }
+
+  private litterAll: [number, number, number, number, number][] = [];
+  /** Tüm çöp tek seferde, model başına tek örnekli mesh (≤6 çizim çağrısı). */
+  private buildLitter() {
+    if (!glbReady() || !this.litterAll.length) return;
+    const kinds = ['k_fries', 'k_donut', 'k_hot_dog', 'k_taco', 'k_cupcake', 'k_pizza'];
+    for (let i = 0; i < kinds.length; i++) {
+      const part = this.litterAll.filter((_, q) => q % kinds.length === i);
+      if (!part.length) continue;
+      const im = instProp(kinds[i], 0.12, part, false);
+      if (im) this.scene.add(im);
     }
   }
 

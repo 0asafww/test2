@@ -7,7 +7,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { AudioEngine, STATIONS } from './audio';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
-  Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, lightState,
+  Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, lightState, shoreDist,
   roadC, sideX, ISLAND, CITY_HALF, P, NB, VENUES, INT, CAFE, WATER_Y, waterDepth, mulberry32, lineBlocked,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
@@ -92,6 +92,7 @@ import { Weather } from './weather';
 import { PerfMeter } from './perf';
 import { unlockAudio as plinkUnlock } from 'plinkfx';
 import { AnimalManager } from './animals';
+import { Ambience } from './ambience';
 import { FireManager } from './fires';
 import { Cafe } from './cafe';
 import { Venues } from './venues';
@@ -433,6 +434,7 @@ export class Game {
     this.fires = new FireManager(this);
     this.weather = new Weather(this);
     this.animals = new AnimalManager(this);
+    this.ambience = new Ambience(this);
     this.fx = new Particles(this.scene);
     this.tracers = new Tracers(this.scene);
 
@@ -998,6 +1000,7 @@ export class Game {
     this.cityEvents.update(dt);
     this.fires.update(dt);
     this.animals.update(dt);
+    this.ambience.update(dt);
     this.cafe.update(dt); this.venues.update(dt); this.updateDisc(dt);
     this.interior.update(dt);
     if (this.autoReloadT > 0) { this.autoReloadT -= dt; if (this.autoReloadT <= 0) this.reload(); }
@@ -1347,7 +1350,7 @@ export class Game {
   hasSave() { return this.saveExists; }
   ctxLost = false;
   readonly roads = ROADS;
-  fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter;
+  fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter; ambience!: Ambience;
   gpsInfo() { return this.gpsRoute ? this.gpsRoute.length : 0; }
   /** QA: iskeletli gövde birleştirme sayıları (kaç model, kaç parça, kaç başarısız). */
   skinInfo() { return skinMergeInfo(); }
@@ -1499,6 +1502,7 @@ export class Game {
         if (avg > 26 && this.gfx.scale <= 0.5 && this.viewK > 0.6) { this.viewK -= 0.1; this.goodT = 0; this.applyGfx(); }
         else if (avg > 26 && this.gfx.scale > 0.5) { this.gfx.scale = Math.max(0.5, this.gfx.scale - 0.08); this.goodT = 0; this.applyGfx(); }
         else if (avg > 40 && this.gfx.shadows > 0) { this.gfx.shadows = 0; this.goodT = 0; this.applyGfx(); }
+        else if (avg > 30 && this.gfx.bloom) { this.gfx.bloom = false; this.goodT = 0; this.applyGfx(); }
         else if (avg < 15) { this.goodT += 2; if (this.goodT >= 8 && this.gfx.scale < this.baseScale) { this.gfx.scale = Math.min(this.baseScale, this.gfx.scale + 0.06); this.goodT = 0; this.applyGfx(); } }
         else this.goodT = 0;
       }
@@ -2505,7 +2509,8 @@ export class Game {
     }
     a.setTraffic(near);
     const px = this.pl.x;
-    const water = Math.max(clamp((-px - 250) / 120, 0, 1), clamp((px - 260) / 120, 0, 1));
+    // deniz sesi gerçek kıyı uzaklığından (eskiden yalnız x'e bakıyordu: şehirde bile deniz sesi vardı)
+    const water = clamp(1 - shoreDist(px, this.pl.z) / 95, 0, 1);
     let nCars = 0, nPeds = 0;
     for (const o of this.cars) if (Math.abs(o.x - cam.position.x) < 60 && Math.abs(o.z - cam.position.z) < 60) nCars++;
     for (const p of this.peds) if (Math.abs(p.x - cam.position.x) < 30 && Math.abs(p.z - cam.position.z) < 30 && p.state !== 'dead') nPeds++;
