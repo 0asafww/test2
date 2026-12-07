@@ -142,3 +142,22 @@ Yapılmadı / sınırlı: kargo gemisi (model uzay gemisi çıktı, kaldırıld�
 - İç mekanlar (berber/spor/hastane/banka/restoran/market), aktiviteler (bowling/bilardo/basket/balık/tekne), kar/fırtına, cephe detayları.
 - Quaternius indirmesi denenmedi; mevcut `city.glb` + Kenney yeterli.
 - Gerçek telefon FPS'i ölçülmedi (bu ortamda GPU yok); `?perf=1` raporunu telefondan göndermen gerekiyor.
+
+
+### Ölçüm — QA sondası (başsız Chromium + SwiftShader, `qa/latest.json`)
+
+Aynı nokta (merkez kaldırım, 22 NPC / 10 araç), `renderer.info.render` son kare:
+
+| Durum | Çizim çağrısı | Üçgen |
+|---|---|---|
+| Düşük ön ayar (öncesi: 618–711) | **376** | 1,23 M (öncesi ~1,03–1,47 M) |
+| Orta ön ayar (öncesi: 1183–1250) | **722** | 3,82 M (öncesi ~3,28 M) |
+| Gölgesiz ucuz kip | 492 | 1,11 M |
+| Aynı kip + gölge (2) | 535 (+43 çağrı) | 2,23 M (+1,12 M) |
+| İç mekan (ev) | 238 | 1,21 M |
+
+- Sahnede 4.593 mesh (1.578 instanced), **358 iskeletli mesh** — iskelet birleştirme henüz yapılmadı; çağrı düşüşü culling + gölge kadansından geldi.
+- Gölge geçişi az sayıda büyük birleşik mesh çiziyor (+43 çağrı) ama üçgeni ikiye katlıyor; asıl kazanç gölgenin her 2. karede güncellenmesi ve gölge kamerasının ±60 m'ye daralması.
+- `update` p95 bu koşuda 0 raporlandı: başsız ortamda pointer lock alınamayınca oyun kendini duraklatıyor; sonda artık `paused=false` yapıyor (yeni koşu `qa/latest.json`'a yazacak).
+- Bu sayılar FPS değildir; SwiftShader'da kare süresi anlamsızdır. Gerçek telefon FPS'i hâlâ ölçülmedi.
+- Görsel kontrol: gündüz ekran görüntüsünde cepheler, kaldırım, palmiye, NPC, çöp kutuları ve yol doğru çiziliyor; gece lamba havuzları ve neon tabela görünüyor. **İç mekan görüntüsü karanlık çıktı** (ucuz kipte gölge/bloom kapalı + iç ışıklar zayıf) — iç mekan aydınlatması ayrıca doğrulanmalı.
