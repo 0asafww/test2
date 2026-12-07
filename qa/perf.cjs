@@ -2,6 +2,7 @@
 // SwiftShader'da ağır sahnede ekran görüntüsü pahalı: ölçümler ön ayarlarla, görüntüler
 // düşük ölçek + bloom/gölge kapalıyken canvas'tan alınır.
 // Kullanım: node qa/perf.cjs http://127.0.0.1:4173 qa/latest.json
+// Üretilen görüntüler: day, night, snow, sea, car, ped (yakın), ped_full (tam boy), barber, home.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
