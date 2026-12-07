@@ -33,6 +33,8 @@ const out = process.argv[3] || 'qa/latest.json';
     g.teleportPlayer(-6, -30, 0);
     // Başsız ortamda pointer lock alınamıyor; oyun kendini duraklatıyor. Ölçüm için aç.
     g.paused = false; g.hud.mode = 'playing';
+    // SwiftShader'da açılışta sahte bir bağlam kaybı olayı gelebiliyor; gerçek kayıp yoksa RAF'ı aç.
+    g.ctxLost = false;
   });
   await pg.waitForTimeout(1200);
 
@@ -40,6 +42,7 @@ const out = process.argv[3] || 'qa/latest.json';
     const g = window.__game, i = g.renderer.info.render;
     // Pointer lock başsız ortamda alınamıyor; olay sonradan duraklatıyor. Ölçümden önce aç.
     if (g.paused) { g.paused = false; g.hud.mode = 'playing'; }
+    if (g.ctxLost) g.ctxLost = false;
     let meshes = 0, skinned = 0, instanced = 0;
     g.scene.traverse((o) => {
       if (o.isInstancedMesh) instanced++;
