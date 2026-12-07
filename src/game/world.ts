@@ -525,6 +525,8 @@ export class World {
       {
         const old = (i * 3 + j * 5) % 4 === 0, tidy = zone === 0 && !old;
         const list: PropPlace[] = [];
+        // çöp: prosedürel kutu yerine gerçek Kenney modelleriyle (yerde, dokulu) serpilir
+        const litterPlaces: [number, number, number, number, number][] = [];
         const SIDES: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
         for (const [ox, oz] of SIDES) {
           const off = H + 1.05, ry = Math.atan2(ox, oz);
@@ -543,12 +545,27 @@ export class World {
             // çöp: eski semtte çok, düzenli semtte az; kaldırım ve kenara dağılır
             const litter = old ? 3 : tidy ? 0.5 : 1.4;
             for (let q = 0; q < litter; q++) if (rnd() < (litter >= 1 ? 0.7 : litter)) {
-              const kk: PropKind = ['can', 'paper', 'paper', 'bag'][Math.floor(rnd() * 4)] as PropKind;
-              list.push({ k: kk, x: px + (rnd() - 0.5) * 3 + (ox !== 0 ? -ox * rnd() * 0.5 : 0), z: pz + (rnd() - 0.5) * 3 + (oz !== 0 ? -oz * rnd() * 0.5 : 0), ry: rnd() * 6.28 });
+              litterPlaces.push([
+                px + (rnd() - 0.5) * 3 + (ox !== 0 ? -ox * rnd() * 0.5 : 0),
+                0.015,
+                pz + (rnd() - 0.5) * 3 + (oz !== 0 ? -oz * rnd() * 0.5 : 0),
+                rnd() * 6.28,
+                0.85 + rnd() * 0.4,
+              ]);
             }
           }
         }
         const sp = mergeProps(list); if (sp) grpHi.add(sp);
+        // yerdeki çöp: gerçek modeller (k_fries, k_donut…), küçük ve yatık; havada durmaz
+        if (glbReady()) {
+          const kinds = ['k_fries', 'k_donut', 'k_hot_dog', 'k_taco', 'k_cupcake', 'k_pizza'];
+          for (let i = 0; i < kinds.length; i++) {
+            const part = litterPlaces.filter((_, q) => q % kinds.length === i);
+            if (!part.length) continue;
+            const im = instProp(kinds[i], 0.12, part, false);
+            if (im) grpHi.add(im);
+          }
+        }
         const fd = mergeProps(facades); if (fd) grpHi.add(fd);
       }
       this.scene.add(grp); blocks.push(grp);

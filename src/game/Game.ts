@@ -603,7 +603,7 @@ export class Game {
     if (code === 'KeyF' || code === 'KeyE') this.interact();
     if (code === 'KeyR') this.reload();
     if (code === 'KeyQ') { const n = this.audio.nextStation(); this.toast('📻 ' + n); }
-    if (code === 'KeyV') this.camMode = (this.camMode + 1) % 3;
+    if (code === 'KeyV') { this.camMode = (this.camMode + 1) % 4; this.toast(['Kamera: omuz', 'Kamera: yakın', 'Kamera: kokpit', 'Kamera: birinci şahıs'][this.camMode]); }
     if (code === 'KeyU') { this.weather.toggle(); return; }
     if (code === 'KeyT') { this.hour += 1; this.world.setHour(this.hour); this.world.updateEnv(true); this.toast('Saat: ' + this.clock()); }
     if (code === 'KeyM') this.setMuted(!this.audio.muted);
@@ -1036,6 +1036,15 @@ export class Game {
     for (const c of this.cars) stepCar(this, c, dt);
     // motosiklet virajda yatar (gövde eğimi hıza bağlı)
     for (const c of this.cars) if (c.type === 'moto') c.model.body.rotation.z = -c.steerCur * Math.min(0.42, Math.hypot(c.vx, c.vz) * 0.02);
+    // derin suya giren araç yüzemez: yavaşlar, sonra batar (tekneler hariç)
+    for (const c of this.cars) {
+      if (c.type === 'boat' || c.dead) continue;
+      const wd = waterDepth(c.x, c.z);
+      if (wd > 0.3) {
+        c.vx *= 0.9; c.vz *= 0.9;
+        if (wd > 1.0) { c.burn += dt; if (c.burn > 2.5) this.damageCar(c, 9999, false); }
+      }
+    }
     for (let i = 0; i < this.cars.length; i++) for (let j = i + 1; j < this.cars.length; j++) carVsCar(this, this.cars[i], this.cars[j]);
     this.carInteractions(dt);
     this.carSolids();
@@ -1120,7 +1129,7 @@ export class Game {
   private animatePlayer(dt: number, sp: number) {
     const pl = this.pl, m = pl.model;
     pl.phase += dt * (3 + sp * 1.5);
-    m.group.visible = !this.inCar || this.inCar.type === 'moto';   // motosiklette sürücü görünür
+    m.group.visible = (!this.inCar || this.inCar.type === 'moto') && this.camMode !== 3;   // birinci şahısta gövde kapalı
     if (this.inCar?.type === 'moto' && !pl.dead) {
       // Motosiklet sürüş pozu: gövde öne eğik, bacaklar bükük, kollar gidonda; virajda yatma.
       const c = this.inCar;
@@ -1607,8 +1616,8 @@ export class Game {
     if (c.driver === 'ai' || c.driver === 'cop') {
       const lx = Math.cos(c.yaw), lz = -Math.sin(c.yaw);
       const p = this.spawnPed(c.driver === 'cop' ? 'cop' : 'civ', c.x + lx * 2.4, c.z + lz * 2.4);
-      if (c.driver === 'cop') { p.hostile = true; p.state = 'attack'; this.addWanted(2); }
-      else { p.state = 'flee'; p.fear = 8; p.thx = this.pl.x; p.thz = this.pl.z; if (this.copNear(60)) this.addWanted(1); }
+      if (c.driver === 'cop') { p.hostile = true; p.state = 'attack'; this.addWanted(1); }
+      else { p.state = 'flee'; p.fear = 8; p.thx = this.pl.x; p.thz = this.pl.z; if (this.copNear(22)) this.addWanted(1); }
       p.vx = lx * 3; p.vz = lz * 3;
       this.alertPeds(c.x, c.z, 25);
     }
@@ -1726,7 +1735,7 @@ export class Game {
     this.audio.gun(w.id, 1, { x: pl.x, y: pl.y + 1.4, z: pl.z });
     this.alertPeds(pl.x, pl.z, 55);
     hearGun(this, pl.x, pl.z, 75);
-    if (this.copNear(60) && w.id !== 0) this.addWanted(1);
+    if (this.copNear(26) && w.id !== 0) this.addWanted(1);   // yalnız gerçekten gören polis (60 m → 26 m)
     this.muzzleLight.position.copy(muzzle); this.muzzleLight.intensity = 55;
     this.fx.fireBall(muzzle.x, muzzle.y, muzzle.z, 0, 0, 0, 0.5, 0.06, 0xffd080, 1);
     this.camKick += w.recoil; this.camPitch = clamp(this.camPitch + w.recoil * 0.5, -1.15, 1.1);
@@ -2095,7 +2104,7 @@ export class Game {
         const dx = pl.x - c.x, dz = pl.z - c.z;
         const lf = dx * fx + dz * fz, lr = dx * rx + dz * rz;
         if (Math.abs(lf) < hl && Math.abs(lr) < hw && pl.y < c.y + 1.2 && sp > 4 && this.time - this.carHitT > 1.2) {
-          this.carHitT = this.time; this.hurtPlayer(Math.min(sp * 2.2, 75)); if (!pl.dead && sp > 5) { this.downMax = this.downT = clamp(sp * 0.12, 0.9, 2.6); } pl.vx = (c.vx / sp) * 8; pl.vz = (c.vz / sp) * 8; pl.vy = 3; c.vx *= 0.9; c.vz *= 0.9;
+          this.carHitT = this.time; this.hurtPlayer(Math.min(sp * 1.1, 32)); if (!pl.dead && sp > 5) { this.downMax = this.downT = clamp(sp * 0.06, 0.5, 1.3); } pl.vx = (c.vx / sp) * 3.5; pl.vz = (c.vz / sp) * 3.5; pl.vy = 1.2; c.vx *= 0.9; c.vz *= 0.9;
           this.audio.bodyHit(1); this.shake = Math.max(this.shake, 0.5);
         }
       }
@@ -2368,8 +2377,14 @@ export class Game {
       }
     } else {
       pivot = _camPivot.set(pl.x, pl.y + (this.swimming ? 1.9 : 1.75), pl.z);
-      dist = pl.aiming ? 2.4 : 4.6; shoulder = pl.aiming ? 0.85 : 0.55;
-      fov = pl.aiming ? 48 : 62;
+      if (this.camMode === 3) {
+        // birinci şahıs: göz hizasından; gövde kapalı (animatePlayer)
+        pivot.set(pl.x, pl.y + (this.swimming ? 1.42 : 1.62), pl.z);
+        dist = 0.01; shoulder = 0; fov = pl.aiming ? 56 : 74;
+      } else {
+        dist = pl.aiming ? 2.4 : 4.6; shoulder = pl.aiming ? 0.85 : 0.55;
+        fov = pl.aiming ? 48 : 62;
+      }
     }
     const F = _camF.set(Math.sin(yaw) * Math.cos(cp), Math.sin(cp), Math.cos(yaw) * Math.cos(cp));
     const R = _camR.set(-Math.cos(yaw), 0, Math.sin(yaw));
