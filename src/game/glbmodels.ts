@@ -172,11 +172,6 @@ const fail = (why: string): null => { failReasons[why] = (failReasons[why] ?? 0)
 
 const MERGE_ATTRS = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight'] as const;
 const tmpM = new THREE.Matrix4();
-const sameMat4 = (a: THREE.Matrix4, b: THREE.Matrix4) => {
-  const x = a.elements, y = b.elements;
-  for (let i = 0; i < 16; i++) if (Math.abs(x[i] - y[i]) > 1e-4) return false;
-  return true;
-};
 // SkeletonUtils.clone her mesh için ayrı Skeleton nesnesi kurar; kemik listesi aynıysa bağlama uzayı aynıdır.
 const sameSkeleton = (a: THREE.Skeleton, b: THREE.Skeleton) =>
   a === b || (a.bones.length === b.bones.length && a.bones.every((bn, i) => bn === b.bones[i]));
@@ -195,6 +190,17 @@ function mergeableParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
   return out;
 }
 
+/** Kuantize (int16/uint8) özniteliği float'a çevirir. `normalized` ise GPU'nun yaptığı
+ *  bölmeyi burada yapmak ZORUNLU: yoksa konum 32767 katına çıkar (dev gövde) ve
+ *  normalize normaller yüzünden model siyah görünür. */
+function dequantArray(a: THREE.BufferAttribute): Float32Array {
+  const f = new Float32Array(a.count * a.itemSize);
+  const name = (a.array as unknown as { constructor: { name: string } }).constructor.name;
+  const div = !a.normalized ? 1 : name === 'Int16Array' ? 32767 : name === 'Uint16Array' ? 65535 : name === 'Uint8Array' ? 255 : name === 'Int8Array' ? 127 : 1;
+  for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = [a.getX, a.getY, a.getZ, a.getW][c].call(a, i) / div;
+  return f;
+}
+
 function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
   if (parts.length < 2) return fail('parts');
   const p0 = parts[0];
@@ -202,12 +208,7 @@ function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
   // Genel durum: parçaların bindMatrix'i matrixWorld'ünden farklı olabilir ama
   // A = matrixWorld · bindMatrix⁻¹ hepsinde aynıysa tek mesh'e indirgemek TAM eşittir.
   // Pişirme: T = B₀⁻¹ · Bᵢ, bağlama: B₀, yerleşim: parça 0'ın yerel dönüşümü.
-  const A0 = tmpM.clone().multiplyMatrices(p0.matrixWorld, new THREE.Matrix4().copy(p0.bindMatrix).invert());
-  for (const p of parts) {
-    if (!sameSkeleton(p.skeleton, p0.skeleton)) return fail('skeleton');
-    const A = new THREE.Matrix4().multiplyMatrices(p.matrixWorld, new THREE.Matrix4().copy(p.bindMatrix).invert());
-    if (!sameMat4(A, A0)) return fail('A');
-  }
+  for (const p of parts) if (!sameSkeleton(p.skeleton, p0.skeleton)) return fail('skeleton');
   const common = MERGE_ATTRS.filter((k) => {
     const a0 = p0.geometry.getAttribute(k);
     return !!a0 && parts.every((p) => { const a = p.geometry.getAttribute(k); return !!a && a.itemSize === a0.itemSize; });
@@ -220,11 +221,7 @@ function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
     for (const k of Object.keys(g.attributes)) if (!(common as readonly string[]).includes(k)) g.deleteAttribute(k);
     for (const k of common) {
       const a = g.getAttribute(k);
-      if (!(a.array instanceof Float32Array)) {   // kuantize (int16) öznitelik → float
-        const f = new Float32Array(a.count * a.itemSize);
-        for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) f[i * a.itemSize + c] = [a.getX, a.getY, a.getZ, a.getW][c].call(a, i);
-        g.setAttribute(k, new THREE.BufferAttribute(f, a.itemSize));
-      }
+      if (!(a.array instanceof Float32Array) || a.normalized) g.setAttribute(k, new THREE.BufferAttribute(dequantArray(a), a.itemSize));
     }
     const mt = p.material as THREE.MeshStandardMaterial;
     g.applyMatrix4(tmpM.multiplyMatrices(B0i, p.bindMatrix));   // B₀⁻¹ · Bᵢ
@@ -241,6 +238,19 @@ function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
   const mat = (p0.material as THREE.MeshStandardMaterial).clone();
   mat.vertexColors = true; mat.map = null; mat.needsUpdate = true;
   return { geo: merged, mat, parts: parts.length, bind: B0, place: p0 };
+}
+
+/** Parçaları A = matrixWorld·bindMatrix⁻¹ değerine göre grupla: yalnız aynı uzaydakiler birleşir.
+ *  Kemik çocuğu olan parçalar (göz/vizör) farklı A taşır, tek başına kalır. */
+function bucketByA(parts: THREE.SkinnedMesh[]): { key: string; list: THREE.SkinnedMesh[]; a: THREE.Matrix4 }[] {
+  const out = new Map<string, { key: string; list: THREE.SkinnedMesh[]; a: THREE.Matrix4 }>();
+  for (const p of parts) {
+    const a = new THREE.Matrix4().multiplyMatrices(p.matrixWorld, new THREE.Matrix4().copy(p.bindMatrix).invert());
+    const key = a.elements.map((v) => v.toFixed(3)).join(',');
+    const b = out.get(key);
+    if (b) b.list.push(p); else out.set(key, { key, list: [p], a });
+  }
+  return [...out.values()];
 }
 
 function applyMerged(parts: THREE.SkinnedMesh[], m: SkinMerge, root: THREE.Object3D): THREE.SkinnedMesh {
@@ -274,9 +284,13 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
   if (parts.length >= 2) {
     skinMergeStats.models++;
     skinMergeStats.parts += parts.length;
-    let sm = skinMergeCache.get(skinKey);
-    if (sm === undefined || (sm && sm.parts !== parts.length)) { sm = buildMerged(parts); skinMergeCache.set(skinKey, sm); }
-    if (sm) { applyMerged(parts, sm, root); skinMergeStats.merged++; } else skinMergeStats.failed++;
+    for (const grp of bucketByA(parts)) {
+      if (grp.list.length < 2) continue;
+      const key = `${skinKey}#${grp.key}`;
+      let sm = skinMergeCache.get(key);
+      if (sm === undefined || (sm && sm.parts !== grp.list.length)) { sm = buildMerged(grp.list); skinMergeCache.set(key, sm); }
+      if (sm) { applyMerged(grp.list, sm, root); skinMergeStats.merged++; } else skinMergeStats.failed++;
+    }
   }
   const group = new THREE.Group(), rig = new THREE.Group(), holder = new THREE.Group();
   holder.scale.setScalar(o.scale ?? 0.94); holder.add(root); rig.add(holder); group.add(rig);
