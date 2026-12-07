@@ -88,6 +88,7 @@ import { Cafe } from './cafe';
 import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, type SaveData, type SlotInfo } from './save';
 import { Ledger } from './economy';
+import { NEIGHBOURS, whereAt } from './npcdata';
 const SAVE_KEY = 'neoncoast_save_v2', GFX_KEY = 'neoncoast_gfx_v1';
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
@@ -244,6 +245,19 @@ export class Game {
     this.waypoint = [wx, wz]; this.gpsT = 0; this.updateGps(0); this.toast('Waypoint konuldu'); this.emitHud(true);
   }
   clearWaypoint() { this.waypoint = null; this.gpsT = 0; this.gpsRoute = null; this.gpsSummary = null; this.emitHud(true); }
+  /** Haritadan/telefondan waypoint koy (geçersiz noktayı reddeder). */
+  setWaypoint(x: number, z: number): boolean {
+    if (!inBounds(x, z)) { this.toast('Buraya waypoint konamaz'); return false; }
+    this.waypoint = [x, z]; this.gpsT = 0; this.updateGps(0); this.toast('Waypoint konuldu'); this.emitHud(true);
+    return true;
+  }
+  /** Telefon rehberi: sakinlerin saatlik programına göre nerede olduğu. */
+  peopleNearby() {
+    return NEIGHBOURS.map((n) => {
+      const w = whereAt(n, this.hour);
+      return { name: n.name, label: w.label, dist: Math.round(Math.hypot(w.x - this.pl.x, w.z - this.pl.z)), x: Math.round(w.x), z: Math.round(w.z) };
+    }).sort((a, b) => a.dist - b.dist);
+  }
   private gpsTarget(): [number, number] | null { return this.waypoint ?? this.markers[0] ?? null; }
   private drawRoute(g: CanvasRenderingContext2D, pts: [number, number][], tr: (x: number, z: number) => [number, number], w: number) {
     g.lineJoin = 'round'; g.lineCap = 'round';
@@ -602,7 +616,7 @@ export class Game {
       weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, radio: STATIONS[0],
       clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
       prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '',
-      shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: { open: false, incidents: [], msgs: [] }, map: false, gps: null, mini: null,
+      shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: { open: false, incidents: [], msgs: [], people: [] }, map: false, gps: null, mini: null,
       gfx: { preset: 'high', auto: true, scale: 1, shadows: 2, bloom: true },
     };
   }
@@ -2367,7 +2381,7 @@ export class Game {
     h.perf = this.perfOn ? this.perfText : '';
     h.mini = this.interior ? this.interior.view() : null;
     h.map = this.mapOpen; h.gps = this.gpsSummary; h.opts = { ...this.opts }; h.vol = { ...this.audio.vol }; h.binds = { ...this.binds };
-    h.phone = { open: this.phoneOpen, incidents: this.incidents ? this.incidents.views() : [], msgs: this.phoneMsgs };
+    h.phone = { open: this.phoneOpen, incidents: this.incidents ? this.incidents.views() : [], msgs: this.phoneMsgs, people: this.peopleNearby() };
     const bs = this.ms.boss; h.boss = bs && bs.state !== 'dead' && this.mActive ? { name: 'DIEGO', hp: Math.max(0, bs.hp / bs.maxHp) } : null;
     if (this.mode === 'playing') h.mode = pl.dead ? 'dead' : this.paused ? 'paused' : 'playing';
     this.onHud({ ...h });

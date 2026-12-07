@@ -1,5 +1,6 @@
 // Ortak yol grafiği (Faz 2 / M2.2). Tek kaynak: physics.ts ızgarası (roadC, P). Şehir planı DEĞİŞTİRİLMEZ;
-// graf yalnızca ızgaradan türetilir. GPS rotası, ileride trafik/yaya/ambulans aynı grafiği kullanır.
+// graf yalnızca ızgaradan türetilir. GPS rotası, trafik/yaya/ambulans aynı grafiği kullanır.
+// A* ikili yığınla çalışır ve rota önbelleği tutar (kapalı kenar değişince temizlenir).
 import { NB, P, roadC } from './physics';
 
 export interface GNode { id: number; k: number; l: number; x: number; z: number }
@@ -7,9 +8,48 @@ export interface GEdge { a: number; b: number; len: number; lanes: number; close
 const N = NB + 1;                               // yol çizgisi sayısı (0..NB)
 export const nodeId = (k: number, l: number) => k * N + l;
 
+/** İkili yığın (A* açık kümesi). Küçük f değeri önce çıkar. */
+class MinHeap {
+  private ids: number[] = [];
+  private fs: number[] = [];
+  get size() { return this.ids.length; }
+  push(id: number, f: number) {
+    this.ids.push(id); this.fs.push(f);
+    let i = this.ids.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.fs[p] <= this.fs[i]) break;
+      this.swap(i, p); i = p;
+    }
+  }
+  pop(): number {
+    const top = this.ids[0];
+    const lastId = this.ids.pop()!;
+    const lastF = this.fs.pop()!;
+    if (this.ids.length) {
+      this.ids[0] = lastId; this.fs[0] = lastF;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1, r = l + 1;
+        let m = i;
+        if (l < this.ids.length && this.fs[l] < this.fs[m]) m = l;
+        if (r < this.ids.length && this.fs[r] < this.fs[m]) m = r;
+        if (m === i) break;
+        this.swap(i, m); i = m;
+      }
+    }
+    return top;
+  }
+  private swap(a: number, b: number) {
+    const ti = this.ids[a]; this.ids[a] = this.ids[b]; this.ids[b] = ti;
+    const tf = this.fs[a]; this.fs[a] = this.fs[b]; this.fs[b] = tf;
+  }
+}
+
 export class RoadGraph {
   nodes: GNode[] = []; edges: GEdge[] = []; adj: number[][] = [];
   private closedSet = new Set<string>();
+  private cache = new Map<string, number[] | null>();
   constructor() {
     for (let k = 0; k < N; k++) for (let l = 0; l < N; l++) this.nodes.push({ id: nodeId(k, l), k, l, x: roadC(k), z: roadC(l) });
     this.adj = this.nodes.map(() => []);
@@ -17,26 +57,48 @@ export class RoadGraph {
     for (let k = 0; k < N; k++) for (let l = 0; l < N; l++) { if (k + 1 < N) add(nodeId(k, l), nodeId(k + 1, l)); if (l + 1 < N) add(nodeId(k, l), nodeId(k, l + 1)); }
   }
   private key(a: number, b: number) { return a < b ? a + '-' + b : b + '-' + a; }
-  setClosed(a: number, b: number, closed: boolean) { const k = this.key(a, b); if (closed) this.closedSet.add(k); else this.closedSet.delete(k); }
+  setClosed(a: number, b: number, closed: boolean) {
+    const k = this.key(a, b);
+    if (closed) this.closedSet.add(k); else this.closedSet.delete(k);
+    this.cache.clear();
+  }
   isClosed(a: number, b: number) { return this.closedSet.has(this.key(a, b)); }
   nearest(x: number, z: number): number {
     const k = Math.max(0, Math.min(NB, Math.round(x / P + NB / 2))), l = Math.max(0, Math.min(NB, Math.round(z / P + NB / 2)));
     return nodeId(k, l);
   }
-  /** A* (Manhattan sezgisi). Kapalı kenarlar atlanır; yol yoksa null. */
+  /** A* (Manhattan sezgisi). Kapalı kenarlar atlanır; yol yoksa null. Sonuç önbelleklenir. */
   path(from: number, to: number): number[] | null {
     if (from === to) return [from];
-    const g = new Map<number, number>([[from, 0]]), prev = new Map<number, number>(), open = new Set<number>([from]);
+    const ck = from + '>' + to;
+    if (this.cache.has(ck)) return this.cache.get(ck)!;
+    const res = this.astar(from, to);
+    if (this.cache.size > 512) this.cache.clear();
+    this.cache.set(ck, res);
+    return res;
+  }
+  private astar(from: number, to: number): number[] | null {
+    const n = this.nodes.length;
+    const g = new Float64Array(n).fill(Infinity);
+    const prev = new Int32Array(n).fill(-1);
+    const closed = new Uint8Array(n);
     const h = (i: number) => Math.abs(this.nodes[i].x - this.nodes[to].x) + Math.abs(this.nodes[i].z - this.nodes[to].z);
-    const f = new Map<number, number>([[from, h(from)]]);
-    while (open.size) {
-      let cur = -1, best = Infinity; for (const o of open) { const v = f.get(o)!; if (v < best) { best = v; cur = o; } }
-      if (cur === to) { const out = [cur]; while (prev.has(cur)) { cur = prev.get(cur)!; out.push(cur); } return out.reverse(); }
-      open.delete(cur);
+    const heap = new MinHeap();
+    g[from] = 0; heap.push(from, h(from));
+    while (heap.size) {
+      const cur = heap.pop();
+      if (closed[cur]) continue;
+      if (cur === to) {
+        const out = [cur];
+        let c = cur;
+        while (prev[c] >= 0) { c = prev[c]; out.push(c); }
+        return out.reverse();
+      }
+      closed[cur] = 1;
       for (const nb of this.adj[cur]) {
         if (this.isClosed(cur, nb)) continue;
-        const tg = g.get(cur)! + P;
-        if (tg < (g.get(nb) ?? Infinity)) { prev.set(nb, cur); g.set(nb, tg); f.set(nb, tg + h(nb)); open.add(nb); }
+        const tg = g[cur] + P;
+        if (tg < g[nb]) { g[nb] = tg; prev[nb] = cur; heap.push(nb, tg + h(nb)); }
       }
     }
     return null;

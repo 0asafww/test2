@@ -69,7 +69,7 @@ export interface HudState {
   shop: ShopState | null; boss: { name: string; hp: number } | null; swimming: boolean; arrest: number; busted: boolean;
   hasSave: boolean; packages: string; side: string;
   map: boolean; gps: { dist: number; eta: number; wp: boolean } | null;
-  phone: { open: boolean; incidents: { id: number; label: string; status: string; eta: number }[]; msgs: { from: string; text: string; t: string }[] };
+  phone: { open: boolean; incidents: { id: number; label: string; status: string; eta: number }[]; msgs: { from: string; text: string; t: string }[]; people: { name: string; label: string; dist: number; x: number; z: number }[] };
   mini: { title: string; text: string; meter: number; lo: number; hi: number; score: number; shots: number } | null;
   opts?: { autoGas: boolean; assist: boolean; tilt: boolean; dayRate: number; shake: boolean; sens: number }; binds?: Record<string, string>; vol?: { music: number; sfx: number; amb: number }; perf: string; gfx: { preset: string; auto: boolean; scale: number; shadows: number; bloom: boolean };
 }

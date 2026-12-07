@@ -3,11 +3,12 @@ import { useState } from 'react';
 import type { Game } from './game/Game';
 import type { HudState } from './game/types';
 
-type App = 'home' | 'map' | 'phone' | 'msg' | 'taxi' | 'jobs' | 'set';
+type App = 'home' | 'map' | 'phone' | 'msg' | 'taxi' | 'jobs' | 'people' | 'set';
 const APPS: { id: Exclude<App, 'home'>; name: string; ic: string; bg: string }[] = [
   { id: 'map', name: 'Harita', ic: '🗺️', bg: 'linear-gradient(#6fb5ff,#2b6fe0)' },
   { id: 'phone', name: 'Telefon', ic: '📞', bg: 'linear-gradient(#5be07a,#1fb04a)' },
   { id: 'msg', name: 'Mesajlar', ic: '💬', bg: 'linear-gradient(#6be08a,#27b84f)' },
+  { id: 'people', name: 'Rehber', ic: '👥', bg: 'linear-gradient(#8e7bff,#4b32b0)' },
   { id: 'taxi', name: 'Taksi', ic: '🚕', bg: 'linear-gradient(#ffd54a,#f0a500)' },
   { id: 'jobs', name: 'Görevler', ic: '🎯', bg: 'linear-gradient(#ff8a5b,#ee4a2a)' },
   { id: 'set', name: 'Ayarlar', ic: '⚙️', bg: 'linear-gradient(#9aa0a8,#5d636b)' },
@@ -84,6 +85,17 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
             <div className="space-y-2 pt-2"><div className="text-xl font-bold">Mesajlar</div>
               {h.phone.msgs.map((m, i) => (
                 <div key={i} className="rounded-2xl bg-white/15 px-3 py-2"><div className="flex justify-between text-[12px] opacity-70"><b>{m.from}</b><span>{m.t}</span></div><div className="text-[14px]">{m.text}</div></div>
+              ))}
+            </div>
+          )}
+          {app === 'people' && (
+            <div className="space-y-2 pt-2"><div className="text-xl font-bold">Rehber</div>
+              <div className="text-[12px] opacity-70">Saat {h.clock} · sakinlerin şu anki programı</div>
+              {h.phone.people.map((p) => (
+                <div key={p.name} className="flex items-center justify-between rounded-2xl bg-white/15 px-3 py-2 text-[14px]">
+                  <span><b>{p.name}</b><span className="block text-[12px] opacity-70">{p.label} · {p.dist} m</span></span>
+                  <button className="rounded-xl bg-white/25 px-3 py-1 text-[13px] active:scale-95" onClick={() => { if (game?.setWaypoint(p.x, p.z)) game.togglePhone(false); }}>Yol tarifi</button>
+                </div>
               ))}
             </div>
           )}

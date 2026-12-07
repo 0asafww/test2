@@ -34,7 +34,16 @@ const out = process.argv[3] || 'qa/latest.json';
 
   const shotDir = path.join(path.dirname(out), 'shots');
   fs.mkdirSync(shotDir, { recursive: true });
-  await pg.screenshot({ path: path.join(shotDir, 'day.png') });
+  // SwiftShader'da ekran görüntüsü yavaş; kareyi sayfada çizip canvas'tan alıyoruz.
+  const shot = async (name) => {
+    const data = await pg.evaluate(() => {
+      const g = window.__game;
+      g['composer'].render();
+      return g.renderer.domElement.toDataURL('image/png');
+    });
+    fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(data.split(',')[1], 'base64'));
+  };
+  await shot('day');
 
   const read = () => pg.evaluate(() => {
     const g = window.__game, i = g.renderer.info.render;
@@ -73,13 +82,13 @@ const out = process.argv[3] || 'qa/latest.json';
   // gece görüntüsü
   await pg.evaluate(() => { const g = window.__game; g.hour = 22.5; g.world.setHour(g.hour); g.world.updateEnv(true); });
   await pg.waitForTimeout(2500);
-  await pg.screenshot({ path: path.join(shotDir, 'night.png') });
+  await shot('night');
   R.night = await read();
 
   // iç mekan: ev
   await pg.evaluate(() => { const g = window.__game; g.venues.enter('home'); });
   await pg.waitForTimeout(2000);
-  await pg.screenshot({ path: path.join(shotDir, 'home.png') });
+  await shot('home');
   R.indoor = await read();
 
   R.errors = errs.slice(0, 10);
