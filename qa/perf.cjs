@@ -31,6 +31,8 @@ const out = process.argv[3] || 'qa/latest.json';
     g.banner = null;
     g.gfx.auto = false;
     g.teleportPlayer(-6, -30, 0);
+    // Görev/diyalog kamerayı sinematik moda alıyor; ölçüm ve görüntü için kapat.
+    g['mActive'] = false; g['mDelay'] = 1e9; g.dialog.blocking = false;
     // Başsız ortamda pointer lock alınamıyor; oyun kendini duraklatıyor. Ölçüm için aç.
     g.paused = false; g.hud.mode = 'playing';
     // SwiftShader'da açılışta sahte bir bağlam kaybı olayı gelebiliyor; gerçek kayıp yoksa RAF'ı aç.
@@ -125,6 +127,29 @@ const out = process.argv[3] || 'qa/latest.json';
   await pg.evaluate(() => { const g = window.__game; g.hour = 22.5; g.world.setHour(g.hour); g.world.updateEnv(true); });
   await pg.waitForTimeout(1500);
   await shot('night');
+
+  // Kar: U döngüsünü beklemeden doğrudan kar durumuna geç
+  await pg.evaluate(() => {
+    const g = window.__game, w = g.weather;
+    w.mode = 2; w.target = 1; w.k = 1;
+    w['snowPlane'].visible = true;
+    g.paused = false; g.hud.mode = 'playing';
+  });
+  await pg.waitForTimeout(1500);
+  await shot('snow');
+
+  // Yeni iç mekan: berber (kamera doğrudan odanın içine)
+  await pg.evaluate(() => {
+    const g = window.__game;
+    g.venues.enter('barber');
+    const p = g.pl;
+    g['camPos'].set(p.x, p.y + 1.8, p.z + 3.6);
+    g.camera.position.copy(g['camPos']);
+    g.paused = false; g.hud.mode = 'playing';
+  });
+  await pg.waitForTimeout(1200);
+  await shot('barber');
+  R.barber = await read();
 
   await pg.evaluate(() => {
     const g = window.__game;
