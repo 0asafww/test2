@@ -39,11 +39,50 @@ export function shoreDist(x: number, z: number) {
   const dz = Math.max(SHORE.minZ - z, 0, z - SHORE.maxZ);
   return Math.hypot(dx, dz);
 }
-export function terrainH(x: number, z: number) { return -Math.min(shoreDist(x, z) * SLOPE, 12); }
+export function terrainH(x: number, z: number) {
+  let h = -Math.min(shoreDist(x, z) * SLOPE, 12);
+  // Nehir yatağı: kuzey kenardaki kanal (köprülerle geçilir)
+  if (inRiver(x, z)) h -= 2.2;
+  return h;
+}
+// ---- Nehir: şehrin kuzey kenarında doğu-batı kanal; yollar köprüyle geçer
+export const RIVER = { z0: -352, z1: -324 };
+export function onBridge(x: number, z: number) {
+  if (z < RIVER.z0 - 1.5 || z > RIVER.z1 + 1.5) return false;
+  for (let k = 0; k <= NB; k++) if (Math.abs(x - roadC(k)) < ROAD_HALF + 1.2) return true;
+  return false;
+}
+export function inRiver(x: number, z: number) {
+  return z > RIVER.z0 && z < RIVER.z1 && Math.abs(x) < 382 && !onBridge(x, z) && !inInterior(x, z);
+}
+// ---- Tepeler: şehir dışındaki bantlarda yumuşak yükseltiler (yokuş/iniş)
+const HILLS: [number, number, number, number][] = [
+  [-366, 150, 66, 11], [-372, -120, 58, 9], [352, -210, 78, 13], [344, 210, 66, 8],
+  [-40, 372, 80, 7], [150, -372, 70, 10], [-250, 366, 74, 8], [372, 20, 60, 9],
+];
+export function hillH(x: number, z: number) {
+  let h = 0;
+  for (const [hx, hz, r, hh] of HILLS) {
+    const d = Math.hypot(x - hx, z - hz);
+    if (d >= r) continue;
+    const t = 1 - d / r;
+    h = Math.max(h, hh * t * t * (3 - 2 * t));
+  }
+  return h;
+}
+/** Yola/kaldırıma yakınken tepe sıfıra iner (araç yolda kalır, rampa olmaz). */
+export function hillMask(x: number, z: number) {
+  let mx = 1e9, mz = 1e9;
+  for (let k = 0; k <= NB; k++) { mx = Math.min(mx, Math.abs(x - roadC(k))); mz = Math.min(mz, Math.abs(z - roadC(k))); }
+  const nearX = clamp((ROAD_HALF + 3 - mx) / 7, 0, 1), nearZ = clamp((ROAD_HALF + 3 - mz) / 7, 0, 1);
+  if (onBlockSlab(x, z) || onBridge(x, z) || onPier(x, z) || inRiver(x, z)) return 0;
+  return 1 - Math.max(nearX, nearZ);
+}
 /** Yüzme / boğulma derinliği (m). 0 = karada */
 export function waterDepth(x: number, z: number) {
   if (inInterior(x, z)) return 0;
   if (onPier(x, z)) return 0;
+  if (onBridge(x, z)) return 0;
   return Math.max(0, WATER_Y - terrainH(x, z));
 }
 export function boatBounds(x: number, z: number) { return x > SEA.minX && x < SEA.maxX && z > SEA.minZ && z < SEA.maxZ; }
@@ -84,9 +123,10 @@ export const VENUES: Record<VenueId, { x: number; z: number; hx: number; hz: num
 export const inInterior = (x: number, z: number) => Object.values(VENUES).some((v) => Math.abs(x - v.x) < v.hx + 2 && Math.abs(z - v.z) < v.hz + 2) || (Math.abs(x - INT.x) < INT.hx + 2 && Math.abs(z - INT.z) < INT.hz + 2) || (Math.abs(x - CAFE.x) < CAFE.hx + 2 && Math.abs(z - CAFE.z) < CAFE.hz + 2);
 export function groundHeight(x: number, z: number) {
   if (inInterior(x, z)) return 0;
+  if (onBridge(x, z)) return 0;          // köprü güvertesi
   if (onBlockSlab(x, z)) return 0;
   if (onPier(x, z)) return 0.45;
-  return terrainH(x, z);
+  return terrainH(x, z) + hillH(x, z) * hillMask(x, z);
 }
 /** Yaya/kara aracı için yürünebilir + yüzülebilir bölge */
 export function inBounds(x: number, z: number) {

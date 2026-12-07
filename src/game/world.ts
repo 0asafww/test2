@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeProps, type PropPlace, type PropKind } from './streetprops';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Colliders, NB, P, CITY_INT, blockC, roadC, CITY_HALF, mulberry32, clamp, ISLAND, terrainH, shoreDist, WATER_Y, lightState } from './physics';
+import { Colliders, NB, P, CITY_INT, blockC, roadC, CITY_HALF, mulberry32, clamp, ISLAND, terrainH, shoreDist, WATER_Y, lightState, RIVER, ROAD_HALF, hillH, hillMask, onBridge, groundHeight } from './physics';
 import { softTexture } from './fx';
 import { kit, kitBox, instProp, glbReady } from './glbmodels';
 
@@ -246,6 +246,7 @@ export class World {
     this.buildRoadsMarkings();
     this.buildLampsAndPalms();
     this.buildTrafficLights();
+    this.buildRiver();
     this.buildBeach();
     this.buildProps();
     this.buildClouds();
@@ -264,7 +265,10 @@ export class World {
       const pos = new Float32Array((nx + 1) * (nz + 1) * 3), cl = new Float32Array((nx + 1) * (nz + 1) * 3), uv = new Float32Array((nx + 1) * (nz + 1) * 2);
       const idx: number[] = [];
       for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
-        const x = x0 + i * st, z = z0 + j * st, h = (Math.abs(x) < CITY_HALF + 30 && Math.abs(z) < CITY_HALF + 30) ? -0.5 : terrainH(x, z), d = shoreDist(x, z), k = j * (nx + 1) + i;
+        const x = x0 + i * st, z = z0 + j * st;
+        const flat = Math.abs(x) < CITY_HALF + 30 && Math.abs(z) < CITY_HALF + 30 && !(z > RIVER.z0 - 4 && z < RIVER.z1 + 4);
+        const h = flat ? -0.5 : terrainH(x, z) + hillH(x, z) * hillMask(x, z);
+        const d = shoreDist(x, z), k = j * (nx + 1) + i;
         pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
         uv[k * 2] = x / 7; uv[k * 2 + 1] = z / 7;
         let r = 1, g = 1, bl = 1;
@@ -655,6 +659,60 @@ export class World {
     }
     this.scene.add(pole, bodyZ, bodyX, ...zs, ...xs);
     for (const im of [pole, bodyZ, bodyX, ...zs, ...xs]) im.computeBoundingSphere();
+  }
+
+  /** Nehir: şehrin kuzey kenarında doğu-batı kanal; her kuzey-güney yolunda köprü.
+   *  Köprü güvertesi ve kanal yatağı physics içinde (onBridge/inRiver) tanımlı. */
+  private buildRiver() {
+    const { z0, z1 } = RIVER, cz = (z0 + z1) / 2, wid = z1 - z0;
+    const rnd = this.rnd;
+    // kanal suyu (okyanus shader'ının aynısı)
+    const water = new THREE.Mesh(new THREE.PlaneGeometry(760, wid + 8).rotateX(-Math.PI / 2), this.waterMat);
+    water.position.set(0, WATER_Y + 0.03, cz);
+    this.scene.add(water);
+    // kanal duvarları + yatak
+    const stone = new THREE.MeshStandardMaterial({ color: 0x6a6a62, roughness: 0.92 });
+    for (const zc of [z0 - 0.5, z1 + 0.5]) {
+      const w = new THREE.Mesh(new THREE.BoxGeometry(760, 2.2, 1.2), stone);
+      w.position.set(0, -1.1, zc); w.receiveShadow = true; this.scene.add(w);
+    }
+    // köprüler: örnekli (9 köprü = 5 çizim)
+    const deckGeo = new THREE.BoxGeometry(ROAD_HALF * 2 + 3, 0.55, wid + 6);
+    const deck = new THREE.InstancedMesh(deckGeo, new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.85 }), NB + 1);
+    const railGeo = new THREE.BoxGeometry(0.32, 1.05, wid + 6);
+    const rails = new THREE.InstancedMesh(railGeo, new THREE.MeshStandardMaterial({ color: 0x8d939a, roughness: 0.45, metalness: 0.6 }), (NB + 1) * 2);
+    const postGeo = new THREE.BoxGeometry(0.14, 1.05, 0.14);
+    const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: 0x6f757c, roughness: 0.5, metalness: 0.5 }), (NB + 1) * 14);
+    const dummy = new THREE.Object3D();
+    let d = 0, r = 0, p = 0;
+    for (let k = 0; k <= NB; k++) {
+      const x = roadC(k);
+      dummy.position.set(x, -0.28, cz); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); deck.setMatrixAt(d++, dummy.matrix);
+      for (const sx of [-1, 1]) {
+        const rx = x + sx * (ROAD_HALF + 0.7);
+        dummy.position.set(rx, 0.55, cz); dummy.updateMatrix(); rails.setMatrixAt(r++, dummy.matrix);
+        for (let i = 0; i < 7; i++) {
+          dummy.position.set(rx, 0.55, z0 - 2 + i * ((wid + 4) / 6)); dummy.updateMatrix(); posts.setMatrixAt(p++, dummy.matrix);
+        }
+      }
+      // köprü ayağı (nehir yatağında)
+      for (const zc of [z0 + 3, z1 - 3]) this.col.addBox({ minX: x - ROAD_HALF * 0.8, maxX: x + ROAD_HALF * 0.8, minZ: zc - 0.6, maxZ: zc + 0.6, h: 3 });
+    }
+    for (const im of [deck, rails, posts]) { im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); this.scene.add(im); }
+    // nehir kenarında taşlar (örnekli: tek çizim)
+    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const rocks = new THREE.InstancedMesh(rockGeo, stone, 26);
+    let ri = 0;
+    for (let i = 0; i < 26; i++) {
+      const x = -370 + rnd() * 740, zc = rnd() < 0.5 ? z0 - 1.6 - rnd() * 6 : z1 + 1.6 + rnd() * 6;
+      if (onBridge(x, zc)) continue;
+      const s = 0.6 + rnd() * 1.1;
+      dummy.position.set(x, groundHeight(x, zc) + s * 0.4, zc);
+      dummy.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3); dummy.scale.setScalar(s); dummy.updateMatrix();
+      rocks.setMatrixAt(ri++, dummy.matrix);
+    }
+    rocks.count = ri; rocks.castShadow = true; rocks.receiveShadow = true;
+    rocks.computeBoundingSphere(); this.scene.add(rocks);
   }
 
   // ---------- Lambalar & palmiyeler ----------
