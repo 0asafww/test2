@@ -27,6 +27,13 @@ export class Venues {
   update(dt: number) {
     if (this.current === 'clothes') for (const m of this.mannequins) m.anim?.update(dt);
     for (const s of this.staff) if (s.id === this.current) s.m.anim?.update(dt);
+    // İç mekan aydınlatması hafifçe nefes alır (floresan hissi); yalnız bulunduğun odada.
+    const cur = this.current;
+    if (cur) {
+      const ls = this.lights[cur] ?? [];
+      const f = 0.93 + 0.07 * Math.sin(this.g.clockT * 9.0 + cur.length);
+      for (const l of ls) l.intensity = (cur === 'home' ? 2.6 : 3.4) * f;
+    }
   }
   /** Odadaki görevli: resepsiyonist, veznedar, aşçı, kasiyer, berber, antrenör (idle animasyonlu). */
   private staff: { id: VenueId; m: HumanModel }[] = [];

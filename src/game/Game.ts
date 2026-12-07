@@ -612,9 +612,9 @@ export class Game {
   // ---------------------------------------------------------------- girdi
   private bindInput() {
     this.on(window, 'resize', () => {
-      const w = window.innerWidth, h = window.innerHeight;
-      this.renderer.setSize(w, h, false); this.composer.setSize(w, h);
-      this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+      // Dönüş/yeniden boyutlandırma: yalnız değişen boyutta, debounce ile (her olay kare başına değil).
+      if (this.resizeT) clearTimeout(this.resizeT);
+      this.resizeT = window.setTimeout(() => { this.resizeT = 0; this.applyGfx(); this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix(); }, 120);
     });
     this.on(window, 'blur', () => { this.keys.clear(); this.mouse.clear(); });
     this.on(window, 'keydown', (e: KeyboardEvent) => {
@@ -954,6 +954,7 @@ export class Game {
     if (this.mode === 'playing' && this.mmT > 0.12) { this.mmT = 0; this.drawMinimap(); }
   }
   private mmT = 0;
+  private resizeT = 0;
   clockT = 0;
 
   private speedFx() {
@@ -1416,8 +1417,12 @@ export class Game {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     const pr = (this.isTouch ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)) * g.scale;
-    this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false);
-    this.composer.setPixelRatio(pr); this.composer.setSize(w, h);
+    // Yalnız gerçekten değişen boyut/oran için render hedeflerini yeniden kur (ucuz yol: sık çağrılar atlanır)
+    if (pr !== this.lastPr || w !== this.lastW || h !== this.lastH) {
+      this.lastPr = pr; this.lastW = w; this.lastH = h;
+      this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false);
+      this.composer.setPixelRatio(pr); this.composer.setSize(w, h);
+    }
     for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) if (rt.samples !== g.msaa) { rt.samples = g.msaa; rt.dispose(); }
     this.bloom.enabled = g.bloom;
     const sun = this.world.sun;
@@ -1426,9 +1431,12 @@ export class Game {
     if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
     (this.scene.fog as THREE.Fog).far = g.dist;
     { const far = (g.dist <= 520 ? 190 : g.dist <= 800 ? 260 : 340) * this.viewK; this.world.viewFar = far; this.world.viewNear = far * 0.5; }
-    this.camera.far = Math.max(g.dist * 1.15, 700); this.camera.updateProjectionMatrix();
+    const cf = Math.max(g.dist * 1.15, 700);
+    if (this.camera.far !== cf) { this.camera.far = cf; this.camera.updateProjectionMatrix(); }
     this.hud.gfx = { preset: g.preset, auto: g.auto, scale: Math.round(g.scale * 100) / 100, shadows: g.shadows, bloom: g.bloom };
   }
+  private lastPr = -1; private lastW = -1; private lastH = -1;
+
   private perfTick(dt: number) {
     this.ftAcc += dt; this.ftN++; this.adaptT += dt;
     if (this.adaptT >= 2) {
@@ -2403,6 +2411,10 @@ export class Game {
       a.setEngine(vF, Math.max(0, c.throttle), true);
       a.setSkid(c.skid);
     } else { a.setEngine(0, 0, false); a.setSkid(0); }
+    // Ağır kısım (araç/ped taraması, sıralama) 10 Hz'de bir; motor sesi her adımda güncel kalır.
+    this.audT -= dt;
+    if (this.audT > 0) return;
+    this.audT = 0.1;
     // en yakın ekip aracı → konumsal siren
     let sd = 1e9, sp: { x: number; z: number } | null = null;
     for (const o of this.cars) if ((o.police || o.type === 'ambulance' || o.type === 'firetruck') && !o.dead && (o.mode === 'dispatch' || (this.stars > 0 && o.driver === 'cop'))) {
@@ -2410,12 +2422,23 @@ export class Game {
       if (d < sd) { sd = d; sp = { x: o.x, z: o.z }; }
     }
     a.setSiren(clamp(1 - sd / 150, 0, 1), sp ? { x: sp.x, y: 1.5, z: sp.z } : undefined);
-    // yakın araç motorları (kendi aracı hariç, en yakın 3)
-    const near = this.cars
-      .filter((o) => o !== c && !o.dead && Math.abs(o.x - cam.position.x) < 90 && Math.abs(o.z - cam.position.z) < 90)
-      .map((o) => ({ o, d: Math.hypot(o.x - cam.position.x, o.z - cam.position.z) }))
-      .sort((p, q) => p.d - q.d).slice(0, 3)
-      .map(({ o }) => ({ x: o.x, z: o.z, speed: Math.hypot(o.vx, o.vz), throttle: Math.max(0, o.throttle), yaw: o.yaw }));
+    // yakın araç motorları (kendi aracı hariç, en yakın 3) — kopyasız seçim
+    let n1 = -1, n2 = -1, n3 = -1, d1 = 1e9, d2 = 1e9, d3 = 1e9;
+    for (let i = 0; i < this.cars.length; i++) {
+      const o = this.cars[i];
+      if (o === c || o.dead) continue;
+      if (Math.abs(o.x - cam.position.x) > 90 || Math.abs(o.z - cam.position.z) > 90) continue;
+      const d = Math.hypot(o.x - cam.position.x, o.z - cam.position.z);
+      if (d < d1) { d3 = d2; n3 = n2; d2 = d1; n2 = n1; d1 = d; n1 = i; }
+      else if (d < d2) { d3 = d2; n3 = n2; d2 = d; n2 = i; }
+      else if (d < d3) { d3 = d; n3 = i; }
+    }
+    const near: { x: number; z: number; speed: number; throttle: number; yaw: number }[] = [];
+    for (const idx of [n1, n2, n3]) {
+      if (idx < 0) continue;
+      const o = this.cars[idx];
+      near.push({ x: o.x, z: o.z, speed: Math.hypot(o.vx, o.vz), throttle: Math.max(0, o.throttle), yaw: o.yaw });
+    }
     a.setTraffic(near);
     const px = this.pl.x;
     const water = Math.max(clamp((-px - 250) / 120, 0, 1), clamp((px - 260) / 120, 0, 1));
@@ -2423,8 +2446,9 @@ export class Game {
     for (const o of this.cars) if (Math.abs(o.x - cam.position.x) < 60 && Math.abs(o.z - cam.position.z) < 60) nCars++;
     for (const p of this.peds) if (Math.abs(p.x - cam.position.x) < 30 && Math.abs(p.z - cam.position.z) < 30 && p.state !== 'dead') nPeds++;
     const indoor = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside);
-    a.updateAmbient(dt, { night: this.world.night, water, speed: c ? Math.hypot(c.vx, c.vz) : 0, indoors: indoor, nearCars: nCars, nearPeds: nPeds });
+    a.updateAmbient(0.1, { night: this.world.night, water, speed: c ? Math.hypot(c.vx, c.vz) : 0, indoors: indoor, nearCars: nCars, nearPeds: nPeds });
   }
+  private audT = 0;
 
   // ---------------------------------------------------------------- HUD
   private emitHud(force = false) {

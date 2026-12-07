@@ -60,6 +60,9 @@ const SKY_KEYS: { h: number; top: THREE.Color; mid: THREE.Color; bot: THREE.Colo
 ] as [number, number, number, number][]).map(([h, a, b, c]) => ({ h, top: new THREE.Color(a), mid: new THREE.Color(b), bot: new THREE.Color(c) }));
 
 
+const TL_COL: Record<'g' | 'y' | 'r', [number, number, number]> = { g: [0.3, 2.4, 0.6], y: [2.6, 1.7, 0.1], r: [2.8, 0.15, 0.15] };
+const BEACON_TINT = new THREE.Color(1, 0.12, 0.1);
+
 export class World {
   col: Colliders;
   props: Prop[] = [];
@@ -989,15 +992,19 @@ export class World {
     { const su = this.skyMat.uniforms; su.uTime.value += dt; su.uCover.value = 0.38 + 0.6 * this.wet; su.uOver.value = this.wet; }
     if (!this.indoor) { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
     this.sky.position.copy(cam.position);
-    for (const rg of this.roadGroups) rg.g.visible = Math.hypot(rg.x - cam.position.x, rg.z - cam.position.z) - rg.r < this.viewFar + 30;
-    for (const g of this.cityBlocks) {
-      const c = g.userData.c as number[], d = Math.hypot(c[0] - cam.position.x, c[1] - cam.position.z);
-      const hi = d < this.viewNear, lo = !hi && d < this.viewFar;
-      (g.userData.hi as THREE.Object3D).visible = hi; (g.userData.lo as THREE.Object3D).visible = lo; g.visible = hi || lo;
+    // Blok/ yol LOD'u 60 Hz'de gezmek gereksiz: 0.15 s'de bir veya kamera 6 m'den fazla gidince.
+    this.lodT -= dt;
+    if (this.lodT <= 0 || Math.hypot(cam.position.x - this.lodX, cam.position.z - this.lodZ) > 6) {
+      this.lodT = 0.15; this.lodX = cam.position.x; this.lodZ = cam.position.z;
+      for (const rg of this.roadGroups) rg.g.visible = Math.hypot(rg.x - cam.position.x, rg.z - cam.position.z) - rg.r < this.viewFar + 30;
+      for (const g of this.cityBlocks) {
+        const c = g.userData.c as number[], d = Math.hypot(c[0] - cam.position.x, c[1] - cam.position.z);
+        const hi = d < this.viewNear, lo = !hi && d < this.viewFar;
+        (g.userData.hi as THREE.Object3D).visible = hi; (g.userData.lo as THREE.Object3D).visible = lo; g.visible = hi || lo;
+      }
     }
     this.waterMat.uniforms.uTime.value = time;
-    const lc = { g: [0.3, 2.4, 0.6], y: [2.6, 1.7, 0.1], r: [2.8, 0.15, 0.15] } as Record<string, number[]>;
-    const zs = lc[lightState('z', this.signalT)], xs = lc[lightState('x', this.signalT)];
+    const zs = TL_COL[lightState('z', this.signalT)], xs = TL_COL[lightState('x', this.signalT)];
     this.tlMatZ.color.setRGB(zs[0], zs[1], zs[2]); this.tlMatX.color.setRGB(xs[0], xs[1], xs[2]);
     this.sun.target.position.copy(target);
     this.sun.position.copy(target).addScaledVector(this.sunTo, 220);
@@ -1013,8 +1020,9 @@ export class World {
     }
     const pulse = 0.5 + 0.5 * Math.sin(time * 3.2);
     this.beaconMat.color.setScalar(0.3 + pulse * (1.4 + this.night * 1.4));
-    this.beaconMat.color.multiply(new THREE.Color(1, 0.12, 0.1));
+    this.beaconMat.color.multiply(BEACON_TINT);
   }
+  private lodT = 0; private lodX = 1e9; private lodZ = 1e9;
 
   dispose() {
     this.rt?.dispose();
@@ -1024,7 +1032,6 @@ export class World {
   }
 }
 
-function smooth(a: number, b: number, x: number) {
-  const t = clamp((x - a) / (b - a), 0, 1);
+function smooth(a: number, b: number, x: number) {  const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 }
