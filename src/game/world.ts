@@ -575,6 +575,7 @@ export class World {
       this.col.addCirc({ x, z, r: 0.25, h: 7 });
     }
     this.scene.add(pole, house, hz, hx);
+    for (const im of [pole, house, hz, hx]) im.computeBoundingSphere();
   }
 
   // ---------- Lambalar & palmiyeler ----------
@@ -627,6 +628,7 @@ export class World {
       this.col.addCirc({ x: l.x, z: l.z, r: 0.25, h: 8 });
     });
     this.scene.add(poles, heads, pools, halos);
+    for (const im of [poles, heads, pools]) im.computeBoundingSphere();
 
     // Palmiyeler: Kenney tree_palm (CC0) GLB, instanced; GLB yoksa prosedürel yedek
     const glbPalms = glbReady() ? instProp('k_tree_palm', 9, this.palms.map(([x, z, s]) => [x, 0, z, rnd() * 6.28, s] as [number, number, number, number, number])) : null;
@@ -660,6 +662,7 @@ export class World {
       this.col.addCirc({ x, z, r: 0.45, h: 12 });
     });
     this.scene.add(trunks, fronds);
+    trunks.computeBoundingSphere(); fronds.computeBoundingSphere();
     }
     this.buildGreenery();
     this.buildSkyline();
