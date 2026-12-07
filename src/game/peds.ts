@@ -506,5 +506,5 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   const cdx = p.x - g.camera.position.x, cdz = p.z - g.camera.position.z;
   const cd2 = cdx * cdx + cdz * cdz;
   p.model.group.visible = cd2 < 22500;
-  setShadow(p.model.group, p.state !== 'dead' && cd2 < 1600);
+  setShadow(p.model.group, cd2 < 1600);
 }
