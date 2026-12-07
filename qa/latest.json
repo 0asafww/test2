@@ -1,27 +1,30 @@
 {
- "bootMs": 1727,
+ "bootMs": 1475,
  "profiles": {
   "low": {
-   "calls": 695,
-   "trisK": 1296,
-   "meshes": 5505,
+   "calls": 724,
+   "trisK": 1516,
+   "meshes": 5690,
    "instanced": 1573,
-   "skinned": 540,
-   "npc": 31,
-   "cars": 20,
+   "skinned": 552,
+   "npc": 32,
+   "cars": 29,
    "updateP95": 0,
    "skin": {
-    "models": 59,
-    "parts": 644,
+    "models": 62,
+    "parts": 682,
     "merged": 0,
-    "failed": 59,
-    "cached": 57
+    "failed": 62,
+    "reasons": {
+     "bindworld": 61
+    },
+    "cached": 61
    },
    "state": {
     "paused": false,
     "mode": "playing",
     "ctxLost": false,
-    "updN": 30,
+    "updN": 42,
     "wins": 0
    },
    "sound": {
@@ -36,26 +39,29 @@
    "perf": ""
   },
   "medium": {
-   "calls": 969,
-   "trisK": 3078,
-   "meshes": 5540,
+   "calls": 1007,
+   "trisK": 3314,
+   "meshes": 5711,
    "instanced": 1573,
-   "skinned": 553,
-   "npc": 32,
-   "cars": 21,
+   "skinned": 562,
+   "npc": 33,
+   "cars": 29,
    "updateP95": 0,
    "skin": {
-    "models": 60,
-    "parts": 657,
+    "models": 63,
+    "parts": 692,
     "merged": 0,
-    "failed": 60,
-    "cached": 58
+    "failed": 63,
+    "reasons": {
+     "bindworld": 62
+    },
+    "cached": 62
    },
    "state": {
     "paused": false,
     "mode": "playing",
     "ctxLost": false,
-    "updN": 36,
+    "updN": 48,
     "wins": 0
    },
    "sound": {
@@ -72,20 +78,23 @@
  },
  "errors": [],
  "cheap": {
-  "calls": 602,
-  "trisK": 1310,
-  "meshes": 5167,
+  "calls": 625,
+  "trisK": 1313,
+  "meshes": 5162,
   "instanced": 1573,
-  "skinned": 408,
+  "skinned": 411,
   "npc": 20,
-  "cars": 15,
+  "cars": 14,
   "updateP95": 0,
   "skin": {
-   "models": 48,
-   "parts": 527,
+   "models": 50,
+   "parts": 552,
    "merged": 0,
-   "failed": 48,
-   "cached": 46
+   "failed": 50,
+   "reasons": {
+    "bindworld": 49
+   },
+   "cached": 49
   },
   "state": {
    "paused": false,
@@ -104,26 +113,29 @@
   "perf": ""
  },
  "cheapShadows": {
-  "calls": 695,
-  "trisK": 2085,
-  "meshes": 5167,
+  "calls": 732,
+  "trisK": 2050,
+  "meshes": 5162,
   "instanced": 1573,
-  "skinned": 408,
+  "skinned": 411,
   "npc": 20,
-  "cars": 15,
+  "cars": 14,
   "updateP95": 0,
   "skin": {
-   "models": 48,
-   "parts": 527,
+   "models": 50,
+   "parts": 552,
    "merged": 0,
-   "failed": 48,
-   "cached": 46
+   "failed": 50,
+   "reasons": {
+    "bindworld": 49
+   },
+   "cached": 49
   },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 12,
+   "updN": 15,
    "wins": 0
   },
   "sound": {
@@ -145,47 +157,53 @@
   "indoor": false
  },
  "updateBench": {
-  "msPerStep": 0.809
+  "msPerStep": 0.702
  },
  "ped": {
-  "kind": "civ",
+  "kind": "cop",
   "state": "walk",
-  "skinnedInModel": 13,
+  "skinnedInModel": 9,
   "skin": {
-   "models": 61,
-   "parts": 667,
+   "models": 64,
+   "parts": 705,
    "merged": 0,
-   "failed": 61,
-   "cached": 59
+   "failed": 64,
+   "reasons": {
+    "bindworld": 63
+   },
+   "cached": 63
   }
  },
  "barber": {
   "calls": 1065,
   "trisK": 133,
-  "meshes": 4950,
+  "meshes": 4964,
   "instanced": 1573,
-  "skinned": 362,
+  "skinned": 368,
   "npc": 16,
   "cars": 6,
-  "updateP95": 0,
+  "updateP95": 1.8,
   "skin": {
-   "models": 61,
-   "parts": 667,
+   "models": 64,
+   "parts": 705,
    "merged": 0,
-   "failed": 61,
-   "cached": 59
+   "failed": 64,
+   "reasons": {
+    "bindworld": 63
+   },
+   "cached": 63
   },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 96,
-   "wins": 0
+   "updN": 12,
+   "wins": 1
   },
   "sound": {
-   "active": 1,
+   "active": 8,
    "byCat": {
-    "foot": 1
+    "gun": 8
    },
    "dropped": 0,
    "stolen": 4,
@@ -196,25 +214,28 @@
  "indoor": {
   "calls": 104,
   "trisK": 42,
-  "meshes": 4950,
+  "meshes": 4964,
   "instanced": 1573,
-  "skinned": 362,
+  "skinned": 368,
   "npc": 16,
   "cars": 6,
-  "updateP95": 0,
+  "updateP95": 1.8,
   "skin": {
-   "models": 61,
-   "parts": 667,
+   "models": 64,
+   "parts": 705,
    "merged": 0,
-   "failed": 61,
-   "cached": 59
+   "failed": 64,
+   "reasons": {
+    "bindworld": 63
+   },
+   "cached": 63
   },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 108,
-   "wins": 0
+   "updN": 30,
+   "wins": 1
   },
   "sound": {
    "active": 1,
