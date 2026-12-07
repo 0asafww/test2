@@ -1,0 +1,62 @@
+name: QA probe
+
+# Elle de çalıştırılabilir; normalde qa/ altına bir değişiklik push edince koşar.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "qa/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: qa-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Playwright (not saved to the project)
+        run: |
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps chromium
+
+      - name: Build
+        run: npm run build
+
+      - name: Serve dist
+        run: |
+          python3 -m http.server 4173 -d dist >/tmp/http.log 2>&1 &
+          sleep 1
+          curl -sf -o /dev/null http://127.0.0.1:4173/ && echo "server ok"
+
+      - name: Probe
+        run: node qa/perf.cjs http://127.0.0.1:4173 qa/latest.json
+
+      - name: Commit results
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add qa/latest.json qa/shots || true
+          if git diff --cached --quiet; then
+            echo "no changes"
+          else
+            git commit -m "Record QA probe results [skip ci]"
+            git push
+          fi
