@@ -102,3 +102,43 @@ YAPILMADI/DOĞRULANMADI: gerçek cihaz FPS (sayaç eklendi, ölçüm sende), yen
 Yapıldı + simle doğrulandı: gökyüzü/bulut/yıldız shader, renk derecelendirme+keskinleştirme, gece akışı, yeni lamba, far ışık havuzu, ada kenarı düzeltmesi, deniz moiré azaltma; iç mekanlar (silah dükkânı, butik, oyuncu evi: yat/kaydet/gardırop/buzdolabı/TV; venues.ts); yatlar (prosedürel, denizde 3 adet); harita (açık stil, keşif sisi, bölge isimleri, pin, filtreler, iç mekan minimap); trafik ışığı uyumu (frenleme profili); hayvan sevme/takip/besleme (E); polis aşamalı yaklaşma + görüş hattı kaybıyla kaçış; görev 3 üç dalga/farklı yönler/aralıklı; hıza bağlı çarpma hasarı + yere düşme; NPC telefon/bakınma/esneme, yağmurda hızlanma; sekmeli ayarlar (Grafik/Ses/Kontroller/Oyun), tuş atama, müzik/efekt/ortam kaydırıcıları; mobil sürüş (direksiyon kaydırma, gaz/fren, otomatik gaz, eğim, yardım); motor vites geçişi.
 Yapılmadı / sınırlı: kargo gemisi (model uzay gemisi çıktı, kaldırıldı); cephe detayları (klima/tente) yok; sokak çöpü zaten vardı (streetprops); gerçek kıyafet/silah modeli yok (kutu geometri); NPC sığınma yalnız hızlanma, karşıdan karşıya geçme yok; polis barikat/helikopter yok; yüzme/yatma ve kovan animasyonu eklenmedi; lastik/kapı sesleri yeni değil; Game.ts bölünmedi (≈2500 satır); asset ref-count yok; otomatik test paketi yok.
 Ölçüm: SwiftShader'da merkez ~1.3k çağrı/1.7M üçgen, banliyö ~2.4k/3.4M (shadow+composer geçişleri dahil olabilir) — gerçek telefon FPS ölçülmedi.
+
+
+## Ses motoru + performans + temel (2026-12-07)
+
+### Ses (yeni mimari)
+- `src/game/sound.ts`: master → limiter (DynamicsCompressor) → çıkış; bus'lar `sfx/world, amb, music, ui, voice`. İç mekanda dünya ve ambiyans bus'ları alçak geçiren (850 Hz) ile boğulur.
+- Ses sınırı + öncelik (`voicelimit.ts`, saf mantık): silah 8, adım 6, araç 12, darbe 8, ortam 6, diyalog 4, arayüz 8 eşzamanlı ses; tavan dolunca yeni ses daha öncelikliyse en düşük öncelikli ses kesilir, değilse hiç çalınmaz ("hepsi aynı anda" sorununun çözümü).
+- 3B konum: `PannerNode` (masaüstünde HRTF, dokunmatikte equalpower), ters mesafe düşüşü, dinleyici her kare kameradan; hava emmesi mesafeyle alçak geçiren; oklüzyon kamera→kaynak ışını (0.3 s önbellek, en fazla 48 nokta).
+- Silah sesi: silah başına 4 tur (round-robin) varyant, gövde + çatlak + kuyruk katmanları, 30 m üstünde `mesafe/343` gecikmeli boğuk rapor, bölge yankısı.
+- Adımlar yüzeye göre (beton/kum/çim/ahşap/metal/ıslak); 12 m içindeki NPC adımları duyulur. Araç: en yakın 3 aracın motoru konumsal, oyuncu motoru + lastik; siren konumsal. Ambiyans artık sabit gürültü değil: trafik = yakın araç sayısı, kalabalık = yakın NPC sayısı, deniz = kıyı mesafesi; gece cırcır, yağmur (içeride kısık), martı yalnız kıyıda/gündüz.
+- `audio.ts` eski `AudioEngine` API'sini koruyan cephe; çağrı yerleri aynı kaldı, dünya seslerine isteğe bağlı `at` eklendi.
+- Tanılama: `?sound=1` sağ üstte aktif ses/kategori/kesilen/çalınmayan paneli.
+
+### Performans
+- Gölge haritası artık her 2. karede güncellenir (`shadowMap.autoUpdate=false` + `needsUpdate`), gölge kamerası ±60 m ve `far` 360 (önceden ±80/600).
+- InstancedMesh'lerde `frustumCulled=false` kaldırıldı ve `computeBoundingSphere()` eklendi; statik GLB'lerde culling açıldı (iskeletliler hariç — bind-pose sınırı yanlış kesmesin).
+- Mesafe LOD: pedler 150 m ötede çizilmez, 70 m ötede gölge atmaz; araçlar 320 m ötede çizilmez, 110 m ötede gölge atmaz (`setShadow` yalnız değer değişince ağacı gezer).
+- Model klonlarında `Box3.setFromObject` yerine dosya başına önbellekli ölçü (`cachedBox`); `makeQCar`, `cloneProp`, `instProp` bundan yararlanır.
+- `perf.ts`: rapor artık mesh/iskeletli mesh sayısı, NPC/araç, `update` p95 içerir; `?perf=1` JSON'u pano ile kopyalanır.
+
+### Temel (Faz 1)
+- `economy.ts` `Ledger`: tek yetkili bakiye, negatif/NaN reddi, üst sınır, `charge` yetersizse hiç düşmez, `once` anahtarıyla çift ödeme koruması, 200 kayıtlık gerekçeli log. `Game.money` artık bu deftere bağlı; dükkân `charge`, hayvan maması `charge`, zorunlu ücretler `chargeUpTo`.
+- 3 kayıt slotu (`neoncoast_save_v2_s1..3`) + ayarlarda Kaydet/Yükle; ana anahtar (hızlı kayıt) korunuyor, slot başına `.bak` ve bozuk kayıt kurtarma aynı.
+- `vitest` paketleri: ledger (6), kayıt (7), yol grafiği (5), ses sınırı (4), sakin programı (5) — toplam 27 test.
+- CI (`.github/workflows/ci.yml`): `npm ci` → `tsc --noEmit` → `vitest` → çok dosyalı `vite build` → `SINGLE=1` tek HTML derlemesi; vitest/playwright yalnız CI'da `--no-save` kurulur, `package.json`/kilit senkron kalır.
+- Çıktı artık varsayılan **çok dosyalı**: `dist/index.html` 0.4 kB, JS 1.39 MB (gzip 399 kB), modeller ayrı `assets/` dosyaları. `SINGLE=1 npm run build` tek 15 MB HTML üretmeye devam eder.
+- `qa/perf.cjs` + `qa.yml`: başsız Chromium/SwiftShader ile ön ayar başına çizim çağrısı/üçgen/mesh/iskelet/update p95/ses istatistiği ölçer, gündüz/gece/ev ekran görüntülerini `qa/shots/` altına yazar.
+
+### Yol grafiği
+- A* ikili yığınla (lineer tarama yerine) ve rota önbelleğiyle; kenar kapatılınca önbellek temizlenir. `route`/GPS API'si aynı.
+
+### Şehir sakinleri
+- `npcdata.ts`: 8 isimli sakin (ev/iş/sevdiği mekân/vardiya). Telefonda **Rehber** uygulaması "şu an nerede" gösterir ve tek dokunuşla waypoint koyar (`Game.setWaypoint`).
+
+### Bu turda YAPILMAYANLAR (planda sıradaki)
+- `Game.ts` bölme (session/minimap/driveinput) — 2549 satır, davranış aynı kalacak şekilde yapılacak.
+- Nav grafiğinin trafik/yaya/GPS tarafından ortak kullanımı; yaya yolu kaldırım grafiğine taşınmadı (mevcut BFS korunuyor).
+- İç mekanlar (berber/spor/hastane/banka/restoran/market), aktiviteler (bowling/bilardo/basket/balık/tekne), kar/fırtına, cephe detayları.
+- Quaternius indirmesi denenmedi; mevcut `city.glb` + Kenney yeterli.
+- Gerçek telefon FPS'i ölçülmedi (bu ortamda GPU yok); `?perf=1` raporunu telefondan göndermen gerekiyor.

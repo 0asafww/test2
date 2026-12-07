@@ -44,3 +44,11 @@ Yağmur (`weather.ts`) prosedüreldir, asset kullanmaz.
 | plinkfx 0.3.0 (npm, CC0 sesler + MIT motor) | tüm yeni efekt sesleri (`audio.fx2`) |
 | Kenney k_skyscraper_a–c | karşı kıyı siluet (`buildSkyline`) |
 | k_pug | `animals.ts` (zıplama klibi yürüme yerine) |
+
+
+## Ses (2026-12-07)
+- Tüm dünya efektleri sentez: `src/game/soundbank.ts` (silah katmanları, yüzey adımları, patlama, çarpma, kapı, şarjör). Lisans gerektirmez.
+- Kısa arayüz/çevre tek atımları: **plinkfx 0.3.0** (sesler CC0 1.0, motor MIT) — mevcut bağımlılık, değişmedi.
+- Ambiyans (deniz, trafik, kalabalık, rüzgâr, cırcır, yağmur) prosedürel; dosya yok.
+- Kayıtlı CC0 örnek eklenirse (netforge/Kenney/freesound) her biri buraya ad + yazar + URL + lisans + kullanım ile yazılacak. Şu an eklenmedi.
+- Not: `@netforge/asset-library-files` paketinde ses dosyası olup olmadığı doğrulanmadı (paket açıklaması "sounds" diyor; CI'da `npm pack` + `tar -tzf` ile listelenebilir).
