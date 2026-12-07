@@ -166,7 +166,9 @@ const Rq = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEu
 interface SkinMerge { geo: THREE.BufferGeometry; mat: THREE.Material; parts: number }
 const skinMergeCache = new Map<string, SkinMerge | null>();
 export const skinMergeStats = { models: 0, parts: 0, merged: 0, failed: 0 };
-export const skinMergeInfo = () => ({ ...skinMergeStats, cached: skinMergeCache.size });
+const failReasons: Record<string, number> = {};
+export const skinMergeInfo = () => ({ ...skinMergeStats, reasons: { ...failReasons }, cached: skinMergeCache.size });
+const fail = (why: string): null => { failReasons[why] = (failReasons[why] ?? 0) + 1; return null; };
 
 const MERGE_ATTRS = ['position', 'normal', 'uv', 'skinIndex', 'skinWeight'] as const;
 const sameMat4 = (a: THREE.Matrix4, b: THREE.Matrix4) => {
@@ -174,6 +176,9 @@ const sameMat4 = (a: THREE.Matrix4, b: THREE.Matrix4) => {
   for (let i = 0; i < 16; i++) if (Math.abs(x[i] - y[i]) > 1e-4) return false;
   return true;
 };
+// SkeletonUtils.clone her mesh için ayrı Skeleton nesnesi kurar; kemik listesi aynıysa bağlama uzayı aynıdır.
+const sameSkeleton = (a: THREE.Skeleton, b: THREE.Skeleton) =>
+  a === b || (a.bones.length === b.bones.length && a.bones.every((bn, i) => bn === b.bones[i]));
 
 /** Birleştirilebilir parçalar: dokusuz, opak, iskeletli, tek materyalli. */
 function mergeableParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
@@ -190,16 +195,19 @@ function mergeableParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
 }
 
 function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
-  if (parts.length < 2) return null;
-  const p0 = parts[0], skel = p0.skeleton;
+  if (parts.length < 2) return fail('parts');
+  const p0 = parts[0];
+  // Aynı bağlama uzayı: kemik listesi, bindMatrix ve dünya dönüşümü aynı olmalı.
   for (const p of parts) {
-    if (p.skeleton !== skel) return null;
-    if (p.parent !== p0.parent) return null;
-    if (!sameMat4(p.bindMatrix, p0.bindMatrix)) return null;
-    if (!sameMat4(p.matrixWorld, p0.matrixWorld)) return null;
+    if (!sameSkeleton(p.skeleton, p0.skeleton)) return fail('skeleton');
+    if (!sameMat4(p.bindMatrix, p0.bindMatrix)) return fail('bind');
+    if (!sameMat4(p.matrixWorld, p0.matrixWorld)) return fail('world');
   }
-  const common = MERGE_ATTRS.filter((k) => parts.every((p) => !!p.geometry.getAttribute(k)));
-  if (!common.includes('position') || !common.includes('skinIndex') || !common.includes('skinWeight')) return null;
+  const common = MERGE_ATTRS.filter((k) => {
+    const a0 = p0.geometry.getAttribute(k);
+    return !!a0 && parts.every((p) => { const a = p.geometry.getAttribute(k); return !!a && a.itemSize === a0.itemSize; });
+  });
+  if (!common.includes('position') || !common.includes('skinIndex') || !common.includes('skinWeight')) return fail('attrs');
   const geos: THREE.BufferGeometry[] = [];
   let total = 0;
   for (const p of parts) {
@@ -223,7 +231,7 @@ function buildMerged(parts: THREE.SkinnedMesh[]): SkinMerge | null {
   }
   const merged = mergeGeometries(geos, false);
   for (const g of geos) if (g !== merged) g.dispose();
-  if (!merged || merged.getAttribute('position').count !== total || !merged.getAttribute('skinIndex')) { merged?.dispose(); return null; }
+  if (!merged || merged.getAttribute('position').count !== total || !merged.getAttribute('skinIndex')) { merged?.dispose(); return fail('merge'); }
   const mat = (p0.material as THREE.MeshStandardMaterial).clone();
   mat.vertexColors = true; mat.map = null; mat.needsUpdate = true;
   return { geo: merged, mat, parts: parts.length };
