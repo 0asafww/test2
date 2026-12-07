@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeProps, type PropPlace, type PropKind } from './streetprops';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Colliders, NB, P, CITY_INT, blockC, roadC, CITY_HALF, mulberry32, clamp, ISLAND, terrainH, shoreDist, WATER_Y, lightState, RIVER, ROAD_HALF, hillH, hillMask, onBridge, groundHeight } from './physics';
+import { Colliders, NB, P, CITY_INT, blockC, roadC, CITY_HALF, mulberry32, clamp, ISLAND, terrainH, shoreDist, WATER_Y, lightState, RIVER, ROAD_HALF, hillH, hillMask, onBridge, inRiver, groundHeight } from './physics';
 import { softTexture } from './fx';
 import { kit, kitBox, instProp, glbReady } from './glbmodels';
 
