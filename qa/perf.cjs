@@ -31,6 +31,8 @@ const out = process.argv[3] || 'qa/latest.json';
     g.banner = null;
     g.gfx.auto = false;
     g.teleportPlayer(-6, -30, 0);
+    // Başsız ortamda pointer lock alınamıyor; oyun kendini duraklatıyor. Ölçüm için aç.
+    g.paused = false; g.hud.mode = 'playing';
   });
   await pg.waitForTimeout(1200);
 
@@ -81,6 +83,15 @@ const out = process.argv[3] || 'qa/latest.json';
   await cheap();
   await pg.waitForTimeout(1200);
 
+  // Ses sınırı: 12 eşzamanlı atış → kategori tavanı (8) aşılmamalı
+  await pg.evaluate(() => {
+    const g = window.__game;
+    g.paused = false; g.hud.mode = 'playing';
+    for (let i = 0; i < 12; i++) g.audio.gun(2, 1, { x: g.pl.x + (i % 4) * 0.6, y: g.pl.y + 1.4, z: g.pl.z + Math.floor(i / 4) * 0.6 });
+  });
+  await pg.waitForTimeout(250);
+  R.soundStress = await pg.evaluate(() => window.__game.audio.stats());
+
   for (const preset of ['low', 'medium']) {
     await pg.evaluate((p) => { const g = window.__game; g.setPreset(p); g.gfx.auto = false; }, preset);
     await pg.waitForTimeout(1800);
@@ -103,6 +114,8 @@ const out = process.argv[3] || 'qa/latest.json';
 
   await pg.evaluate(() => { const g = window.__game; g.venues.enter('home'); });
   await pg.waitForTimeout(1200);
+  await pg.evaluate(() => { const g = window.__game; g.audio.gun(1, 1, { x: g.pl.x + 3, y: g.pl.y + 1.3, z: g.pl.z }); });
+  await pg.waitForTimeout(200);
   await shot('home');
   R.indoor = await read();
 
