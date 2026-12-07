@@ -102,7 +102,6 @@ export class World {
   private oakList: [number, number, number][] = [];
   private palms: [number, number, number][] = [];
   indoor = false;
-  private cityBlocks: THREE.Group[] = [];
   private roadGroups: { g: THREE.Object3D; x: number; z: number; r: number; on?: boolean }[] = [];
   private loMats = new Map<string, THREE.Material>();
   viewNear = 150; viewFar = 300;
@@ -449,8 +448,8 @@ export class World {
       '4,5': { text: 'NEON ARCADE · BOWLING', sc: '#ff3fa4', label: 'Eğlence Merkezi (Bowling · Basket · Dart)', icon: '★', tint: 0.95 },
     };
     const blocks: THREE.Group[] = [];
-    for (let i = 0; i < NB; i++) for (let j = 0; j < NB; j++) {
-      const bx = blockC(i), bz = blockC(j);
+    void blocks;
+    for (let i = 0; i < NB; i++) for (let j = 0; j < NB; j++) {      const bx = blockC(i), bz = blockC(j);
       const dist = Math.hypot(i - 3.5, j - 3.5);
       const key = `${i},${j}`;
       const isPark = (i === 3 && j === 4) || (i === 6 && j === 2) || (i === 1 && j === 1);
@@ -580,7 +579,6 @@ export class World {
         for (const lp of litterPlaces) if (this.litterAll.length < 420) this.litterAll.push(lp);
         for (const q of facades) this.propAll.push(q);
       }
-      blocks.push(grp);
       if (svc) {
         const p = places[0];
         signs.push({ x: (p.box.minX + p.box.maxX) / 2 - 0.6, z: p.box.maxZ + 0.14, y: 9, face: 2, text: svc.text, color: svc.sc, w: 14 });
