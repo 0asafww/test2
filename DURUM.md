@@ -200,3 +200,12 @@ Aynı nokta (merkez kaldırım), `renderer.info.render` son kare; iki koşunun a
 - **İç mekan:** lambalar içerideyken hafif nefes alıyor; görevliler idle animasyonlu.
 - Henüz ölçülmedi: i5/8 GB gerçek FPS. Sıradaki adım: iskeletli mesh birleştirme + gölge geçişini 3 karede bire indirme, sonra `?perf=1` ile ölçüm.
 - Yapılmayanlar (bilinçli olarak bu turda yok): harita/kıyı şeklinin baştan kurulması, yeni araba modelleri, polis helikopteri/barikat AI'ının tamamı.
+
+
+## İskelet birleştirme + gölge turu (2026-12-07)
+
+- **Quaternius insanı ~11 SkinnedMesh çiziyordu.** `glbmodels.ts` içinde aynı iskeleti, aynı `bindMatrix`'i, aynı dünya dönüşümünü ve aynı ebeveyni paylaşan, dokusuz ve opak parçalar tek `SkinnedMesh`'e indiriliyor; parça renkleri vertex rengine pişiriliyor. Birleşik geometri ÇIKIM (outfit) anahtarına göre önbellekte, klonlar arasında paylaşılıyor.
+- **Doğrulama zorunlu:** aynı iskelet, aynı bindMatrix, aynı matrixWorld, aynı ebeveyn, aynı öznitelik kümesi (position/normal/uv/skinIndex/skinWeight), köşe sayısı toplamı tutmalı. Herhangi biri tutmazsa model hiç değiştirilmez (Faz 1'de karakterleri bozan birleştirmenin tekrarı olmasın). Dokulu/şeffaf parçalar (göz, vizör) ayrı mesh olarak kalır.
+- **Gölge:** harita her 3. karede bir güncelleniyor (önce 2). 40 m'den uzak pedler ve 70 m'den uzak araçlar gölge atmıyor; ped eşiği tek yerde (`peds.ts`), araç eşiği `Game.updateSpawns` içinde 4 Hz'de bir kontrol ediliyor (değer değişmedikçe ağaç gezilmiyor).
+- **Ölçüm:** `qa/perf.cjs` artık `skin` (model/parça/birleşen/başarısız sayıları) ve `ped.skinnedInModel` alanlarını yazıyor; `qa/shots/ped.png` (yakın çekim) ve `qa/shots/ped_full.png` (tam boy) görüntülerini üretiyor. Ölçümler `qa/latest.json`'a, görüntüler `qa/shots/`'a CI tarafından commit'lenir.
+- **Dürüstlük:** birleştirme sonrası karakterin görünüşü yalnız ekran görüntüsüyle doğrulanabilir; ölçüm CI'da SwiftShader'da yapılır, gerçek i5/8 GB FPS'i hâlâ ölçülmedi.
