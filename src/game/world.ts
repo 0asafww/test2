@@ -1174,7 +1174,7 @@ export class World {
       for (const ch of this.cityChunks) {
         if (!ch || !ch.hiG || !ch.lodG) continue;
         const d = Math.hypot(ch.x - cam.position.x, ch.z - cam.position.z);
-        const near = d < this.viewFar * 0.3, far = !near && d < this.viewFar * 1.12;
+        const near = d < this.viewFar * 0.18, far = !near && d < this.viewFar * 1.12;
         if (near !== ch.hiG.visible) ch.hiG.visible = near;
         if (far !== ch.lodG.visible) ch.lodG.visible = far;
       }
