@@ -51,6 +51,7 @@ const out = process.argv[3] || 'qa/latest.json';
       calls: i.calls, trisK: Math.round(i.triangles / 1000), meshes, instanced, skinned,
       npc: g.peds.length, cars: g.cars.length,
       updateP95: g['updP95'] ?? null,
+      state: { paused: g.paused, mode: g.mode, ctxLost: !!g.ctxLost, updN: g['updN'], wins: (g['updWin'] || []).length },
       sound: g.audio.stats ? g.audio.stats() : null,
       perf: g.perfText,
     };
@@ -94,6 +95,14 @@ const out = process.argv[3] || 'qa/latest.json';
   await pg.waitForTimeout(250);
   R.soundStress = await pg.evaluate(() => window.__game.audio.stats());
 
+  // Oyun mantığı maliyeti: RAF'tan bağımsız, sabit adımla 600 güncelleme
+  R.updateBench = await pg.evaluate(() => {
+    const g = window.__game;
+    const t0 = performance.now();
+    for (let i = 0; i < 600; i++) g['update'](1 / 60);
+    return { msPerStep: +((performance.now() - t0) / 600).toFixed(3) };
+  });
+
   for (const preset of ['low', 'medium']) {
     await pg.evaluate((p) => { const g = window.__game; g.setPreset(p); g.gfx.auto = false; }, preset);
     await pg.waitForTimeout(1800);
@@ -114,7 +123,15 @@ const out = process.argv[3] || 'qa/latest.json';
   await pg.waitForTimeout(1500);
   await shot('night');
 
-  await pg.evaluate(() => { const g = window.__game; g.venues.enter('home'); });
+  await pg.evaluate(() => {
+    const g = window.__game;
+    g.venues.enter('home');
+    // Kamera 2 km uzağa yumuşak geçiş yapıyor; başsız ölçümde ışınla: doğrudan odanın içine koy.
+    const p = g.pl;
+    g['camPos'].set(p.x, p.y + 1.8, p.z + 3.6);
+    g.camera.position.copy(g['camPos']);
+    g.paused = false; g.hud.mode = 'playing';
+  });
   await pg.waitForTimeout(1200);
   await pg.evaluate(() => { const g = window.__game; g.audio.gun(1, 1, { x: g.pl.x + 3, y: g.pl.y + 1.3, z: g.pl.z }); });
   await pg.waitForTimeout(200);

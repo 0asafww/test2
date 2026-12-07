@@ -16,7 +16,7 @@ export interface SoundStats {
   active: number; byCat: Record<string, number>; dropped: number; stolen: number; indoor: boolean;
 }
 
-interface Voice { cat: SoundCat; prio: number; g: GainNode; lp: BiquadFilterNode; pan: PannerNode | null; until: number }
+interface Voice { cat: SoundCat; prio: number; g: GainNode; lp: BiquadFilterNode; pan: PannerNode | null; until: number; dead?: boolean }
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
@@ -236,22 +236,26 @@ export class SoundEngine {
   // ---------------------------------------------------------------- ses sınırı
   stats(): SoundStats {
     const byCat: Record<string, number> = {};
-    for (const v of this.voices) byCat[v.cat] = (byCat[v.cat] ?? 0) + 1;
-    return { active: this.voices.length, byCat, dropped: this.dropped, stolen: this.stolen, indoor: this.indoors };
+    let live = 0;
+    for (const v of this.voices) if (!v.dead) { live++; byCat[v.cat] = (byCat[v.cat] ?? 0) + 1; }
+    return { active: live, byCat, dropped: this.dropped, stolen: this.stolen, indoor: this.indoors };
   }
 
   private prune(now: number) {
     if (this.voices.length < 1) return;
     const keep: Voice[] = [];
     for (const v of this.voices) {
-      if (v.until < now - 0.15) { try { v.g.disconnect(); v.lp.disconnect(); v.pan?.disconnect(); } catch { /* */ } }
+      const gone = v.dead ? v.until < now - 0.15 : v.until < now - 0.6;
+      if (gone) { try { v.g.disconnect(); v.lp.disconnect(); v.pan?.disconnect(); } catch { /* */ } }
       else keep.push(v);
     }
     this.voices = keep;
   }
 
   private kill(v: Voice, fade: number) {
+    if (v.dead) return;
     try {
+      v.dead = true;
       const t = this.ctx.currentTime;
       v.g.gain.cancelScheduledValues(t);
       v.g.gain.setTargetAtTime(0.0001, t, Math.max(0.008, fade / 3));
@@ -274,7 +278,7 @@ export class SoundEngine {
     this.prune(now);
     const dist = at ? Math.hypot(at.x - this.pos.x, at.y - this.pos.y, at.z - this.pos.z) : 0;
     const prio = voicePriority(base, dist);
-    const same = this.voices.filter((v) => v.cat === cat);
+    const same = this.voices.filter((v) => v.cat === cat && !v.dead);
     if (same.length >= CAPS[cat]) {
       const idx = pickVictim(same.map((v) => ({ prio: v.prio })), prio);
       if (idx < 0) { this.dropped++; return null; }
