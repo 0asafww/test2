@@ -526,10 +526,15 @@ export class World {
           signs.push({ x: wx, z: wz, y: 6.4, face: side, text: SIGNS[Math.floor(rnd() * SIGNS.length)], color: SCOL[Math.floor(rnd() * SCOL.length)], w: Math.min(8, p.w - 4) });
         }
       }
-      for (let n = 0; n < 3; n++) {
-        const e = this.cityMats.get(NAMES[n]) ?? { mats: [], cols: [] };
-        for (let i = 0; i < byN[n].length; i++) { e.mats.push(byN[n][i]); e.cols.push(cols[n][i]); }
-        this.cityMats.set(NAMES[n], e);
+      { // binalar bölge (3×3 blok) bazında toplanır: yakın detaylı, uzak LOD
+        const ci = Math.min(2, Math.floor(i / 3)), cj = Math.min(2, Math.floor(j / 3)), key = cj * 3 + ci;
+        const ch = this.cityChunks[key] ??= { x: bx, z: bz, hi: new Map(), lod: new Map() };
+        for (let n = 0; n < 3; n++) for (let q = 0; q < byN[n].length; q++) {
+          const eh = ch.hi.get(NAMES[n]) ?? { mats: [], cols: [] };
+          eh.mats.push(byN[n][q]); eh.cols.push(cols[n][q]); ch.hi.set(NAMES[n], eh);
+          const el = ch.lod.get(NAMES[n] + '_LOD') ?? { mats: [], cols: [] };
+          el.mats.push(byN[n][q]); el.cols.push(cols[n][q]); ch.lod.set(NAMES[n] + '_LOD', el);
+        }
       }
       // Uzak LOD kopyası KALDIRILDI: her blok için geometriyi ikinci kez üretiyordu (~yüz MB).
       // Uzakta da aynı örnekli (instanced) hi grubu gösterilir; blok görünürlüğü mesafeyle kapanır.
@@ -583,12 +588,18 @@ export class World {
       }
     }
     this.cityBlocks = blocks;
-    // TÜM şehir tek seferde örneklenir: parça başına bir InstancedMesh (≈10 çağrı),
-    // sokak mobilyası tek birleşik mesh. Önce blok başına ~12 mesh vardı (~800 çağrı).
-    for (const [name, e] of this.cityMats) this.kitInstances(name, e.mats, { cast: true, colors: e.cols });
+    // Bölge grupları: yakın detaylı, uzak düşük poligon
+    for (const ch of this.cityChunks) {
+      if (!ch) continue;
+      const hg = new THREE.Group(), lg = new THREE.Group();
+      for (const [name, e] of ch.hi) this.kitInstances(name, e.mats, { cast: true, colors: e.cols, parent: hg });
+      for (const [name, e] of ch.lod) this.kitInstances(name, e.mats, { cast: false, colors: e.cols, parent: lg });
+      ch.hiG = hg; ch.lodG = lg;
+      this.scene.add(hg, lg);
+    }
     if (this.floorMats.length) this.kitInstances('Floor_4x4', this.floorMats);
     if (this.propAll.length) { const sp = mergeProps(this.propAll); if (sp) this.scene.add(sp); }
-    this.cityMats.clear(); this.propAll.length = 0; this.floorMats.length = 0;
+    this.propAll.length = 0; this.floorMats.length = 0;
     // blok zeminleri tek InstancedMesh (Floor_4x4)
 
     // Sahil moteli (güvenli ev): Building_Small_1, cephe doğuya
@@ -776,8 +787,9 @@ export class World {
   }
 
   private litterAll: [number, number, number, number, number][] = [];
-  // Şehir tek seferde örneklenir: blok başına mesh yerine parça başına TEK InstancedMesh.
-  private cityMats = new Map<string, { mats: THREE.Matrix4[]; cols: THREE.Color[] }>();
+  // Şehir 9 bölgeye ayrılır: her bölge kendi örnekli grubuyla gelir, yakınken detaylı (hi),
+  // uzakken düşük poligonlu (lod) çizilir. Böylece çağrı da üçgen de düşük kalır.
+  private cityChunks: ({ x: number; z: number; hi: Map<string, { mats: THREE.Matrix4[]; cols: THREE.Color[] }>; lod: Map<string, { mats: THREE.Matrix4[]; cols: THREE.Color[] }>; hiG?: THREE.Group; lodG?: THREE.Group } | null)[] = [];
   private floorMats: THREE.Matrix4[] = [];
   private propAll: PropPlace[] = [];
   /** Tüm çöp tek seferde, model başına tek örnekli mesh (≤6 çizim çağrısı). */
@@ -1162,13 +1174,13 @@ export class World {
         const vis = d < this.viewFar + (rg.on ? 40 : 0);
         rg.g.visible = vis; rg.on = vis;
       }
-      for (const g of this.cityBlocks) {
-        const c = g.userData.c as number[], d = Math.hypot(c[0] - cam.position.x, c[1] - cam.position.z);
-        // histerezis: görünme sınırında açılıp kapanma (titreme) olmasın
-        const on = !!g.userData.on, far = this.viewFar * (on ? 1.12 : 1);
-        const hi = d < this.viewNear, lo = !hi && d < far;
-        (g.userData.hi as THREE.Object3D).visible = hi; (g.userData.lo as THREE.Object3D).visible = lo;
-        g.visible = hi || lo; g.userData.on = hi || lo;
+      for (const ch of this.cityChunks) {
+        if (!ch || !ch.hiG || !ch.lodG) continue;
+        const d = Math.hypot(ch.x - cam.position.x, ch.z - cam.position.z);
+        const near = d < this.viewFar * 0.62, far = !near && d < this.viewFar * 1.2;
+        const nOn = ch.hiG.visible, fOn = ch.lodG.visible;
+        if (near !== nOn) ch.hiG.visible = near;
+        if (far !== fOn) ch.lodG.visible = far;
       }
     }
     this.waterMat.uniforms.uTime.value = time;
