@@ -75,6 +75,17 @@ const out = process.argv[3] || 'qa/latest.json';
     });
     fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(data.split(',')[1], 'base64'));
   };
+  // Kamera kurulumu ve kare çizimi TEK evaluate'te: arada RAF geçerse updateCamera
+  // kamerayı üçüncü şahıs konumuna geri çekiyor, yakın çekim uzak kalıyordu.
+  const shotCam = async (name, setup) => {
+    const data = await pg.evaluate((src) => {
+      const g = window.__game;
+      new Function('g', src)(g);
+      g['composer'].render();
+      return g.renderer.domElement.toDataURL('image/png');
+    }, setup);
+    fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(data.split(',')[1], 'base64'));
+  };
 
   const R = { bootMs, profiles: {}, errors: [] };
 
@@ -168,39 +179,34 @@ const out = process.argv[3] || 'qa/latest.json';
   await shot('car');
 
   // Yaya yakın çekim: iskelet birleştirmeden sonra karakter bozulmadı mı (göz kontrolü).
-  // Kamera kare çizilmeden hemen önce konur; arada kare geçerse updateCamera geri çeker.
-  await pg.waitForTimeout(600);
   R.ped = await pg.evaluate(() => {
     const g = window.__game;
     const p = g.peds.find((q) => q.state !== 'dead' && q.kind === 'civ') ?? g.peds.find((q) => q.state !== 'dead');
     if (!p) return null;
     g.teleportPlayer(p.x, p.z + 2.2, Math.PI);
     g.pl.model.group.visible = false;             // oyuncu gövdesi kadrajı kapatmasın
-    const cam = g.camera;
-    cam.position.set(p.x + 0.35, p.y + 1.5, p.z + 2.3);
-    cam.lookAt(p.x, p.y + 1.0, p.z);
-    cam.fov = 42; cam.updateProjectionMatrix();
-    let skinned = 0;
-    p.model.group.traverse((o) => { if (o.isSkinnedMesh) skinned++; });
-    return { kind: p.kind, state: p.state, skinnedInModel: skinned, skin: g.skinInfo ? g.skinInfo() : null };
+    let skinned = 0, meshes = 0;
+    p.model.group.traverse((o) => { if (o.isSkinnedMesh) skinned++; if (o.isMesh) meshes++; });
+    window.__ped = p;
+    return { kind: p.kind, state: p.state, skinnedInModel: skinned, meshesInModel: meshes, skin: g.skinInfo ? g.skinInfo() : null };
   });
-  await shot('ped');
-  await pg.evaluate(() => { const g = window.__game; g.pl.model.group.visible = true; });
-
-  // Yaya tam boy: birleştirmeden sonra oranlar (dev kafa / kayıp kol) bozulmadı mı.
-  await pg.waitForTimeout(400);
-  await pg.evaluate(() => {
-    const g = window.__game;
-    const p = g.peds.find((q) => q.state !== 'dead' && q.kind === 'civ') ?? g.peds.find((q) => q.state !== 'dead');
-    if (!p) return;
-    g.teleportPlayer(p.x, p.z + 3.4, Math.PI);
+  await shotCam('ped', `
+    const p = window.__ped; if (!p) return;
     g.pl.model.group.visible = false;
     const cam = g.camera;
-    cam.position.set(p.x + 0.2, p.y + 1.35, p.z + 4.2);
-    cam.lookAt(p.x, p.y + 0.95, p.z);
-    cam.fov = 38; cam.updateProjectionMatrix();
-  });
-  await shot('ped_full');
+    cam.position.set(p.x + 0.55, p.y + 1.5, p.z + 1.8);
+    cam.lookAt(p.x, p.y + 1.15, p.z);
+    cam.fov = 40; cam.updateProjectionMatrix();
+  `);
+  // Tam boy: oranlar (dev kafa / kayıp kol) doğru mu.
+  await shotCam('ped_full', `
+    const p = window.__ped; if (!p) return;
+    g.pl.model.group.visible = false;
+    const cam = g.camera;
+    cam.position.set(p.x + 0.9, p.y + 1.2, p.z + 3.0);
+    cam.lookAt(p.x, p.y + 0.9, p.z);
+    cam.fov = 40; cam.updateProjectionMatrix();
+  `);
   await pg.evaluate(() => { const g = window.__game; g.pl.model.group.visible = true; });
 
   // Yeni iç mekan: berber (kamera doğrudan odanın içine)
