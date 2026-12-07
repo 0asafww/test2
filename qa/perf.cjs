@@ -125,6 +125,35 @@ const out = process.argv[3] || 'qa/latest.json';
     return { msPerStep: +((performance.now() - t0) / 600).toFixed(3) };
   });
 
+  // ---- 12 sn yürüyüş testi: HAREKET ederken çağrı/üçgen/geometri/bellek/kayıp.
+  // Kullanıcının "hareket edince kasıyor/karanlık ekran" şikâyetinin ölçümü.
+  await pg.evaluate(() => {
+    const g = window.__game;
+    g.teleportPlayer(-6, -30, 0);
+    g.dialog.active = false; g.paused = false; g.hud.mode = 'playing';
+    g.gfx.auto = true;
+  });
+  await pg.keyboard.down('KeyW');
+  const walk = [];
+  for (let i = 0; i < 24; i++) {
+    await pg.waitForTimeout(500);
+    walk.push(await pg.evaluate(() => {
+      const g = window.__game, inf = g.renderer.info;
+      if (g.paused) { g.paused = false; g.hud.mode = 'playing'; }
+      const m = performance.memory;
+      return {
+        calls: inf.render.calls, trisK: Math.round(inf.render.triangles / 1000),
+        geo: inf.memory.geometries, tex: inf.memory.textures,
+        mb: m ? Math.round(m.usedJSHeapSize / 1048576) : -1,
+        npc: g.peds.length, cars: g.cars.length, lost: g.ctxLost,
+        ms: Math.round(g['lastAvg'] || 0), scale: +g.gfx.scale.toFixed(2), shadows: g.gfx.shadows,
+      };
+    }));
+  }
+  await pg.keyboard.up('KeyW');
+  R.walk = walk;
+  R.walkErrs = errs.slice(0, 10);
+
   for (const preset of ['low', 'medium']) {
     await pg.evaluate((p) => { const g = window.__game; g.setPreset(p); g.gfx.auto = false; }, preset);
     await pg.waitForTimeout(1800);

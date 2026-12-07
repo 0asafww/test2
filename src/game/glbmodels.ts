@@ -402,46 +402,58 @@ function polishPaint(m: THREE.MeshPhysicalMaterial) {
 }
 
 /** Araba gövdesindeki statik mesh'leri materyale göre tek mesh'te birleştirir.
+ *  Geometri DOSYA başına önbellekte: her trafik aracı için yeniden üretilmez (sızıntı yok).
  *  Tekerler (dönen/yön veren) ve şeffaf camlar ayrı kalır; iskelet yok, risk düşük. */
-function mergeCarBody(root: THREE.Object3D) {
-  root.updateMatrixWorld(true);
-  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
-  const byMat = new Map<string, { mat: THREE.Material; meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[] }>();
+const carBodyCache = new Map<string, { geo: THREE.BufferGeometry; mat: THREE.Material }[]>();
+function mergeCarBody(root: THREE.Object3D, key: string): void {
+  let cached = carBodyCache.get(key);
+  if (!cached) {
+    cached = [];
+    root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+    const byMat = new Map<string, { mat: THREE.Material; meshes: THREE.Mesh[] }>();
+    for (const o of [...root.children]) {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || (m as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh) continue;
+      const mat = m.material as THREE.Material;
+      if (Array.isArray(m.material) || !mat) continue;
+      const e = byMat.get(mat.uuid) ?? { mat, meshes: [] };
+      byMat.set(mat.uuid, e); e.meshes.push(m);
+    }
+    for (const g of byMat.values()) {
+      if (g.meshes.length < 2) continue;
+      let common: string[] | null = null;
+      for (const m of g.meshes) {
+        const keys = Object.keys(m.geometry.attributes);
+        common = common ? common.filter((k) => keys.includes(k)) : keys;
+      }
+      if (!common || !common.includes('position')) continue;
+      const geos: THREE.BufferGeometry[] = [];
+      for (const m of g.meshes) {
+        const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+        for (const k of Object.keys(geo.attributes)) if (!common.includes(k)) geo.deleteAttribute(k);
+        for (const k of common) {
+          const a = geo.getAttribute(k);
+          if (!(a.array instanceof Float32Array) || a.normalized) geo.setAttribute(k, new THREE.BufferAttribute(dequantArray(a), a.itemSize));
+        }
+        geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
+        geos.push(geo);
+      }
+      const merged = mergeGeometries(geos, false);
+      for (const geo of geos) if (geo !== merged) geo.dispose();
+      if (merged) cached.push({ geo: merged, mat: g.mat });
+    }
+    carBodyCache.set(key, cached);
+  }
+  // bu klonun gövde parçalarını kaldır, önbellekteki geometriyle tekrar ekle
+  const byUuid = new Set(cached.map((c) => c.mat.uuid));
   for (const o of [...root.children]) {
     const m = o as THREE.Mesh;
-    if (!m.isMesh || (m as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh) continue;
+    if (!m.isMesh) continue;
     const mat = m.material as THREE.Material;
-    if (Array.isArray(m.material) || !mat) continue;
-    const g = byMat.get(mat.uuid) ?? { mat, meshes: [], geos: [] };
-    byMat.set(mat.uuid, g); g.meshes.push(m);
+    if (!Array.isArray(m.material) && mat && byUuid.has(mat.uuid)) root.remove(m);
   }
-  for (const g of byMat.values()) {
-    if (g.meshes.length < 2) continue;
-    let common: string[] | null = null;
-    for (const m of g.meshes) {
-      const keys = Object.keys(m.geometry.attributes);
-      common = common ? common.filter((k) => keys.includes(k)) : keys;
-    }
-    if (!common || !common.includes('position')) continue;
-    const geos: THREE.BufferGeometry[] = [];
-    for (const m of g.meshes) {
-      const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-      for (const k of Object.keys(geo.attributes)) if (!common.includes(k)) geo.deleteAttribute(k);
-      for (const k of common) {
-        const a = geo.getAttribute(k);
-        if (!(a.array instanceof Float32Array) || a.normalized) geo.setAttribute(k, new THREE.BufferAttribute(dequantArray(a), a.itemSize));
-      }
-      geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
-      geos.push(geo);
-    }
-    const merged = mergeGeometries(geos, false);
-    for (const geo of geos) if (geo !== merged) geo.dispose();
-    if (!merged) continue;
-    const mesh = new THREE.Mesh(merged, g.mat);
-    mesh.castShadow = true; mesh.receiveShadow = true;
-    root.add(mesh);
-    for (const m of g.meshes) root.remove(m);
-  }
+  for (const c of cached) { const mesh = new THREE.Mesh(c.geo, c.mat); mesh.castShadow = true; mesh.receiveShadow = true; root.add(mesh); }
 }
 
 // ------------------------------------------------------------------ Quaternius araçları
@@ -485,7 +497,7 @@ function makeQCar(type: CarType, color: number): CarModel | null {
     root.remove(w); spin.add(w); steer.add(spin); root.add(steer);
     spins.push(spin); if (front) steers.push(steer);
   }
-  mergeCarBody(root);   // gövde parçaları tek mesh'e (tekerler ayrı): çizim çağrısı düşer
+  mergeCarBody(root, file);   // gövde parçaları tek mesh'e (tekerler ayrı); geometri dosya başına önbellekte
   const H = size.y * sc, L = spec.len;
   const beams: THREE.Mesh[] = [];
   for (const sx of [-1, 1]) { const bm = new THREE.Mesh(beamGeo, beamMat); bm.position.set(sx * 0.6, H * 0.4, L / 2 - 0.1); bm.rotation.x = 0.07; bm.visible = false; body.add(bm); beams.push(bm); }
