@@ -1,0 +1,51 @@
+name: Extract neon_coast archive
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/extract.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extract-neon-coast
+  cancel-in-progress: true
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Unzip archive into the repository
+        run: |
+          set -euo pipefail
+          ARCHIVE="neon_coast 4.zip"
+          ls -la
+          mkdir -p .extract
+          unzip -o -q "$ARCHIVE" -d .extract
+          # Drop macOS metadata folders, if any
+          rm -rf .extract/__MACOSX
+          shopt -s dotglob nullglob
+          cp -R .extract/* .
+          rm -rf .extract
+          echo "=== extracted tree (first 200 entries) ==="
+          find . -path ./.git -prune -o -type f -print | sort | head -200
+          echo "=== total files: $(find . -path ./.git -prune -o -type f -print | wc -l) ==="
+
+      - name: Commit extracted files back to main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing new to commit"
+          else
+            git commit -m "Extract neon_coast 4.zip"
+            git push
+          fi
