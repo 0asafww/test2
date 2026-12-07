@@ -138,6 +138,32 @@ const out = process.argv[3] || 'qa/latest.json';
   await pg.waitForTimeout(1500);
   await shot('snow');
 
+  // Deniz: kıyıdan batıya, güneş ışığı altında su
+  await pg.evaluate(() => {
+    const g = window.__game;
+    g.weather.mode = 0; g.weather.target = 0; g.weather.k = 0;
+    g.weather['snowPlane'].visible = false;
+    g.teleportPlayer(-360, 20, -Math.PI / 2);
+    g.camYaw = -Math.PI / 2; g.camPitch = -0.04;
+    g.hour = 17.4; g.world.setHour(g.hour); g.world.updateEnv(true);
+    g.dialog.active = false;
+    g.paused = false; g.hud.mode = 'playing';
+  });
+  await pg.waitForTimeout(1500);
+  await shot('sea');
+
+  // Araba yakın çekim: boya/kenar ışığı
+  await pg.evaluate(() => {
+    const g = window.__game;
+    const c = g.cars.find((q) => q.type === 'sedan') ?? g.cars[0];
+    g.teleportPlayer(c.x + 2.4, c.z + 2.4, Math.atan2(-2.4, -2.4));
+    g.camYaw = Math.atan2(-2.4, -2.4); g.camPitch = -0.08;
+    g.dialog.active = false;
+    g.paused = false; g.hud.mode = 'playing';
+  });
+  await pg.waitForTimeout(1200);
+  await shot('car');
+
   // Yeni iç mekan: berber (kamera doğrudan odanın içine)
   await pg.evaluate(() => {
     const g = window.__game;
