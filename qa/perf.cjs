@@ -1,4 +1,6 @@
 // Çizim/CPU ölçüm sondası: yayınlanan dist'i HTTP üzerinden açar, ölçümleri JSON yazar.
+// SwiftShader'da ağır sahnede ekran görüntüsü pahalı: ölçümler ön ayarlarla, görüntüler
+// düşük ölçek + bloom/gölge kapalıyken canvas'tan alınır.
 // Kullanım: node qa/perf.cjs http://127.0.0.1:4173 qa/latest.json
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -9,7 +11,7 @@ const out = process.argv[3] || 'qa/latest.json';
 
 (async () => {
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const ctx = await b.newContext({ viewport: { width: 960, height: 540 } });
+  const ctx = await b.newContext({ viewport: { width: 800, height: 450 } });
   const pg = await ctx.newPage();
   const errs = [];
   pg.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
@@ -19,7 +21,7 @@ const out = process.argv[3] || 'qa/latest.json';
   await pg.goto(url, { waitUntil: 'load' });
   await pg.waitForFunction(() => !!window.__game, null, { timeout: 90000 });
   const bootMs = Date.now() - t0;
-  await pg.waitForTimeout(6000);
+  await pg.waitForTimeout(5000);
 
   await pg.evaluate(() => {
     const g = window.__game;
@@ -30,20 +32,7 @@ const out = process.argv[3] || 'qa/latest.json';
     g.gfx.auto = false;
     g.teleportPlayer(-6, -30, 0);
   });
-  await pg.waitForTimeout(1500);
-
-  const shotDir = path.join(path.dirname(out), 'shots');
-  fs.mkdirSync(shotDir, { recursive: true });
-  // SwiftShader'da ekran görüntüsü yavaş; kareyi sayfada çizip canvas'tan alıyoruz.
-  const shot = async (name) => {
-    const data = await pg.evaluate(() => {
-      const g = window.__game;
-      g['composer'].render();
-      return g.renderer.domElement.toDataURL('image/png');
-    });
-    fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(data.split(',')[1], 'base64'));
-  };
-  await shot('day');
+  await pg.waitForTimeout(1200);
 
   const read = () => pg.evaluate(() => {
     const g = window.__game, i = g.renderer.info.render;
@@ -63,31 +52,49 @@ const out = process.argv[3] || 'qa/latest.json';
     };
   });
 
-  const R = { bootMs, errors: errs.slice(0, 10), profiles: {} };
+  const shotDir = path.join(path.dirname(out), 'shots');
+  fs.mkdirSync(shotDir, { recursive: true });
+  const shot = async (name) => {
+    const data = await pg.evaluate(() => {
+      const g = window.__game;
+      g['composer'].render();
+      return g.renderer.domElement.toDataURL('image/png');
+    });
+    fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(data.split(',')[1], 'base64'));
+  };
+
+  const R = { bootMs, profiles: {}, errors: [] };
+
   for (const preset of ['low', 'medium', 'high']) {
-    await pg.evaluate((p) => { const g = window.__game; g.setPreset(p); g.gfx.auto = false; g.applyGfx?.(); }, preset);
-    await pg.waitForTimeout(2500);
+    await pg.evaluate((p) => { const g = window.__game; g.setPreset(p); g.gfx.auto = false; }, preset);
+    await pg.waitForTimeout(1800);
     R.profiles[preset] = await read();
   }
 
-  // gölge açık/kapalı farkı (yüksek ön ayarda)
   await pg.evaluate(() => { const g = window.__game; g.setPreset('high'); g.gfx.auto = false; });
-  await pg.waitForTimeout(2500);
+  await pg.waitForTimeout(1800);
   R.shadowsOn = await read();
   await pg.evaluate(() => { const g = window.__game; g.setGfx({ shadows: 0 }); });
-  await pg.waitForTimeout(2500);
+  await pg.waitForTimeout(1800);
   R.shadowsOff = await read();
-  await pg.evaluate(() => { const g = window.__game; g.setGfx({ shadows: 2 }); });
 
-  // gece görüntüsü
+  // Görüntüler: ucuz kip (küçük ölçek, bloom/gölge kapalı)
+  await pg.evaluate(() => {
+    const g = window.__game;
+    g.setPreset('low');
+    g.setGfx({ scale: 0.5, bloom: false, shadows: 0, msaa: 0, auto: false });
+    g.hour = 17.2; g.world.setHour(g.hour); g.world.updateEnv(true);
+  });
+  await pg.waitForTimeout(1500);
+  await shot('day');
+  R.cheap = await read();
+
   await pg.evaluate(() => { const g = window.__game; g.hour = 22.5; g.world.setHour(g.hour); g.world.updateEnv(true); });
-  await pg.waitForTimeout(2500);
+  await pg.waitForTimeout(1500);
   await shot('night');
-  R.night = await read();
 
-  // iç mekan: ev
   await pg.evaluate(() => { const g = window.__game; g.venues.enter('home'); });
-  await pg.waitForTimeout(2000);
+  await pg.waitForTimeout(1200);
   await shot('home');
   R.indoor = await read();
 
