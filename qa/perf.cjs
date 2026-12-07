@@ -185,6 +185,22 @@ const out = process.argv[3] || 'qa/latest.json';
   await shot('ped');
   await pg.evaluate(() => { const g = window.__game; g.pl.model.group.visible = true; });
 
+  // Yaya tam boy: birleştirmeden sonra oranlar (dev kafa / kayıp kol) bozulmadı mı.
+  await pg.waitForTimeout(400);
+  await pg.evaluate(() => {
+    const g = window.__game;
+    const p = g.peds.find((q) => q.state !== 'dead' && q.kind === 'civ') ?? g.peds.find((q) => q.state !== 'dead');
+    if (!p) return;
+    g.teleportPlayer(p.x, p.z + 3.4, Math.PI);
+    g.pl.model.group.visible = false;
+    const cam = g.camera;
+    cam.position.set(p.x + 0.2, p.y + 1.35, p.z + 4.2);
+    cam.lookAt(p.x, p.y + 0.95, p.z);
+    cam.fov = 38; cam.updateProjectionMatrix();
+  });
+  await shot('ped_full');
+  await pg.evaluate(() => { const g = window.__game; g.pl.model.group.visible = true; });
+
   // Yeni iç mekan: berber (kamera doğrudan odanın içine)
   await pg.evaluate(() => {
     const g = window.__game;

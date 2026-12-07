@@ -2153,12 +2153,12 @@ export class Game {
 
   private updateSpawns(dt: number) {
     const pl = this.pl;
-    // Gölge atanlar mesafeyle sınırlı: uzak ped/araçlar gölge geçişinden çıkar (0.25 s'de bir).
+    // Gölge atanlar mesafeyle sınırlı: uzak araçlar gölge geçişinden çıkar (0.25 s'de bir).
+    // Pedlerin gölgesi peds.ts'te (40 m) yönetiliyor; burada tekrar edilmez.
     this.shadowCullT -= dt;
     if (this.shadowCullT <= 0) {
       this.shadowCullT = 0.25;
       for (const c of this.cars) setShadow(c.model.group, !c.dead && Math.hypot(c.x - pl.x, c.z - pl.z) < 70);
-      for (const p of this.peds) setShadow(p.model.group, p.state !== 'dead' && Math.hypot(p.x - pl.x, p.z - pl.z) < 40);
     }
     this.spawnT -= dt; this.pedSpawnT -= dt;
     const normal = this.cars.filter((c) => !c.keep && !c.police);

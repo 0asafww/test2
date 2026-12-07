@@ -502,9 +502,9 @@ export function stepPed(g: Game, p: Ped, dt: number) {
       if (sdx * sdx + sdz * sdz < 144) g.audio.footstep(sp > 3.6, p.x < -338 ? 'sand' : 'stone', { x: p.x, y: p.y + 0.1, z: p.z });
     }
   }
-  // mesafe LOD: 150 m ötede hiç çizilmez, 70 m ötede gölge atmaz (gölge geçişini yarıya indirir)
+  // mesafe LOD: 150 m ötede hiç çizilmez, 40 m ötede gölge atmaz (gölge geçişi üçte bire iner)
   const cdx = p.x - g.camera.position.x, cdz = p.z - g.camera.position.z;
   const cd2 = cdx * cdx + cdz * cdz;
   p.model.group.visible = cd2 < 22500;
-  setShadow(p.model.group, cd2 < 4900);
+  setShadow(p.model.group, p.state !== 'dead' && cd2 < 1600);
 }
