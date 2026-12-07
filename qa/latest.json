@@ -1,15 +1,22 @@
 {
- "bootMs": 1352,
+ "bootMs": 1727,
  "profiles": {
   "low": {
-   "calls": 665,
-   "trisK": 1290,
-   "meshes": 5619,
+   "calls": 695,
+   "trisK": 1296,
+   "meshes": 5505,
    "instanced": 1573,
-   "skinned": 536,
-   "npc": 32,
-   "cars": 25,
+   "skinned": 540,
+   "npc": 31,
+   "cars": 20,
    "updateP95": 0,
+   "skin": {
+    "models": 59,
+    "parts": 644,
+    "merged": 0,
+    "failed": 59,
+    "cached": 57
+   },
    "state": {
     "paused": false,
     "mode": "playing",
@@ -29,14 +36,21 @@
    "perf": ""
   },
   "medium": {
-   "calls": 966,
-   "trisK": 3087,
-   "meshes": 5658,
+   "calls": 969,
+   "trisK": 3078,
+   "meshes": 5540,
    "instanced": 1573,
-   "skinned": 546,
-   "npc": 33,
-   "cars": 26,
+   "skinned": 553,
+   "npc": 32,
+   "cars": 21,
    "updateP95": 0,
+   "skin": {
+    "models": 60,
+    "parts": 657,
+    "merged": 0,
+    "failed": 60,
+    "cached": 58
+   },
    "state": {
     "paused": false,
     "mode": "playing",
@@ -58,14 +72,21 @@
  },
  "errors": [],
  "cheap": {
-  "calls": 592,
-  "trisK": 1303,
-  "meshes": 5128,
+  "calls": 602,
+  "trisK": 1310,
+  "meshes": 5167,
   "instanced": 1573,
-  "skinned": 386,
-  "npc": 19,
-  "cars": 14,
+  "skinned": 408,
+  "npc": 20,
+  "cars": 15,
   "updateP95": 0,
+  "skin": {
+   "models": 48,
+   "parts": 527,
+   "merged": 0,
+   "failed": 48,
+   "cached": 46
+  },
   "state": {
    "paused": false,
    "mode": "playing",
@@ -83,14 +104,21 @@
   "perf": ""
  },
  "cheapShadows": {
-  "calls": 704,
-  "trisK": 2044,
-  "meshes": 5128,
+  "calls": 695,
+  "trisK": 2085,
+  "meshes": 5167,
   "instanced": 1573,
-  "skinned": 386,
-  "npc": 19,
-  "cars": 14,
+  "skinned": 408,
+  "npc": 20,
+  "cars": 15,
   "updateP95": 0,
+  "skin": {
+   "models": 48,
+   "parts": 527,
+   "merged": 0,
+   "failed": 48,
+   "cached": 46
+  },
   "state": {
    "paused": false,
    "mode": "playing",
@@ -117,28 +145,47 @@
   "indoor": false
  },
  "updateBench": {
-  "msPerStep": 0.702
+  "msPerStep": 0.809
+ },
+ "ped": {
+  "kind": "civ",
+  "state": "walk",
+  "skinnedInModel": 13,
+  "skin": {
+   "models": 61,
+   "parts": 667,
+   "merged": 0,
+   "failed": 61,
+   "cached": 59
+  }
  },
  "barber": {
-  "calls": 1067,
-  "trisK": 134,
-  "meshes": 4954,
+  "calls": 1065,
+  "trisK": 133,
+  "meshes": 4950,
   "instanced": 1573,
-  "skinned": 358,
+  "skinned": 362,
   "npc": 16,
   "cars": 6,
   "updateP95": 0,
+  "skin": {
+   "models": 61,
+   "parts": 667,
+   "merged": 0,
+   "failed": 61,
+   "cached": 59
+  },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 78,
+   "updN": 96,
    "wins": 0
   },
   "sound": {
-   "active": 8,
+   "active": 1,
    "byCat": {
-    "gun": 8
+    "foot": 1
    },
    "dropped": 0,
    "stolen": 4,
@@ -147,20 +194,27 @@
   "perf": ""
  },
  "indoor": {
-  "calls": 94,
-  "trisK": 13,
-  "meshes": 4954,
+  "calls": 104,
+  "trisK": 42,
+  "meshes": 4950,
   "instanced": 1573,
-  "skinned": 358,
+  "skinned": 362,
   "npc": 16,
   "cars": 6,
-  "updateP95": 2.98,
+  "updateP95": 0,
+  "skin": {
+   "models": 61,
+   "parts": 667,
+   "merged": 0,
+   "failed": 61,
+   "cached": 59
+  },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 3,
-   "wins": 1
+   "updN": 108,
+   "wins": 0
   },
   "sound": {
    "active": 1,
