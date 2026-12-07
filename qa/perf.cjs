@@ -57,6 +57,8 @@ const out = process.argv[3] || 'qa/latest.json';
     return {
       calls: i.calls, trisK: Math.round(i.triangles / 1000), meshes, instanced, skinned,
       npc: g.peds.length, cars: g.cars.length,
+      // Sahnede ped başına kaç iskeletli mesh: birleştirme sonrası ~1, önce ~11.
+      skinnedPerNpc: g.peds.length ? +(skinned / g.peds.length).toFixed(2) : 0,
       updateP95: g['updP95'] ?? null,
       skin: g.skinInfo ? g.skinInfo() : null,
       state: { paused: g.paused, mode: g.mode, ctxLost: !!g.ctxLost, updN: g['updN'], wins: (g['updWin'] || []).length },
