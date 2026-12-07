@@ -143,7 +143,7 @@ const out = process.argv[3] || 'qa/latest.json';
     const g = window.__game;
     g.venues.enter('barber');
     const p = g.pl;
-    g['camPos'].set(p.x, p.y + 1.8, p.z + 3.6);
+    g['camPos'].set(p.x, p.y + 1.8, p.z - 3.2);
     g.camera.position.copy(g['camPos']);
     g.paused = false; g.hud.mode = 'playing';
   });
@@ -156,7 +156,7 @@ const out = process.argv[3] || 'qa/latest.json';
     g.venues.enter('home');
     // Kamera 2 km uzağa yumuşak geçiş yapıyor; başsız ölçümde ışınla: doğrudan odanın içine koy.
     const p = g.pl;
-    g['camPos'].set(p.x, p.y + 1.8, p.z + 3.6);
+    g['camPos'].set(p.x, p.y + 1.8, p.z - 3.2);
     g.camera.position.copy(g['camPos']);
     g.paused = false; g.hud.mode = 'playing';
   });
