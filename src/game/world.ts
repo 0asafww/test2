@@ -247,6 +247,7 @@ export class World {
     this.buildLampsAndPalms();
     this.buildTrafficLights();
     this.buildRiver();
+    this.buildSuburbHouses();
     this.buildBeach();
     this.buildProps();
     this.buildClouds();
@@ -713,6 +714,57 @@ export class World {
     }
     rocks.count = ri; rocks.castShadow = true; rocks.receiveShadow = true;
     rocks.computeBoundingSphere(); this.scene.add(rocks);
+  }
+
+  /** Banliyö mahalleleri: şehir ızgarasının dışında ayrı müstakil evler (paket binaları),
+   *  bahçe çiti ve ön patika. Izgara tekrarı yok; her ev ayrı konum/açı/boyutta. */
+  private buildSuburbHouses() {
+    if (!glbReady()) return;
+    const rnd = this.rnd;
+    const kinds = ['k_building_a', 'k_building_b', 'k_building_c', 'k_building_d', 'k_building_e', 'k_building_f', 'k_building_g', 'k_building_h'];
+    const spots: Record<string, [number, number, number, number, number][]> = {};
+    const fence: [number, number, number, number, number][] = [];
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 44; i++) {
+      const side = Math.floor(rnd() * 4);
+      let x = 0, z = 0;
+      if (side === 0) { x = -358 + rnd() * 716; z = 336 + rnd() * 30; }
+      else if (side === 1) { x = 336 + rnd() * 30; z = -336 + rnd() * 672; }
+      else if (side === 2) { x = -368 + rnd() * 30; z = -336 + rnd() * 672; }
+      else { x = -358 + rnd() * 716; z = -384 + rnd() * 18; }
+      if (inRiver(x, z) || inRiver(x, z - 8) || inRiver(x, z + 8)) continue;
+      // yola ve diğer evlere çok yaklaşma
+      let ok = true;
+      for (let k = 0; k <= NB; k++) if (Math.abs(x - roadC(k)) < 16 || Math.abs(z - roadC(k)) < 16) { ok = false; break; }
+      if (!ok) continue;
+      const kind = kinds[Math.floor(rnd() * kinds.length)];
+      const h = 5.5 + rnd() * 4.5, sc = 0.9 + rnd() * 0.3, y = groundHeight(x, z);
+      (spots[kind] ||= []).push([x, y, z, side % 2 ? Math.PI / 2 : 0, sc]);
+      // bahçe çiti (dört kenar) + kapı boşluğu
+      const w = 9, d = 8, hy = 0.55;
+      for (const [ox, oz, ry2, len] of [[0, -d / 2, 0, w], [0, d / 2, 0, w], [-w / 2, 0, Math.PI / 2, d], [w / 2, 0, Math.PI / 2, d]] as [number, number, number, number][]) {
+        dummy.position.set(x + ox, groundHeight(x + ox, z + oz) + hy, z + oz);
+        dummy.rotation.set(0, ry2, 0); dummy.scale.set(len, 1.1, 0.18); dummy.updateMatrix();
+        fence.push([dummy.matrix.elements[12], dummy.matrix.elements[13], dummy.matrix.elements[14], ry2, len]);
+      }
+      this.col.addBox({ minX: x - 3.6, maxX: x + 3.6, minZ: z - 3.2, maxZ: z + 3.2, h: h * 0.9 });
+    }
+    for (const k of kinds) {
+      const pl = spots[k];
+      if (!pl || !pl.length) continue;
+      const g = instProp(k, 6.5, pl, true);
+      if (g) this.scene.add(g);
+    }
+    // çitler tek çizim
+    if (fence.length) {
+      const fg = new THREE.BoxGeometry(1, 1, 1);
+      const im = new THREE.InstancedMesh(fg, new THREE.MeshStandardMaterial({ color: 0x6a5a48, roughness: 0.9 }), fence.length);
+      fence.forEach(([fx, fy, fz, ry2, len], i) => {
+        dummy.position.set(fx, fy, fz); dummy.rotation.set(0, ry2, 0); dummy.scale.set(len, 1.1, 0.18); dummy.updateMatrix();
+        im.setMatrixAt(i, dummy.matrix);
+      });
+      im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); this.scene.add(im);
+    }
   }
 
   // ---------- Lambalar & palmiyeler ----------
