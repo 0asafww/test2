@@ -526,7 +526,10 @@ export class World {
         }
       }
       for (let n = 0; n < 3; n++) if (byN[n].length) { this.kitInstances(NAMES[n], byN[n], { cast: true, colors: cols[n], parent: grpHi }); }
-      this.kitMerged(NAMES.map((n) => n + '_LOD'), byN, cols, grpLo);
+      // Uzak LOD kopyası KALDIRILDI: her blok için geometriyi ikinci kez üretiyordu (~yüz MB).
+      // Uzakta da aynı örnekli (instanced) hi grubu gösterilir; blok görünürlüğü mesafeyle kapanır.
+      this.kitMerged([], [], [], grpLo);
+      grpLo.visible = false;
       // sokak hayatı: planlı yerleşim (semt tipine göre), blok başına tek çizim
       {
         const old = (i * 3 + j * 5) % 4 === 0, tidy = zone === 0 && !old;
