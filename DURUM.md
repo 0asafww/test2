@@ -190,3 +190,13 @@ Aynı nokta (merkez kaldırım), `renderer.info.render` son kare; iki koşunun a
 - **İç mekan görevlileri:** resepsiyonist, veznedar, aşçı, kasiyer, berber, antrenör — idle animasyonlu, yalnız içerideyken güncellenir.
 - **Menü:** seçim kartı arka planı bulanıklaştırılmış panel, sürüm v0.4.
 - Görsel doğrulama: QA sondası `qa/shots/sea.png` ve `qa/shots/car.png` da üretiyor.
+
+
+## Dönüş/kasma turu (2026-12-07)
+
+- **Ekran döndürme:** `resize` artık 120 ms debounce'lu ve `applyGfx` yalnız gerçekten değişen boyut/piksel oranında render hedeflerini yeniden kuruyor; kamera `far` değişmedikçe projeksiyon yenilenmiyor. Önceden her döndürmede composer/bloom hedefleri yeniden ayrılıyordu.
+- **Ses karışımı:** yakın araç/siren/ped sayımı ve sıralama 10 Hz'e indi, kopyasız (filter/sort/slice yok) seçim; motor sesi her adımda güncelleniyor.
+- **Dünya LOD:** blok/yol görünürlük taraması 60 Hz yerine 6 Hz (veya kamera 6 m gidince); trafik ışığı ve beacon renkleri önbellekli.
+- **İç mekan:** lambalar içerideyken hafif nefes alıyor; görevliler idle animasyonlu.
+- Henüz ölçülmedi: i5/8 GB gerçek FPS. Sıradaki adım: iskeletli mesh birleştirme + gölge geçişini 3 karede bire indirme, sonra `?perf=1` ile ölçüm.
+- Yapılmayanlar (bilinçli olarak bu turda yok): harita/kıyı şeklinin baştan kurulması, yeni araba modelleri, polis helikopteri/barikat AI'ının tamamı.
