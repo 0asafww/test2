@@ -525,9 +525,10 @@ export class World {
           signs.push({ x: wx, z: wz, y: 6.4, face: side, text: SIGNS[Math.floor(rnd() * SIGNS.length)], color: SCOL[Math.floor(rnd() * SCOL.length)], w: Math.min(8, p.w - 4) });
         }
       }
-      { // binalar bölge (3×3 blok) bazında toplanır: yakın detaylı, uzak LOD
-        const ci = Math.min(2, Math.floor(i / 3)), cj = Math.min(2, Math.floor(j / 3)), key = cj * 3 + ci;
+      { // binalar bölge (2×2 blok = 4×4 ızgara) bazında toplanır: yakın detaylı, uzak LOD
+        const ci = i >> 1, cj = j >> 1, key = cj * 4 + ci;
         const ch = this.cityChunks[key] ??= { x: bx, z: bz, hi: new Map(), lod: new Map() };
+        ch.x = (ch.hi.size ? ch.x : bx); ch.z = (ch.hi.size ? ch.z : bz);
         for (let n = 0; n < 3; n++) for (let q = 0; q < byN[n].length; q++) {
           const eh = ch.hi.get(NAMES[n]) ?? { mats: [], cols: [] };
           eh.mats.push(byN[n][q]); eh.cols.push(cols[n][q]); ch.hi.set(NAMES[n], eh);
@@ -1174,7 +1175,7 @@ export class World {
       for (const ch of this.cityChunks) {
         if (!ch || !ch.hiG || !ch.lodG) continue;
         const d = Math.hypot(ch.x - cam.position.x, ch.z - cam.position.z);
-        const near = d < this.viewFar * 0.62, far = !near && d < this.viewFar * 1.2;
+        const near = d < this.viewFar * 0.42, far = !near && d < this.viewFar * 1.1;
         const nOn = ch.hiG.visible, fOn = ch.lodG.visible;
         if (near !== nOn) ch.hiG.visible = near;
         if (far !== fOn) ch.lodG.visible = far;

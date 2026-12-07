@@ -5,7 +5,7 @@
 // Üretilen görüntüler: day, night, snow, sea, car, ped (yakın), ped_full (tam boy), barber, home.
 // `profiles.*.skin.reasons` iskelet birleştirmenin neden reddedildiğini sayar (merged 0 ise bak).
 // `walk` dizisi: 12 sn yürüyüşte 0,5 s'de bir çağrı/üçgen/geometri/doku/bellek (sızıntı kontrolü).
-// Son ölçüm (bölgeli LOD): hedef çağrı < 500, üçgen < 4M (düşük ön ayar).
+// Son ölçüm hedefi: bölgeli LOD ile çağrı < 500, üçgen < 5M (düşük ön ayar).
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
