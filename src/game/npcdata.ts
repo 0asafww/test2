@@ -23,7 +23,7 @@ export const NEIGHBOURS: Neighbour[] = [
   { id: 'deniz', name: 'Deniz', home: [roadC(4) + 7, blockC(0) + 7], work: [blockC(0) - 8, blockC(4) - 8], spot: { name: 'Gün Batımı Plajı', at: [-370, 20] }, shift: [11, 19] },
   { id: 'ece', name: 'Ece', home: [blockC(3) - 8, blockC(3) + 8], work: [blockC(6) + 9, blockC(2) - 9], spot: { name: 'Liman', at: [blockC(0) + 6, blockC(6) - 6] }, shift: [7, 15] },
   { id: 'burak', name: 'Burak', home: [blockC(5) + 7, blockC(0) - 7], work: [roadC(7) + 7, roadC(3) - 7], spot: { name: 'Spor Salonu', at: [blockC(2) + 9, blockC(2) - 9] }, shift: [14, 22] },
-  { id: 'selin', name: 'Selin', home: [blockC(0) + 9, blockC(1) + 9], work: [blockC(5) - 7, blockC(5) + 7], spot: { name: 'Palmiye Caddesi', at: [blockC(7), blockC(4)] }, shift: [22, 6], nightOwl: true },
+  { id: 'selin', name: 'Selin', home: [blockC(0) + 9, blockC(1) + 9], work: [blockC(5) - 7, blockC(5) + 7], spot: { name: 'Palmiye Caddesi', at: [blockC(7), blockC(4)] }, shift: [21, 1], nightOwl: true },
 ];
 
 export interface Whereabouts { name: string; x: number; z: number; label: string }

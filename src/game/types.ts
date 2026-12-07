@@ -43,6 +43,8 @@ export interface Ped {
   stuckT: number; avoidT: number; avoidDir: number; lastX: number; lastZ: number; checkT: number;
   callT: number; witness: boolean; name?: string; warned: boolean; waveId: number;
   wpx: number; wpz: number; wpT: number; riding: boolean; follow: boolean; decided: boolean; barkT: number; origKind?: PedKind; dodgeT: number;
+  /** adım sesi zamanlayıcısı (yakın NPC'ler duyulur) */
+  stepT?: number;
 }
 
 export interface Pickup {

@@ -493,6 +493,15 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     const dx = p.x - g.pl.x, dz = p.z - g.pl.z;
     if (dx * dx + dz * dz > 3600) { p.lodT = ((p.lodT ?? 0) + dt); if (((p.id + Math.floor(performance.now() / 16)) & 1) === 0) { an.update(p.lodT); p.lodT = 0; } } else { p.lodT = 0; an.update(dt); }
   }
+  // yakın NPC adımları: 12 m içinde duyulur (ses motoru kategori tavanıyla sınırlar)
+  if (sp > 0.6 && !swimming) {
+    p.stepT = (p.stepT ?? Math.random()) + sp * dt;
+    if (p.stepT > 1.7) {
+      p.stepT = 0;
+      const sdx = p.x - g.camera.position.x, sdz = p.z - g.camera.position.z;
+      if (sdx * sdx + sdz * sdz < 144) g.audio.footstep(sp > 3.6, p.x < -338 ? 'sand' : 'stone', { x: p.x, y: p.y + 0.1, z: p.z });
+    }
+  }
   // mesafe LOD: 150 m ötede hiç çizilmez, 70 m ötede gölge atmaz (gölge geçişini yarıya indirir)
   const cdx = p.x - g.camera.position.x, cdz = p.z - g.camera.position.z;
   const cd2 = cdx * cdx + cdz * cdz;
