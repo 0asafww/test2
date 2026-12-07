@@ -61,6 +61,13 @@ const GradeShader = {
 };
 
 const CAR_COLORS = [0xd01830, 0x1a6fd8, 0xf2f2f2, 0x161616, 0xf0b020, 0x20a870, 0xa040d0, 0xe8e8ec, 0xff6a2a, 0x6a7a8a, 0xff4fa0, 0x2ad0d8];
+const HAIRC = [0x1a1209, 0x6b4423, 0xd9b26a, 0xb8b8c0, 0x8a2be2, 0xd24a2a];
+const HAIRN = ['siyah', 'kahve', 'sarı', 'gri', 'mor', 'kızıl'];
+const PLACE_LABEL: Record<string, string> = {
+  gun: 'Silah Mağazası', clothes: 'Moda Butik', home: 'Evin', hospital: 'Devlet Hastanesi', bank: 'Neon Bank',
+  restaurant: 'Ristorante Costa', market: 'Neon Market', barber: 'Berber Salih', gym: 'Iron Coast Gym',
+  cafe: 'Café Luna', arcade: 'Neon Arcade',
+};
 const SPEAKER = ['Kerem', 'Lale', 'Diego'];
 void SPEAKER;
 
@@ -135,6 +142,37 @@ export class Game {
   private ledger = new Ledger(250);
   get money() { return this.ledger.balance; }
   set money(v: number) { this.ledger.balance = v; }
+  /** Berberde değişen saç rengi (görünür) ve spor salonu formu (koşu hızı). */
+  hairColor = 0x1a1209;
+  private hairIdx = 0;
+  fitness = 0;
+  bankBalance = 0;
+  private bankHour = 0;
+  bankDays() { return Math.max(0, (this.hour - this.bankHour) / 24); }
+  bankValue() { return Math.floor(this.bankBalance * Math.pow(1.05, this.bankDays())); }
+  bankDeposit(n: number) {
+    if (!Number.isFinite(n) || n <= 0) { this.toast('Yatıracak paran yok'); return false; }
+    if (!this.charge(n, 'bank-deposit')) { this.toast('Yetersiz para!'); this.audio.empty(); return false; }
+    if (this.bankBalance === 0) this.bankHour = this.hour;
+    this.bankBalance += n; this.audio.cash();
+    this.toast(`$${n.toLocaleString('tr-TR')} yatırdın · günde %5 işliyor`);
+    return true;
+  }
+  bankWithdraw() {
+    if (this.bankBalance <= 0) { this.toast('Kasada para yok'); return false; }
+    const total = this.bankValue(); this.bankBalance = 0; this.bankHour = this.hour;
+    this.earn(total, 'bank-withdraw'); this.audio.cash();
+    this.toast(`$${total.toLocaleString('tr-TR')} çektin (faiz dahil)`);
+    return true;
+  }
+  cutHair() {
+    if (!this.charge(40, 'barber')) { this.toast('Yetersiz para!'); this.audio.empty(); return; }
+    this.hairIdx = (this.hairIdx + 1) % HAIRC.length;
+    this.hairColor = HAIRC[this.hairIdx];
+    this.applyOutfit(this.outfit);
+    this.audio.cash();
+    this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · -$40`);
+  }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
   gfx: Gfx = { preset: 'high', auto: true, scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42 };
   spots: Spot[] = [];
@@ -257,6 +295,16 @@ export class Game {
       const w = whereAt(n, this.hour);
       return { name: n.name, label: w.label, dist: Math.round(Math.hypot(w.x - this.pl.x, w.z - this.pl.z)), x: Math.round(w.x), z: Math.round(w.z) };
     }).sort((a, b) => a.dist - b.dist);
+  }
+  /** Telefon "Mekanlar": kapısı olan iş yerleri, mesafeye göre sıralı. */
+  placesNearby() {
+    const out: { name: string; dist: number; x: number; z: number }[] = [];
+    for (const id of Object.keys(PLACE_LABEL)) {
+      const sp = this.spotById(id);
+      if (!sp) continue;
+      out.push({ name: PLACE_LABEL[id], dist: Math.round(Math.hypot(sp.x - this.pl.x, sp.z - this.pl.z)), x: Math.round(sp.x), z: Math.round(sp.z) });
+    }
+    return out.sort((a, b) => a.dist - b.dist);
   }
   private gpsTarget(): [number, number] | null { return this.waypoint ?? this.markers[0] ?? null; }
   private drawRoute(g: CanvasRenderingContext2D, pts: [number, number][], tr: (x: number, z: number) => [number, number], w: number) {
@@ -392,7 +440,7 @@ export class Game {
     }
 
     // oyuncu
-    const model = glbReady() ? makeHumanQ(OUTFITS[0].file, { skin: 0xd9a37e, hair: 0x2a1c12 }) : makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
+    const model = glbReady() ? makeHumanQ(OUTFITS[0].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
     this.scene.add(model.group);
     this.pl = {
       x: LOC.start[0], y: 0, z: LOC.start[1], vx: 0, vz: 0, vy: 0, yaw: -Math.PI / 2, hp: 100, armor: 0, dead: false, deadT: 0, phase: 0,
@@ -616,7 +664,7 @@ export class Game {
       weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, radio: STATIONS[0],
       clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
       prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '',
-      shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: { open: false, incidents: [], msgs: [], people: [] }, map: false, gps: null, mini: null,
+      shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: { open: false, incidents: [], msgs: [], people: [], places: [] }, map: false, gps: null, mini: null,
       gfx: { preset: 'high', auto: true, scale: 1, shadows: 2, bloom: true },
     };
   }
@@ -762,7 +810,7 @@ export class Game {
       ring.position.y = 0.35;
       const beam = new THREE.Mesh(new THREE.CylinderGeometry(sp.r * 0.8, sp.r * 0.8, 14, 20, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
       beam.position.y = 7;
-      if (['bowl', 'hoop', 'dart', 'exit'].includes(sp.id) || /^(cafe|gun|clothes|home)_/.test(sp.id)) beam.visible = false;
+      if (['bowl', 'hoop', 'dart', 'exit'].includes(sp.id) || sp.id.includes('_')) beam.visible = false;
       g.add(ring, beam); g.position.set(sp.x, 0.15, sp.z);
       this.scene.add(g); this.spotMeshes.push(g);
     }
@@ -996,6 +1044,7 @@ export class Game {
     pl.aiming = !frozen && this.mouse.has(2) && pl.weapon !== 0 && !this.swimming;
     const sprint = (k.has('ShiftLeft') || k.has('ShiftRight')) && !pl.aiming && pl.fireT > 0.8;
     let speed = pl.aiming ? 2.8 : sprint ? 7.6 : 4.2;
+    speed *= 1 + this.fitness * 0.04;
     if (this.swimming) speed = sprint ? 4.6 : 2.9; else if (wading) speed *= 0.72;
     if (ml > 0.01) { pl.vx = damp(pl.vx, mx * speed, 10, dt); pl.vz = damp(pl.vz, mz * speed, 10, dt); }
     else { pl.vx = damp(pl.vx, 0, 12, dt); pl.vz = damp(pl.vz, 0, 12, dt); }
@@ -1192,6 +1241,11 @@ export class Game {
       title = 'MOTEL PALMİYE';
       items.push({ id: 'save', label: 'Oyunu kaydet', price: 0 });
       items.push({ id: 'rest', label: 'Dinlen (sabaha kadar, can + aranma sıfır)', price: 40 });
+    } else if (kind === 'bank') {
+      title = 'NEON BANK';
+      items.push({ id: 'bank_deposit', label: 'Tüm paranı yatır · günde %5', price: 0, disabled: this.money <= 0 });
+      items.push({ id: 'bank_withdraw', label: `Faiziyle çek: $${this.bankValue().toLocaleString('tr-TR')}`, price: 0, disabled: this.bankBalance <= 0 });
+      items.push({ id: 'bank_info', label: `Kasada $${this.bankBalance.toLocaleString('tr-TR')} · ${this.bankDays().toFixed(1)} gün`, price: 0, disabled: true });
     }
     return { title, subtitle: sub, items };
   }
@@ -1217,6 +1271,9 @@ export class Game {
     else if (id === 'wanted') { this.stars = 0; this.unseenT = 0; this.toast('Araç kimliği değişti: aranma sıfırlandı'); }
     else if (id === 'restore' && this.confiscated) { pl.owned = [...this.confiscated.owned]; pl.mag = [...this.confiscated.mag]; pl.reserve = [...this.confiscated.reserve]; this.confiscated = null; }
     else if (id === 'save') { this.saveGame(false); }
+    else if (id === 'bank_deposit') { this.bankDeposit(this.money); }
+    else if (id === 'bank_withdraw') { this.bankWithdraw(); }
+    else if (id === 'bank_info') { /* yalnız bilgi satırı */ }
     else if (id === 'rest') {
       const day = Math.floor(this.hour / 24); this.hour = (this.hour % 24 >= 8 ? day + 1 : day) * 24 + 8;
       this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.stars = 0; this.unseenT = 0; this.saveGame(true);
@@ -1231,7 +1288,7 @@ export class Game {
   }
   applyOutfit(i: number) {
     this.scene.remove(this.pl.model.group);
-    const m = glbReady() ? makeHumanQ(OUTFITS[i].file, { skin: 0xd9a37e, hair: 0x2a1c12 }) : makeHuman(OUTFITS[i].o); this.scene.add(m.group); this.pl.model = m; this.outfit = i;
+    const m = glbReady() ? makeHumanQ(OUTFITS[i].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman(OUTFITS[i].o); this.scene.add(m.group); this.pl.model = m; this.outfit = i;
   }
 
   // ---------------------------------------------------------------- kayıt
@@ -1244,7 +1301,7 @@ export class Game {
   private saveN = 0;
   private snapshot(): SaveData {
     const pl = this.pl;
-    return { v: SAVE_VERSION, money: this.money, mIdx: this.mIdx, storyDone: this.storyDone, owned: pl.owned.slice(), mag: pl.mag.slice(), reserve: pl.reserve.slice(), hour: this.hour, outfit: this.outfit, ownedOutfits: this.ownedOutfits.slice(), packages: [...this.packagesFound], t: Date.now(), n: ++this.saveN };
+    return { v: SAVE_VERSION, money: this.money, mIdx: this.mIdx, storyDone: this.storyDone, owned: pl.owned.slice(), mag: pl.mag.slice(), reserve: pl.reserve.slice(), hour: this.hour, outfit: this.outfit, ownedOutfits: this.ownedOutfits.slice(), packages: [...this.packagesFound], t: Date.now(), n: ++this.saveN, bankBalance: this.bankBalance, bankHour: this.bankHour, hairColor: this.hairColor, fitness: this.fitness };
   }
   saveGame(silent: boolean) {
     if (writeSave(SAVE_KEY, this.snapshot(), OUTFITS.length)) { this.saveExists = true; this.toast(silent ? 'Otomatik kayıt' : 'Oyun kaydedildi'); }
@@ -1291,6 +1348,8 @@ export class Game {
     this.mIdx = clamp(d.mIdx, 0, this.missions.length - 1); this.storyDone = d.storyDone;
     pl.owned = d.owned.slice(); pl.mag = d.mag.slice(); pl.reserve = d.reserve.slice();
     this.hour = d.hour;
+    this.bankBalance = d.bankBalance; this.bankHour = d.bankHour;
+    this.hairColor = d.hairColor; this.fitness = d.fitness;
     this.ownedOutfits = OUTFITS.map((_, i) => !!d.ownedOutfits[i] || i === 0);
     if (this.ownedOutfits[d.outfit]) this.applyOutfit(d.outfit);
     for (const n of d.packages) this.packagesFound.add(n);
@@ -2381,7 +2440,7 @@ export class Game {
     h.perf = this.perfOn ? this.perfText : '';
     h.mini = this.interior ? this.interior.view() : null;
     h.map = this.mapOpen; h.gps = this.gpsSummary; h.opts = { ...this.opts }; h.vol = { ...this.audio.vol }; h.binds = { ...this.binds };
-    h.phone = { open: this.phoneOpen, incidents: this.incidents ? this.incidents.views() : [], msgs: this.phoneMsgs, people: this.peopleNearby() };
+    h.phone = { open: this.phoneOpen, incidents: this.incidents ? this.incidents.views() : [], msgs: this.phoneMsgs, people: this.peopleNearby(), places: this.placesNearby() };
     const bs = this.ms.boss; h.boss = bs && bs.state !== 'dead' && this.mActive ? { name: 'DIEGO', hp: Math.max(0, bs.hp / bs.maxHp) } : null;
     if (this.mode === 'playing') h.mode = pl.dead ? 'dead' : this.paused ? 'paused' : 'playing';
     this.onHud({ ...h });

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import type { Game } from './Game';
 import { VENUES, type VenueId } from './physics';
+import { ROOMS } from './venuedef';
 import { cloneProp, makeHumanQ } from './glbmodels';
 import type { HumanModel } from './models';
 
@@ -42,10 +43,10 @@ export class Venues {
   /** E ile kullanılan noktalar. true = işlendi. */
   use(sid: string): boolean {
     const g = this.g;
-    if (sid === 'gun') { this.enter('gun'); return true; }
-    if (sid === 'clothes') { this.enter('clothes'); return true; }
-    if (sid === 'home') { this.enter('home'); return true; }
-    if (sid === 'gun_exit' || sid === 'clothes_exit' || sid === 'home_exit') { this.exit(); return true; }
+    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym'];
+    const vid = enterIds.find((v) => v === sid);
+    if (vid) { this.enter(vid); return true; }
+    if (sid.endsWith('_exit')) { if (this.current) this.exit(); return true; }
     if (sid === 'gun_counter') { g.openShop('gun'); return true; }
     if (sid === 'clothes_counter' || sid === 'clothes_mirror' || sid === 'home_wardrobe') { g.openShop('clothes'); return true; }
     if (sid === 'home_bed') { g.sleepAtHome(); return true; }
@@ -54,20 +55,88 @@ export class Venues {
       g.pl.hp = Math.min(100, g.pl.hp + 25); g.audio.cash(); g.toast('Buzdolabından bir şeyler atıştırdın (+25 can)'); return true;
     }
     if (sid === 'home_tv') { g.hour += 1; g.world.setHour(g.hour); g.toast('Bir saat TV izledin'); return true; }
+    // ---- yeni mekanlar
+    if (sid === 'hospital_reception' || sid === 'hospital_bed') { g.openShop('hospital'); return true; }
+    if (sid === 'bank_teller' || sid === 'bank_atm') { g.openShop('bank'); return true; }
+    if (sid === 'bank_vault') { g.toast(`Kasada $${g.bankBalance.toLocaleString('tr-TR')} var · ${g.bankDays().toFixed(1)} gündür işliyor`); return true; }
+    if (sid === 'restaurant_order') {
+      if (!g.charge(25, 'restaurant')) { g.toast('Yetersiz para!'); g.audio.empty(); return true; }
+      g.pl.hp = Math.min(100, g.pl.hp + 40); g.audio.cash(); g.toast('Deniz ürünleri makarnası (+40 can) · -$25'); return true;
+    }
+    if (sid === 'restaurant_table') {
+      g.pl.hp = Math.min(100, g.pl.hp + 10); g.hour += 0.5; g.world.setHour(g.hour);
+      g.toast('Bir masa, bir manzara (+10 can, 30 dk)'); return true;
+    }
+    if (sid === 'market_shelf') {
+      if (!g.charge(12, 'market')) { g.toast('Yetersiz para!'); g.audio.empty(); return true; }
+      g.pl.hp = Math.min(100, g.pl.hp + 20); g.audio.cash(); g.toast('Atıştırmalık aldın (+20 can) · -$12'); return true;
+    }
+    if (sid === 'market_checkout') {
+      if (!g.charge(35, 'market-bag')) { g.toast('Yetersiz para!'); g.audio.empty(); return true; }
+      g.pl.hp = Math.min(100, g.pl.hp + 30); g.pl.armor = Math.min(100, g.pl.armor + 20);
+      if (g.pl.owned[1]) g.pl.reserve[1] = Math.min(240, g.pl.reserve[1] + 24);
+      g.audio.cash(); g.toast('Market çantası: can +30, zırh +20, 24 mermi · -$35'); return true;
+    }
+    if (sid === 'barber_chair') { g.cutHair(); return true; }
+    if (sid === 'barber_wash') {
+      if (!g.charge(15, 'barber-wash')) { g.toast('Yetersiz para!'); g.audio.empty(); return true; }
+      g.pl.hp = Math.min(100, g.pl.hp + 10); g.audio.cash(); g.toast('Yıkama + masaj (+10 can) · -$15'); return true;
+    }
+    if (sid === 'gym_bench') {
+      if (g.pl.armor >= 100) { g.toast('Zırhın dolu — ağırlık bir şey katmaz'); return true; }
+      if (!g.charge(30, 'gym')) { g.toast('Yetersiz para!'); g.audio.empty(); return true; }
+      g.pl.armor = Math.min(100, g.pl.armor + 50); g.audio.cash(); g.toast('Ağırlık çalıştın: kondisyon zırhı +50 · -$30'); return true;
+    }
+    if (sid === 'gym_treadmill') {
+      if (g.fitness >= 5) { g.toast('Formun zirvede (5/5)'); return true; }
+      if (!g.charge(20, 'gym-run')) { g.toast('Yetersiz para!'); g.audio.empty(); return true; }
+      g.fitness += 1; g.audio.cash(); g.toast(`Koşu bandı: koşu hızı +%${g.fitness * 4} · -$20`); return true;
+    }
+    if (sid === 'gym_mirror') { g.toast(`Form ${g.fitness}/5 · koşu hızı +%${g.fitness * 4} · zırh ${Math.round(g.pl.armor)}`); return true; }
     return false;
+  }
+
+  /** Yeni mekanların etkileşim noktaları (veri güdümlü odalar). */
+  private addSpots(id: VenueId, X: number, Z: number) {
+    const s = this.g.spots;
+    const push = (sid: string, x: number, z: number, label: string, color: string, icon: string, r = 1.8) => s.push({ id: sid, x, z, r, label, color, icon });
+    if (id === 'hospital') {
+      push('hospital_reception', X, Z - 6.4, 'Kayıt & tedavi', '#ff3040', '✚', 2.0);
+      push('hospital_bed', X - 8.6, Z + 1.0, 'Yatağa uzan · tedavi', '#ff8a9a', '●');
+    } else if (id === 'bank') {
+      push('bank_teller', X, Z - 6.4, 'Gişe · para yatır / çek', '#3a9bff', '$', 2.0);
+      push('bank_atm', X + 9.0, Z + 3.1, 'ATM', '#7dd3fc', '$');
+      push('bank_vault', X, Z - 6.6, 'Kasayı kontrol et', '#93c5fd', '▣');
+    } else if (id === 'restaurant') {
+      push('restaurant_order', X - 2.0, Z - 6.0, 'Sipariş ver (+40 can)', '#ff6a4a', '●', 2.0);
+      push('restaurant_table', X - 6, Z + 3.0, 'Masaya otur (+10 can, 30 dk)', '#ffd9a0', '◐');
+    } else if (id === 'market') {
+      push('market_shelf', X - 7.5, Z - 1.0, 'Raftan atıştırmalık (+20 can)', '#50ffb0', '▣', 2.2);
+      push('market_checkout', X + 5.0, Z + 4.4, 'Kasa · market çantası', '#b8ffd8', '$', 2.0);
+    } else if (id === 'barber') {
+      push('barber_chair', X - 4, Z - 3.0, 'Saç kestir & tarzını değiştir', '#9ec7ff', '✂', 2.0);
+      push('barber_wash', X + 4, Z - 4.6, 'Yıkama + masaj (+10 can)', '#bfe0ff', '●');
+    } else if (id === 'gym') {
+      push('gym_bench', X - 6.4, Z - 3.0, 'Ağırlık · kondisyon zırhı', '#ffcf6a', '✚', 2.0);
+      push('gym_treadmill', X + 1.6, Z - 5.0, 'Koşu bandı · hız geliştir', '#c9a0ff', '▶', 2.0);
+      push('gym_mirror', X + 8.4, Z - 0.2, 'Aynada formunu gör', '#c9a0ff', '✦');
+    }
   }
 
   private build(id: VenueId) {
     const g = this.g, V = VENUES[id], G = new THREE.Group(); this.group.add(G);
     const { x: X, z: Z, hx, hz } = V, H = 3.6, col = g.col;
-    const floorT = id === 'gun'
+    const def = ROOMS[id];
+    const floorT = def
+      ? canvasTex(256, 256, (c) => { c.fillStyle = def.floor[0]; c.fillRect(0, 0, 256, 256); c.fillStyle = def.floor[1]; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2) c.fillRect(i * 64, j * 64, 64, 64); }, [hx / 2, hz / 2])
+      : id === 'gun'
       ? canvasTex(256, 256, (c) => { c.fillStyle = '#8a8d92'; c.fillRect(0, 0, 256, 256); c.strokeStyle = '#6a6d72'; c.lineWidth = 3; for (let i = 0; i <= 4; i++) { c.beginPath(); c.moveTo(i * 64, 0); c.lineTo(i * 64, 256); c.moveTo(0, i * 64); c.lineTo(256, i * 64); c.stroke(); } }, [hx / 2, hz / 2])
       : id === 'clothes'
         ? canvasTex(256, 256, (c) => { c.fillStyle = '#e9e4da'; c.fillRect(0, 0, 256, 256); c.fillStyle = '#cfc7b8'; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if ((i + j) % 2) c.fillRect(i * 64, j * 64, 64, 64); }, [hx / 2, hz / 2])
         : canvasTex(256, 256, (c) => { c.fillStyle = '#a9764a'; c.fillRect(0, 0, 256, 256); for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#ad7b50' : '#a0704a'; c.fillRect(0, i * 32, 256, 30); } }, [hx / 2, hz / 2]);
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(hx * 2, hz * 2).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: floorT, roughness: 0.6 }));
     floor.position.set(X, 0.02, Z); floor.receiveShadow = true; G.add(floor);
-    const wallCol = id === 'gun' ? 0x5b5f66 : id === 'clothes' ? 0xf0e6e8 : 0xd8cdb8;
+    const wallCol = def ? def.wall : id === 'gun' ? 0x5b5f66 : id === 'clothes' ? 0xf0e6e8 : 0xd8cdb8;
     const wm = new THREE.MeshStandardMaterial({ color: wallCol, roughness: 0.9, side: THREE.DoubleSide });
     const wall = (w: number, x: number, z: number, ry: number) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, H), wm); m.position.set(x, H / 2, z); m.rotation.y = ry; G.add(m); };
     wall(hx * 2, X, Z - hz, 0); wall(hx * 2, X, Z + hz, Math.PI); wall(hz * 2, X - hx, Z, Math.PI / 2); wall(hz * 2, X + hx, Z, -Math.PI / 2);
@@ -88,6 +157,22 @@ export class Venues {
     };
     const spots = g.spots;
     const exitSpot = (sid: string) => spots.push({ id: sid, x: X, z: Z + hz - 1.8, r: 2.0, label: 'Çıkış', color: '#ffffff', icon: '⮌' });
+
+    if (def) {
+      for (const it of def.items) {
+        if (it.k === 'sign') { sign(it.text, it.bg, it.fg, it.w); continue; }
+        if (it.k === 'box') {
+          box(it.w, it.h, it.d, it.x, it.y, it.z, std(it.color, it.rough ?? 0.7, it.metal ?? 0), it.ry ?? 0);
+          if (it.solid) solid(it.x - it.w / 2 - 0.05, it.x + it.w / 2 + 0.05, it.z - it.d / 2 - 0.05, it.z + it.d / 2 + 0.05, it.y + it.h);
+          continue;
+        }
+        put(it.name, it.h, it.x, it.z, it.ry ?? 0, it.y ?? 0);
+        if (it.solid) solid(it.x - 0.6, it.x + 0.6, it.z - 0.6, it.z + 0.6, it.h);
+      }
+      this.addSpots(id, X, Z);
+      exitSpot(id + '_exit');
+      return;
+    }
 
     if (id === 'gun') {
       sign('SİLAH & MÜHİMMAT', '#1a1c20', '#ffb347', 7);

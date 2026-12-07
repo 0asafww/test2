@@ -5,6 +5,10 @@ export interface SaveData {
   v: number; money: number; mIdx: number; storyDone: boolean;
   owned: boolean[]; mag: number[]; reserve: number[]; hour: number;
   outfit: number; ownedOutfits: boolean[]; packages: number[]; t: number; n: number;
+  /** Banka kasası ve işleme başladığı saat. */
+  bankBalance: number; bankHour: number;
+  /** Berberde seçilen saç rengi ve spor salonu formu (0-5). */
+  hairColor: number; fitness: number;
 }
 const num = (x: unknown, d: number) => (typeof x === 'number' && isFinite(x) ? x : d);
 const arr = (x: unknown, len: number, f: (v: unknown) => unknown, d: unknown) =>
@@ -29,6 +33,10 @@ export function migrate(raw: unknown, nOutfits: number): SaveData | null {
     ownedOutfits: arr(d.ownedOutfits, nOutfits, v => !!v, false) as boolean[],
     packages: Array.isArray(d.packages) ? (d.packages as unknown[]).map(v => Math.floor(num(v, -1))).filter(v => v >= 0) : [],
     t: num(d.t, 0), n: Math.floor(num(d.n, 0)),
+    bankBalance: Math.max(0, Math.floor(num(d.bankBalance, 0))),
+    bankHour: num(d.bankHour, 0),
+    hairColor: Math.floor(num(d.hairColor, 0x1a1209)),
+    fitness: Math.max(0, Math.min(5, Math.floor(num(d.fitness, 0)))),
   };
 }
 

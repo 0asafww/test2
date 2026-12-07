@@ -97,6 +97,13 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
                   <button className="rounded-xl bg-white/25 px-3 py-1 text-[13px] active:scale-95" onClick={() => { if (game?.setWaypoint(p.x, p.z)) game.togglePhone(false); }}>Yol tarifi</button>
                 </div>
               ))}
+              {h.phone.places.length > 0 && <div className="pt-3 text-[12px] uppercase tracking-wider opacity-70">Mekanlar</div>}
+              {h.phone.places.map((p) => (
+                <div key={p.name} className="flex items-center justify-between rounded-2xl bg-white/15 px-3 py-2 text-[14px]">
+                  <span><b>{p.name}</b><span className="block text-[12px] opacity-70">{p.dist} m</span></span>
+                  <button className="rounded-xl bg-white/25 px-3 py-1 text-[13px] active:scale-95" onClick={() => { if (game?.setWaypoint(p.x, p.z)) game.togglePhone(false); }}>Yol tarifi</button>
+                </div>
+              ))}
             </div>
           )}
           {app === 'taxi' && (
