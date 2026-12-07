@@ -1,30 +1,30 @@
 {
- "bootMs": 1475,
+ "bootMs": 2727,
  "profiles": {
   "low": {
-   "calls": 724,
-   "trisK": 1516,
-   "meshes": 5690,
+   "calls": 614,
+   "trisK": 1354,
+   "meshes": 5164,
    "instanced": 1573,
-   "skinned": 552,
+   "skinned": 154,
    "npc": 32,
-   "cars": 29,
+   "cars": 23,
    "updateP95": 0,
    "skin": {
     "models": 62,
-    "parts": 682,
-    "merged": 0,
-    "failed": 62,
+    "parts": 666,
+    "merged": 47,
+    "failed": 15,
     "reasons": {
-     "bindworld": 61
+     "A": 15
     },
-    "cached": 61
+    "cached": 60
    },
    "state": {
     "paused": false,
     "mode": "playing",
     "ctxLost": false,
-    "updN": 42,
+    "updN": 33,
     "wins": 0
    },
    "sound": {
@@ -39,29 +39,29 @@
    "perf": ""
   },
   "medium": {
-   "calls": 1007,
-   "trisK": 3314,
-   "meshes": 5711,
+   "calls": 811,
+   "trisK": 2653,
+   "meshes": 5175,
    "instanced": 1573,
-   "skinned": 562,
-   "npc": 33,
-   "cars": 29,
+   "skinned": 154,
+   "npc": 32,
+   "cars": 24,
    "updateP95": 0,
    "skin": {
-    "models": 63,
-    "parts": 692,
-    "merged": 0,
-    "failed": 63,
+    "models": 62,
+    "parts": 666,
+    "merged": 47,
+    "failed": 15,
     "reasons": {
-     "bindworld": 62
+     "A": 15
     },
-    "cached": 62
+    "cached": 60
    },
    "state": {
     "paused": false,
     "mode": "playing",
     "ctxLost": false,
-    "updN": 48,
+    "updN": 39,
     "wins": 0
    },
    "sound": {
@@ -78,23 +78,23 @@
  },
  "errors": [],
  "cheap": {
-  "calls": 625,
-  "trisK": 1313,
-  "meshes": 5162,
+  "calls": 587,
+  "trisK": 1376,
+  "meshes": 4756,
   "instanced": 1573,
-  "skinned": 411,
-  "npc": 20,
-  "cars": 14,
+  "skinned": 91,
+  "npc": 19,
+  "cars": 10,
   "updateP95": 0,
   "skin": {
-   "models": 50,
-   "parts": 552,
-   "merged": 0,
-   "failed": 50,
+   "models": 49,
+   "parts": 527,
+   "merged": 38,
+   "failed": 11,
    "reasons": {
-    "bindworld": 49
+    "A": 11
    },
-   "cached": 49
+   "cached": 48
   },
   "state": {
    "paused": false,
@@ -113,23 +113,23 @@
   "perf": ""
  },
  "cheapShadows": {
-  "calls": 732,
-  "trisK": 2050,
-  "meshes": 5162,
+  "calls": 692,
+  "trisK": 2178,
+  "meshes": 4756,
   "instanced": 1573,
-  "skinned": 411,
-  "npc": 20,
-  "cars": 14,
+  "skinned": 91,
+  "npc": 19,
+  "cars": 10,
   "updateP95": 0,
   "skin": {
-   "models": 50,
-   "parts": 552,
-   "merged": 0,
-   "failed": 50,
+   "models": 49,
+   "parts": 527,
+   "merged": 38,
+   "failed": 11,
    "reasons": {
-    "bindworld": 49
+    "A": 11
    },
-   "cached": 49
+   "cached": 48
   },
   "state": {
    "paused": false,
@@ -157,48 +157,49 @@
   "indoor": false
  },
  "updateBench": {
-  "msPerStep": 0.702
+  "msPerStep": 1.553
  },
  "ped": {
   "kind": "cop",
   "state": "walk",
-  "skinnedInModel": 9,
+  "skinnedInModel": 1,
+  "meshesInModel": 12,
   "skin": {
-   "models": 64,
-   "parts": 705,
-   "merged": 0,
-   "failed": 64,
+   "models": 63,
+   "parts": 676,
+   "merged": 48,
+   "failed": 15,
    "reasons": {
-    "bindworld": 63
+    "A": 15
    },
-   "cached": 63
+   "cached": 61
   }
  },
  "barber": {
-  "calls": 1065,
-  "trisK": 133,
-  "meshes": 4964,
+  "calls": 968,
+  "trisK": 145,
+  "meshes": 4666,
   "instanced": 1573,
-  "skinned": 368,
+  "skinned": 78,
   "npc": 16,
   "cars": 6,
-  "updateP95": 1.8,
+  "updateP95": 0,
   "skin": {
-   "models": 64,
-   "parts": 705,
-   "merged": 0,
-   "failed": 64,
+   "models": 63,
+   "parts": 676,
+   "merged": 48,
+   "failed": 15,
    "reasons": {
-    "bindworld": 63
+    "A": 15
    },
-   "cached": 63
+   "cached": 61
   },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 12,
-   "wins": 1
+   "updN": 99,
+   "wins": 0
   },
   "sound": {
    "active": 8,
@@ -212,29 +213,29 @@
   "perf": ""
  },
  "indoor": {
-  "calls": 104,
-  "trisK": 42,
-  "meshes": 4964,
+  "calls": 106,
+  "trisK": 107,
+  "meshes": 4666,
   "instanced": 1573,
-  "skinned": 368,
+  "skinned": 78,
   "npc": 16,
   "cars": 6,
-  "updateP95": 1.8,
+  "updateP95": 2.06,
   "skin": {
-   "models": 64,
-   "parts": 705,
-   "merged": 0,
-   "failed": 64,
+   "models": 63,
+   "parts": 676,
+   "merged": 48,
+   "failed": 15,
    "reasons": {
-    "bindworld": 63
+    "A": 15
    },
-   "cached": 63
+   "cached": 61
   },
   "state": {
    "paused": false,
    "mode": "playing",
    "ctxLost": false,
-   "updN": 30,
+   "updN": 3,
    "wins": 1
   },
   "sound": {
