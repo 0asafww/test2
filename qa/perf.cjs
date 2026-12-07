@@ -38,6 +38,8 @@ const out = process.argv[3] || 'qa/latest.json';
 
   const read = () => pg.evaluate(() => {
     const g = window.__game, i = g.renderer.info.render;
+    // Pointer lock başsız ortamda alınamıyor; olay sonradan duraklatıyor. Ölçümden önce aç.
+    if (g.paused) { g.paused = false; g.hud.mode = 'playing'; }
     let meshes = 0, skinned = 0, instanced = 0;
     g.scene.traverse((o) => {
       if (o.isInstancedMesh) instanced++;
