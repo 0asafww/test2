@@ -585,7 +585,6 @@ export class World {
         if (svc.label) this.spots.push({ id: ({ '5,4': 'hospital', '2,3': 'police', '6,4': 'gun', '5,2': 'clothes', '2,5': 'garage', '4,5': 'arcade', '3,6': 'cafe', '3,5': 'bank', '0,3': 'restaurant', '0,5': 'market', '2,2': 'barber', '7,5': 'gym' } as Record<string, string>)[key], x: bx, z: bz + H + 2, r: 3.4, label: svc.label, color: svc.sc, icon: svc.icon });
       }
     }
-    this.cityBlocks = blocks;
     // Bölge grupları: yakın detaylı, uzak düşük poligon
     for (const ch of this.cityChunks) {
       if (!ch) continue;
