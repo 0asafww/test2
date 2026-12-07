@@ -193,7 +193,7 @@ function mergeableParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
 /** Kuantize (int16/uint8) özniteliği float'a çevirir. `normalized` ise GPU'nun yaptığı
  *  bölmeyi burada yapmak ZORUNLU: yoksa konum 32767 katına çıkar (dev gövde) ve
  *  normalize normaller yüzünden model siyah görünür. */
-function dequantArray(a: THREE.BufferAttribute): Float32Array {
+function dequantArray(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): Float32Array {
   const f = new Float32Array(a.count * a.itemSize);
   const name = (a.array as unknown as { constructor: { name: string } }).constructor.name;
   const div = !a.normalized ? 1 : name === 'Int16Array' ? 32767 : name === 'Uint16Array' ? 65535 : name === 'Uint8Array' ? 255 : name === 'Int8Array' ? 127 : 1;
