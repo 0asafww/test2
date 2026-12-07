@@ -146,18 +146,21 @@ Yapılmadı / sınırlı: kargo gemisi (model uzay gemisi çıktı, kaldırıld�
 
 ### Ölçüm — QA sondası (başsız Chromium + SwiftShader, `qa/latest.json`)
 
-Aynı nokta (merkez kaldırım, 22 NPC / 10 araç), `renderer.info.render` son kare:
+Aynı nokta (merkez kaldırım), `renderer.info.render` son kare; iki koşunun aralığı:
 
 | Durum | Çizim çağrısı | Üçgen |
 |---|---|---|
-| Düşük ön ayar (öncesi: 618–711) | **376** | 1,23 M (öncesi ~1,03–1,47 M) |
-| Orta ön ayar (öncesi: 1183–1250) | **722** | 3,82 M (öncesi ~3,28 M) |
-| Gölgesiz ucuz kip | 492 | 1,11 M |
-| Aynı kip + gölge (2) | 535 (+43 çağrı) | 2,23 M (+1,12 M) |
-| İç mekan (ev) | 238 | 1,21 M |
+| Düşük ön ayar (öncesi: 618–711) | **374–436** | 1,23–1,26 M |
+| Orta ön ayar (öncesi: 1183–1250) | **721–833** | 3,76–3,87 M |
+| Gölgesiz ucuz kip | 495 | 1,11 M |
+| Aynı kip + gölge (2) | 557 (+62 çağrı) | 2,24 M (+1,13 M) |
+| İç mekan (ev) | 172 | 1,08 M |
 
-- Sahnede 4.593 mesh (1.578 instanced), **358 iskeletli mesh** — iskelet birleştirme henüz yapılmadı; çağrı düşüşü culling + gölge kadansından geldi.
-- Gölge geçişi az sayıda büyük birleşik mesh çiziyor (+43 çağrı) ama üçgeni ikiye katlıyor; asıl kazanç gölgenin her 2. karede güncellenmesi ve gölge kamerasının ±60 m'ye daralması.
-- `update` p95 bu koşuda 0 raporlandı: başsız ortamda pointer lock alınamayınca oyun kendini duraklatıyor; sonda artık `paused=false` yapıyor (yeni koşu `qa/latest.json`'a yazacak).
+- Sahnede ~4.600–5.000 mesh (1.578 instanced), **330–475 iskeletli mesh** — iskelet birleştirme henüz yapılmadı; çağrı düşüşü culling + gölge kadansından geldi.
+- Gölge geçişi az sayıda büyük birleşik mesh çiziyor (+60 çağrı) ama üçgeni ikiye katlıyor; asıl kazanç gölgenin her 2. karede güncellenmesi ve gölge kamerasının ±60 m'ye daralması.
+- **Oyun mantığı:** 600 sabit adımda **0,951 ms/adım** (Faz 0 tabanı 0,87 ms) — AI/mantık hâlâ ucuz; darboğaz çizim tarafında.
+- **Ses sınırı doğrulandı:** 12 eşzamanlı atışta silah kategorisi **8 ses**te kaldı, 4 ses kesildi (`stolen: 4`); iç mekanda `indoor: true` ve dış sesler boğuk.
+- `update` p95 sonda 0 kalıyor: kare süresi 0,05 s'ye kırpıldığı için 2 s'lik pencere 40 kare istiyor, SwiftShader'da koşu boyunca dolmuyor. Telefonda 60 fps'te 2 s'de dolar; gerçek cihaz raporu `?perf=1` ile alınacak.
 - Bu sayılar FPS değildir; SwiftShader'da kare süresi anlamsızdır. Gerçek telefon FPS'i hâlâ ölçülmedi.
-- Görsel kontrol: gündüz ekran görüntüsünde cepheler, kaldırım, palmiye, NPC, çöp kutuları ve yol doğru çiziliyor; gece lamba havuzları ve neon tabela görünüyor. **İç mekan görüntüsü karanlık çıktı** (ucuz kipte gölge/bloom kapalı + iç ışıklar zayıf) — iç mekan aydınlatması ayrıca doğrulanmalı.
+- Görsel kontrol: gündüz ekran görüntüsünde cepheler, kaldırım, palmiye, NPC, çöp kutuları ve yol doğru; gece lamba havuzları ve neon tabelalar görünüyor. **İç mekan görüntüsü alınamadı**: oyuncu iç mekana ışınlanıyor (`indoor: true`) ama kamera 2 km'lik geçişi yumuşak yaptığı için kare hâlâ şehirden çıkıyor — iç mekan aydınlatması/kamerası ayrıca doğrulanmalı.
+
