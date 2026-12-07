@@ -525,12 +525,14 @@ export class World {
           signs.push({ x: wx, z: wz, y: 6.4, face: side, text: SIGNS[Math.floor(rnd() * SIGNS.length)], color: SCOL[Math.floor(rnd() * SCOL.length)], w: Math.min(8, p.w - 4) });
         }
       }
-      { // binalar BLOK bazında toplanır: yalnız görüş mesafesindeki bloklar çizilir
-        const key = j * NB + i;
+      { // binalar bölge (2×2 blok = 4×4 ızgara) bazında: yakın detaylı, uzak düşük poligon
+        const key = (j >> 1) * 4 + (i >> 1);
         const ch = this.cityChunks[key] ??= { x: bx, z: bz, hi: new Map(), lod: new Map() };
         for (let n = 0; n < 3; n++) for (let q = 0; q < byN[n].length; q++) {
           const eh = ch.hi.get(NAMES[n]) ?? { mats: [], cols: [] };
           eh.mats.push(byN[n][q]); eh.cols.push(cols[n][q]); ch.hi.set(NAMES[n], eh);
+          const el = ch.lod.get(NAMES[n] + '_LOD') ?? { mats: [], cols: [] };
+          el.mats.push(byN[n][q]); el.cols.push(cols[n][q]); ch.lod.set(NAMES[n] + '_LOD', el);
         }
       }
       // Uzak LOD kopyası KALDIRILDI: her blok için geometriyi ikinci kez üretiyordu (~yüz MB).
@@ -583,13 +585,14 @@ export class World {
         if (svc.label) this.spots.push({ id: ({ '5,4': 'hospital', '2,3': 'police', '6,4': 'gun', '5,2': 'clothes', '2,5': 'garage', '4,5': 'arcade', '3,6': 'cafe', '3,5': 'bank', '0,3': 'restaurant', '0,5': 'market', '2,2': 'barber', '7,5': 'gym' } as Record<string, string>)[key], x: bx, z: bz + H + 2, r: 3.4, label: svc.label, color: svc.sc, icon: svc.icon });
       }
     }
-    // Blok grupları: yalnız yakın bloklar çizilir (uzak LOD kopyası yok → bellek düşük)
+    // Bölge grupları: yakın detaylı, uzak düşük poligon (LOD kopyası yalnız bölge başına)
     for (const ch of this.cityChunks) {
       if (!ch) continue;
-      const hg = new THREE.Group();
+      const hg = new THREE.Group(), lg = new THREE.Group();
       for (const [name, e] of ch.hi) this.kitInstances(name, e.mats, { cast: true, colors: e.cols, parent: hg });
-      ch.hiG = hg; hg.visible = false;
-      this.scene.add(hg);
+      for (const [name, e] of ch.lod) this.kitInstances(name, e.mats, { cast: false, colors: e.cols, parent: lg });
+      ch.hiG = hg; ch.lodG = lg; hg.visible = false; lg.visible = false;
+      this.scene.add(hg, lg);
     }
     if (this.floorMats.length) this.kitInstances('Floor_4x4', this.floorMats);
     if (this.propAll.length) { const sp = mergeProps(this.propAll); if (sp) this.scene.add(sp); }
@@ -1169,10 +1172,11 @@ export class World {
         rg.g.visible = vis; rg.on = vis;
       }
       for (const ch of this.cityChunks) {
-        if (!ch || !ch.hiG) continue;
+        if (!ch || !ch.hiG || !ch.lodG) continue;
         const d = Math.hypot(ch.x - cam.position.x, ch.z - cam.position.z);
-        const on = d < this.viewFar * 1.12;   // sisin içinde kaybolur (erken pop-in yok)
-        if (on !== ch.hiG.visible) ch.hiG.visible = on;
+        const near = d < this.viewFar * 0.3, far = !near && d < this.viewFar * 1.12;
+        if (near !== ch.hiG.visible) ch.hiG.visible = near;
+        if (far !== ch.lodG.visible) ch.lodG.visible = far;
       }
     }
     this.waterMat.uniforms.uTime.value = time;
