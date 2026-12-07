@@ -1433,7 +1433,9 @@ export class Game {
     const ms = g.shadows >= 3 ? 4096 : g.shadows === 2 ? 2048 : 1024;
     if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
     (this.scene.fog as THREE.Fog).far = g.dist;
-    { const far = (g.dist <= 520 ? 190 : g.dist <= 800 ? 260 : 340) * this.viewK; this.world.viewFar = far; this.world.viewNear = far * 0.5; }
+    // Bina/yol görünürlüğü sisin içinde bitmeli: önce 190–340 m'de kesiliyordu,
+    // ağaçlar kalıp evler yok oluyordu (belirgin pop-in). Artık sis mesafesine yakın.
+    { const far = Math.max(300, g.dist * 0.92) * this.viewK; this.world.viewFar = far; this.world.viewNear = far * 0.45; }
     const cf = Math.max(g.dist * 1.15, 700);
     if (this.camera.far !== cf) { this.camera.far = cf; this.camera.updateProjectionMatrix(); }
     this.hud.gfx = { preset: g.preset, auto: g.auto, scale: Math.round(g.scale * 100) / 100, shadows: g.shadows, bloom: g.bloom };
@@ -1566,6 +1568,10 @@ export class Game {
     this.endSide('Tutuklandın');
   }
   private enterCar(c: Car) {
+    // Yolda giden araca E ile atlanmaz: önce yavaşlaması/yakalanması gerekir.
+    const sp = Math.hypot(c.vx, c.vz);
+    if (c.driver !== 'none' && sp > 2.5) { this.toast('Araç hareket ediyor — durunca bin'); this.audio.empty(); return; }
+    if (sp > 4 && c.driver === 'none') { this.toast('Araç kayıyor — durmasını bekle'); return; }
     if (c.driver === 'ai' || c.driver === 'cop') {
       const lx = Math.cos(c.yaw), lz = -Math.sin(c.yaw);
       const p = this.spawnPed(c.driver === 'cop' ? 'cop' : 'civ', c.x + lx * 2.4, c.z + lz * 2.4);

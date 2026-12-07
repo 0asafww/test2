@@ -181,6 +181,21 @@ const out = process.argv[3] || 'qa/latest.json';
   await pg.waitForTimeout(1200);
   await shot('car');
 
+  // Uzak görüş: binalar sisin içinde kaybolmalı (ağaçlar kalıp evler yok olmasın)
+  await shotCam('far', `
+    const cam = g.camera;
+    cam.position.set(0, 55, 250);
+    cam.lookAt(0, 10, -260);
+    cam.fov = 60; cam.updateProjectionMatrix();
+  `);
+  // Trafik ışığı: kırmızı/sarı/yeşil lambalardan yalnız biri yanmalı
+  await shotCam('light', `
+    const cam = g.camera;
+    cam.position.set(14.5, 6.2, 15.5);
+    cam.lookAt(11, 6.7, 11);
+    cam.fov = 34; cam.updateProjectionMatrix();
+  `);
+
   // Yaya yakın çekim: iskelet birleştirmeden sonra karakter bozulmadı mı (göz kontrolü).
   R.ped = await pg.evaluate(() => {
     const g = window.__game;

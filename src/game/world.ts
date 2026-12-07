@@ -60,7 +60,6 @@ const SKY_KEYS: { h: number; top: THREE.Color; mid: THREE.Color; bot: THREE.Colo
 ] as [number, number, number, number][]).map(([h, a, b, c]) => ({ h, top: new THREE.Color(a), mid: new THREE.Color(b), bot: new THREE.Color(c) }));
 
 
-const TL_COL: Record<'g' | 'y' | 'r', [number, number, number]> = { g: [0.3, 2.4, 0.6], y: [2.6, 1.7, 0.1], r: [2.8, 0.15, 0.15] };
 const BEACON_TINT = new THREE.Color(1, 0.12, 0.1);
 
 export class World {
@@ -68,8 +67,9 @@ export class World {
   props: Prop[] = [];
   spots: Spot[] = [];
   signalT = 0;
-  private tlMatZ = new THREE.MeshBasicMaterial({ color: 0x00ff00, toneMapped: false });
-  private tlMatX = new THREE.MeshBasicMaterial({ color: 0xff0000, toneMapped: false });
+  private tlZ: THREE.MeshBasicMaterial[] = [0, 1, 2].map(() => new THREE.MeshBasicMaterial({ color: 0x141414, toneMapped: false }));
+  private tlX: THREE.MeshBasicMaterial[] = [0, 1, 2].map(() => new THREE.MeshBasicMaterial({ color: 0x141414, toneMapped: false }));
+  private tlLast = '';
   hour = 17.6;
   night = 0;
   sunDir = new THREE.Vector3(0, 1, 0);
@@ -103,7 +103,7 @@ export class World {
   private palms: [number, number, number][] = [];
   indoor = false;
   private cityBlocks: THREE.Group[] = [];
-  private roadGroups: { g: THREE.Object3D; x: number; z: number; r: number }[] = [];
+  private roadGroups: { g: THREE.Object3D; x: number; z: number; r: number; on?: boolean }[] = [];
   private loMats = new Map<string, THREE.Material>();
   viewNear = 150; viewFar = 300;
   private lamps: { x: number; z: number; ang: number }[] = [];
@@ -617,18 +617,27 @@ export class World {
     const dummy = new THREE.Object3D();
     const cnt = (NB + 1) * (NB + 1) * 4;
     const pole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.09, 0.11, 6.6, 6).translate(0, 3.3, 0), new THREE.MeshStandardMaterial({ color: 0x24262c, roughness: 0.6, metalness: 0.6 }), cnt);
-    const house = new THREE.InstancedMesh(new THREE.BoxGeometry(0.62, 0.62, 0.62).translate(0, 6.7, 0), new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.6 }), cnt);
-    const hz = new THREE.InstancedMesh(new THREE.BoxGeometry(0.4, 0.4, 0.7).translate(0, 6.7, 0), this.tlMatZ, cnt);
-    const hx = new THREE.InstancedMesh(new THREE.BoxGeometry(0.7, 0.4, 0.4).translate(0, 6.7, 0), this.tlMatX, cnt);
+    const house = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.55, metalness: 0.3 });
+    const bodyZ = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 1.42, 0.34).translate(0, 6.75, -0.3), house, cnt);
+    const bodyX = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 1.42, 0.5).translate(-0.3, 6.75, 0), house, cnt);
+    // üç katman: kırmızı / sarı / yeşil (gerçek trafik ışığı gibi, biri yanar)
+    const mk = (axis: 'z' | 'x', i: number) => new THREE.InstancedMesh(
+      (axis === 'z' ? new THREE.BoxGeometry(0.3, 0.3, 0.1) : new THREE.BoxGeometry(0.1, 0.3, 0.3))
+        .translate(axis === 'z' ? 0 : -0.53, 6.75 + (i - 1) * 0.44, axis === 'z' ? -0.53 : 0),
+      axis === 'z' ? this.tlZ[i] : this.tlX[i], cnt,
+    );
+    const zs = [0, 1, 2].map((i) => mk('z', i)), xs = [0, 1, 2].map((i) => mk('x', i));
     let k = 0;
     for (let a = 0; a <= NB; a++) for (let b = 0; b <= NB; b++) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const x = roadC(a) + sx * 11, z = roadC(b) + sz * 11;
       dummy.position.set(x, 0, z); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
-      pole.setMatrixAt(k, dummy.matrix); house.setMatrixAt(k, dummy.matrix); hz.setMatrixAt(k, dummy.matrix); hx.setMatrixAt(k, dummy.matrix); k++;
+      pole.setMatrixAt(k, dummy.matrix); bodyZ.setMatrixAt(k, dummy.matrix); bodyX.setMatrixAt(k, dummy.matrix);
+      for (const im of [...zs, ...xs]) im.setMatrixAt(k, dummy.matrix);
+      k++;
       this.col.addCirc({ x, z, r: 0.25, h: 7 });
     }
-    this.scene.add(pole, house, hz, hx);
-    for (const im of [pole, house, hz, hx]) im.computeBoundingSphere();
+    this.scene.add(pole, bodyZ, bodyX, ...zs, ...xs);
+    for (const im of [pole, bodyZ, bodyX, ...zs, ...xs]) im.computeBoundingSphere();
   }
 
   // ---------- Lambalar & palmiyeler ----------
@@ -996,16 +1005,23 @@ export class World {
     this.lodT -= dt;
     if (this.lodT <= 0 || Math.hypot(cam.position.x - this.lodX, cam.position.z - this.lodZ) > 6) {
       this.lodT = 0.15; this.lodX = cam.position.x; this.lodZ = cam.position.z;
-      for (const rg of this.roadGroups) rg.g.visible = Math.hypot(rg.x - cam.position.x, rg.z - cam.position.z) - rg.r < this.viewFar + 30;
+      for (const rg of this.roadGroups) {
+        const d = Math.hypot(rg.x - cam.position.x, rg.z - cam.position.z) - rg.r;
+        const vis = d < this.viewFar + (rg.on ? 40 : 0);
+        rg.g.visible = vis; rg.on = vis;
+      }
       for (const g of this.cityBlocks) {
         const c = g.userData.c as number[], d = Math.hypot(c[0] - cam.position.x, c[1] - cam.position.z);
-        const hi = d < this.viewNear, lo = !hi && d < this.viewFar;
-        (g.userData.hi as THREE.Object3D).visible = hi; (g.userData.lo as THREE.Object3D).visible = lo; g.visible = hi || lo;
+        // histerezis: görünme sınırında açılıp kapanma (titreme) olmasın
+        const on = !!g.userData.on, far = this.viewFar * (on ? 1.12 : 1);
+        const hi = d < this.viewNear, lo = !hi && d < far;
+        (g.userData.hi as THREE.Object3D).visible = hi; (g.userData.lo as THREE.Object3D).visible = lo;
+        g.visible = hi || lo; g.userData.on = hi || lo;
       }
     }
     this.waterMat.uniforms.uTime.value = time;
-    const zs = TL_COL[lightState('z', this.signalT)], xs = TL_COL[lightState('x', this.signalT)];
-    this.tlMatZ.color.setRGB(zs[0], zs[1], zs[2]); this.tlMatX.color.setRGB(xs[0], xs[1], xs[2]);
+    const sz2 = lightState('z', this.signalT), sx2 = lightState('x', this.signalT);
+    if (sz2 + sx2 !== this.tlLast) { this.tlLast = sz2 + sx2; this.lampSet(this.tlZ, sz2); this.lampSet(this.tlX, sx2); }
     this.sun.target.position.copy(target);
     this.sun.position.copy(target).addScaledVector(this.sunTo, 220);
     this.sun.target.updateMatrixWorld();
@@ -1023,6 +1039,12 @@ export class World {
     this.beaconMat.color.multiply(BEACON_TINT);
   }
   private lodT = 0; private lodX = 1e9; private lodZ = 1e9;
+
+  /** Bir eksenin üç lambasını aşamaya göre yakar; diğer ikisi sönük kalır. */
+  private lampSet(ms: THREE.MeshBasicMaterial[], st: 'g' | 'y' | 'r') {
+    const lit = st === 'r' ? 0 : st === 'y' ? 1 : 2, col = [0xff2a2a, 0xffc400, 0x2aff62];
+    ms.forEach((m, i) => m.color.setHex(i === lit ? col[i] : 0x141414));
+  }
 
   dispose() {
     this.rt?.dispose();

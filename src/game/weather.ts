@@ -1,6 +1,7 @@
-// Hava durumu: yağmur ve kar (prosedürel parçacıklar) + sis/ışık kısma.
+// Hava durumu: yağmur (rüzgârla eğik, değişken uzunlukta çizgiler) ve kar (yumuşak, salınan taneler).
 // U tuşu açık → yağmur → kar sırasıyla geçer; rastgele döngü yalnız yağmur/açık arasında çalışır.
 import * as THREE from 'three';
+import { softTexture } from './fx';
 import type { Game } from './Game';
 
 const N = 2200, BOX = 46;
@@ -9,13 +10,21 @@ export class Weather {
   /** 0 açık, 1 yağmur, 2 kar */
   mode: 0 | 1 | 2 = 0;
   private lines: THREE.LineSegments; private pos: Float32Array; private seed: Float32Array;
+  private flakes: THREE.Points; private fpos: Float32Array;
   private snowPlane: THREE.Mesh;
+  private windX = 2.2; private windZ = -1.1;
+  private fogCol = new THREE.Color();
   constructor(private g: Game) {
-    this.pos = new Float32Array(N * 6); this.seed = new Float32Array(N * 3);
+    this.pos = new Float32Array(N * 6); this.fpos = new Float32Array(N * 3);
+    this.seed = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) { this.seed[i * 3] = Math.random(); this.seed[i * 3 + 1] = Math.random(); this.seed[i * 3 + 2] = Math.random(); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
-    this.lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xaecbe6, transparent: true, opacity: 0.0, depthWrite: false, fog: false }));
+    this.lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xaecbe6, transparent: true, opacity: 0, depthWrite: false, fog: false }));
     this.lines.frustumCulled = false; this.lines.visible = false; g.scene.add(this.lines);
+    // kar taneleri: çizgi değil yuvarlak yumuşak nokta (gerçek kar gibi salınır)
+    const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(this.fpos, 3));
+    this.flakes = new THREE.Points(fg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.17, map: softTexture(), transparent: true, opacity: 0, depthWrite: false, sizeAttenuation: true, fog: false }));
+    this.flakes.frustumCulled = false; this.flakes.visible = false; g.scene.add(this.flakes);
     // kar örtüsü: ada üzerinde ince beyaz düzlem (yolların hemen üstünde)
     this.snowPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(780, 740).rotateX(-Math.PI / 2),
@@ -29,8 +38,6 @@ export class Weather {
     this.mode = ((this.mode + 1) % 3) as 0 | 1 | 2;
     this.target = this.mode ? 1 : 0;
     this.nextT = this.mode ? 150 + Math.random() * 200 : 240 + Math.random() * 320;
-    const m = this.lines.material as THREE.LineBasicMaterial;
-    m.color.setHex(this.mode === 2 ? 0xffffff : 0xaecbe6);
     this.snowPlane.visible = this.mode === 2;
     this.g.toast(this.mode === 2 ? 'Kar yağışı başladı' : this.mode === 1 ? 'Yağmur başladı' : 'Hava açtı');
   }
@@ -50,24 +57,52 @@ export class Weather {
     g.audio?.setRain?.(snow ? 0 : this.k, indoor);
     g.world.wet = snow ? 0 : this.k;
     if (!snow && this.k > 0.6 && !indoor) { this.thunderT -= dt; if (this.thunderT <= 0) { this.thunderT = 25 + Math.random() * 50; g.audio.fx2(Math.random() < 0.5 ? 'thunder-far' : 'thunder-crack', { volume: 0.6 }); } }
-    (this.snowPlane.material as THREE.MeshBasicMaterial).opacity = 0.6 * this.k;
-    if (this.k < 0.01) { this.lines.visible = false; if (!indoor) this.baseFar = fog.far; return; }
+    (this.snowPlane.material as THREE.MeshBasicMaterial).opacity = 0.62 * this.k;
+    if (this.k < 0.01) { this.lines.visible = false; this.flakes.visible = false; return; }
     if (!indoor) {
       fog.far = this.baseFar * (1 - (snow ? 0.5 : 0.65) * this.k);
       fog.near = Math.min(fog.near, 30);
-      fog.color.lerp(new THREE.Color(snow ? 0x93a3b5 : 0x5b6572), 0.6 * this.k);
+      fog.color.lerp(this.fogCol.setHex(snow ? 0x93a3b5 : 0x5b6572), 0.6 * this.k);
     }
+    // rüzgâr yavaşça değişir: yağmur eğik yağar, kar yana sürüklenir
+    const t = g.clockT;
+    this.windX = 1.4 + Math.sin(t * 0.13) * 1.6;
+    this.windZ = -0.8 + Math.cos(t * 0.11) * 1.2;
+    const c = g.camera.position;
+    if (snow) {
+      this.lines.visible = false;
+      this.flakes.visible = !indoor;
+      (this.flakes.material as THREE.PointsMaterial).opacity = 0.92 * this.k;
+      for (let i = 0; i < N; i++) {
+        const sx = this.seed[i * 3], sy = this.seed[i * 3 + 1], sz = this.seed[i * 3 + 2];
+        const fall = 1.3 + sy * 1.6;                       // taneler farklı hızda düşer
+        const sway = Math.sin(t * 1.7 + i * 0.9) * (0.35 + sx * 0.75);
+        const h = (sy * 44 + t * fall) % 44;
+        const y = c.y + BOX * 0.75 - h + 6 * (sx - 0.5);
+        const drift = (1 - h / 44) * 6;                     // yere yakınken rüzgârdan az etkilenir
+        this.fpos[i * 3] = c.x + (sx * BOX * 2 - BOX) + sway + this.windX * drift;
+        this.fpos[i * 3 + 1] = y;
+        this.fpos[i * 3 + 2] = c.z + (sz * BOX * 2 - BOX) + this.windZ * drift + sway * 0.4;
+      }
+      (this.flakes.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      return;
+    }
+    this.flakes.visible = false;
     this.lines.visible = !indoor;
-    (this.lines.material as THREE.LineBasicMaterial).opacity = (snow ? 0.95 : 0.45) * this.k;
-    const c = g.camera.position, t = g.clockT, len = snow ? 0.18 : 0.9;
+    (this.lines.material as THREE.LineBasicMaterial).opacity = 0.5 * this.k;
     for (let i = 0; i < N; i++) {
       const sx = this.seed[i * 3], sy = this.seed[i * 3 + 1], sz = this.seed[i * 3 + 2];
-      const drift = snow ? Math.sin(t * 0.9 + i * 1.7) * 0.8 : 0;
-      const x = c.x + ((sx * BOX * 2 - c.x * 0 + 0) % (BOX * 2)) - BOX + drift;
-      const y = c.y + BOX * 0.6 - ((sy * 40 + t * (snow ? 5.5 : 22)) % 40) + 10 * (sy - 0.5);
-      const z = c.z + sz * BOX * 2 - BOX;
-      const i6 = i * 6; this.pos[i6] = x; this.pos[i6 + 1] = y; this.pos[i6 + 2] = z;
-      this.pos[i6 + 3] = x - (snow ? 0.03 : 0.08); this.pos[i6 + 4] = y + len; this.pos[i6 + 5] = z - 0.05;
+      const spd = 24 + sy * 12, len = 0.45 + sy * 0.9;      // damla boyu ve hızı değişir
+      const h = (sy * 40 + t * spd) % 40;
+      const x = c.x + (sx * BOX * 2 - BOX) + (1 - h / 40) * this.windX * 2;
+      const y = c.y + BOX * 0.65 - h + 10 * (sx - 0.5);
+      const z = c.z + (sz * BOX * 2 - BOX) + (1 - h / 40) * this.windZ * 2;
+      const i6 = i * 6;
+      this.pos[i6] = x; this.pos[i6 + 1] = y; this.pos[i6 + 2] = z;
+      // üst ucu rüzgârda geride: eğik damla (düz perde değil)
+      this.pos[i6 + 3] = x - this.windX * len * 0.09;
+      this.pos[i6 + 4] = y + len;
+      this.pos[i6 + 5] = z - this.windZ * len * 0.09;
     }
     (this.lines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
