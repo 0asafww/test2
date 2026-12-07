@@ -8,7 +8,8 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 
-const url = process.argv[2] || 'http://127.0.0.1:4173';
+  const url0 = process.argv[2] || 'http://127.0.0.1:4173';
+  const url = url0 + (url0.includes('?') ? '&' : '?') + 'skinmerge=1';   // iskelet birleştirmeyi dene (bayraklı)
 const out = process.argv[3] || 'qa/latest.json';
 
 (async () => {

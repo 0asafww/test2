@@ -177,6 +177,10 @@ const sameSkeleton = (a: THREE.Skeleton, b: THREE.Skeleton) =>
   a === b || (a.bones.length === b.bones.length && a.bones.every((bn, i) => bn === b.bones[i]));
 
 /** Birleştirilebilir parçalar: dokusuz, opak, iskeletli, tek materyalli. */
+/** İskelet birleştirme yalnız ?skinmerge=1 ile açılır: görünüm doğrulanana kadar
+ *  varsayılan yolda dokunulmaz (bozuk karakter riski oyuna çıkmasın). */
+const SKIN_MERGE = (() => { try { return new URLSearchParams(location.search).has('skinmerge'); } catch { return false; } })();
+
 function mergeableParts(root: THREE.Object3D): THREE.SkinnedMesh[] {
   const out: THREE.SkinnedMesh[] = [];
   root.traverse((o) => {
@@ -280,7 +284,7 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
   qMaterials(file, root, o);
   // Gövde parçalarını tek SkinnedMesh'e indir (renkler vertex'e pişer); başarısızsa dokunulmaz.
   const skinKey = `${file}|${o.skin}|${o.hair}|${o.tint}`;
-  const parts = mergeableParts(root);
+  const parts = SKIN_MERGE ? mergeableParts(root) : [];
   if (parts.length >= 2) {
     skinMergeStats.models++;
     skinMergeStats.parts += parts.length;
