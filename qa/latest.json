@@ -1,14 +1,14 @@
 {
- "bootMs": 1839,
+ "bootMs": 1922,
  "profiles": {
   "low": {
-   "calls": 436,
-   "trisK": 1258,
-   "meshes": 4981,
+   "calls": 431,
+   "trisK": 1232,
+   "meshes": 5019,
    "instanced": 1578,
-   "skinned": 463,
-   "npc": 31,
-   "cars": 22,
+   "skinned": 481,
+   "npc": 32,
+   "cars": 23,
    "updateP95": 0,
    "state": {
     "paused": false,
@@ -29,13 +29,13 @@
    "perf": ""
   },
   "medium": {
-   "calls": 833,
-   "trisK": 3871,
-   "meshes": 5022,
+   "calls": 817,
+   "trisK": 3831,
+   "meshes": 5069,
    "instanced": 1578,
-   "skinned": 475,
-   "npc": 32,
-   "cars": 23,
+   "skinned": 491,
+   "npc": 33,
+   "cars": 25,
    "updateP95": 0,
    "state": {
     "paused": false,
@@ -58,13 +58,13 @@
  },
  "errors": [],
  "cheap": {
-  "calls": 495,
-  "trisK": 1114,
-  "meshes": 4561,
+  "calls": 526,
+  "trisK": 1117,
+  "meshes": 4548,
   "instanced": 1578,
-  "skinned": 330,
-  "npc": 19,
-  "cars": 11,
+  "skinned": 322,
+  "npc": 18,
+  "cars": 12,
   "updateP95": 0,
   "state": {
    "paused": false,
@@ -85,13 +85,13 @@
   "perf": ""
  },
  "cheapShadows": {
-  "calls": 557,
-  "trisK": 2240,
-  "meshes": 4561,
+  "calls": 566,
+  "trisK": 2236,
+  "meshes": 4548,
   "instanced": 1578,
-  "skinned": 330,
-  "npc": 19,
-  "cars": 11,
+  "skinned": 322,
+  "npc": 18,
+  "cars": 12,
   "updateP95": 0,
   "state": {
    "paused": false,
@@ -122,14 +122,14 @@
   "indoor": false
  },
  "updateBench": {
-  "msPerStep": 0.951
+  "msPerStep": 1.18
  },
  "indoor": {
   "calls": 172,
   "trisK": 1079,
-  "meshes": 4426,
+  "meshes": 4431,
   "instanced": 1578,
-  "skinned": 312,
+  "skinned": 317,
   "npc": 16,
   "cars": 6,
   "updateP95": 0,
