@@ -11,7 +11,7 @@ const out = process.argv[3] || 'qa/latest.json';
 
 (async () => {
   const b = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const ctx = await b.newContext({ viewport: { width: 800, height: 450 } });
+  const ctx = await b.newContext({ viewport: { width: 640, height: 360 } });
   const pg = await ctx.newPage();
   const errs = [];
   pg.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
@@ -65,18 +65,27 @@ const out = process.argv[3] || 'qa/latest.json';
 
   const R = { bootMs, profiles: {}, errors: [] };
 
-  for (const preset of ['low', 'medium', 'high']) {
+  // Ölçümler ucuz tabandan başlar: SwiftShader'da ağır ön ayar dakikalar sürüyor.
+  const cheap = () => pg.evaluate(() => {
+    const g = window.__game;
+    g.setGfx({ scale: 0.5, bloom: false, shadows: 0, msaa: 0, auto: false });
+  });
+  await cheap();
+  await pg.waitForTimeout(1500);
+  R.cheap = await read();
+
+  // Gölge geçişinin maliyeti: aynı ayarda gölge 0 → 2
+  await pg.evaluate(() => { const g = window.__game; g.setGfx({ shadows: 2 }); });
+  await pg.waitForTimeout(1800);
+  R.cheapShadows = await read();
+  await cheap();
+  await pg.waitForTimeout(1200);
+
+  for (const preset of ['low', 'medium']) {
     await pg.evaluate((p) => { const g = window.__game; g.setPreset(p); g.gfx.auto = false; }, preset);
     await pg.waitForTimeout(1800);
     R.profiles[preset] = await read();
   }
-
-  await pg.evaluate(() => { const g = window.__game; g.setPreset('high'); g.gfx.auto = false; });
-  await pg.waitForTimeout(1800);
-  R.shadowsOn = await read();
-  await pg.evaluate(() => { const g = window.__game; g.setGfx({ shadows: 0 }); });
-  await pg.waitForTimeout(1800);
-  R.shadowsOff = await read();
 
   // Görüntüler: ucuz kip (küçük ölçek, bloom/gölge kapalı)
   await pg.evaluate(() => {
@@ -87,7 +96,6 @@ const out = process.argv[3] || 'qa/latest.json';
   });
   await pg.waitForTimeout(1500);
   await shot('day');
-  R.cheap = await read();
 
   await pg.evaluate(() => { const g = window.__game; g.hour = 22.5; g.world.setHour(g.hour); g.world.updateEnv(true); });
   await pg.waitForTimeout(1500);
