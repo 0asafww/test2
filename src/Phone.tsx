@@ -71,7 +71,7 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
               <div className="mt-4 grid w-full grid-cols-1 gap-2">
                 <button className={sbtn + ' bg-blue-600/80'} onClick={() => dial('911')}>🚓 Polis (911)</button>
                 <button className={sbtn + ' bg-red-600/80'} onClick={() => dial('112')}>🚑 Ambulans (112)</button>
-                <button className={sbtn + ' bg-white/10 opacity-60'} onClick={() => dial('110')}>🚒 İtfaiye (yok)</button>
+                <button className={sbtn + ' bg-white/10'} onClick={() => dial('110')}>🚒 İtfaiye (110)</button>
               </div>
               {h.phone.incidents.map((i) => (
                 <div key={i.id} className="mt-2 flex w-full items-center justify-between rounded-xl bg-white/15 px-3 py-2 text-[13px]">

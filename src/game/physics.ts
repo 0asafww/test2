@@ -1,4 +1,6 @@
 // Ortak yardımcılar, dünya sabitleri ve çarpışma sistemi
+import { coastalRelief, isCoastalDistrict, nearestCoastalRoad } from './coastaldistrict';
+
 export const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const damp = (a: number, b: number, l: number, dt: number) => a + (b - a) * (1 - Math.exp(-l * dt));
@@ -27,13 +29,13 @@ export const ROAD_HALF = 9; // yol koridoru yarı genişliği (4 şerit 12 m + 2
 export const roadC = (k: number) => (k - NB / 2) * P;
 export const blockC = (i: number) => (i - (NB - 1) / 2) * P;
 export const CITY_HALF = (NB / 2) * P; // 320
-export const ISLAND = { minX: -430, maxX: 420, minZ: -400, maxZ: 400 };
+export const ISLAND = { minX: -430, maxX: 540, minZ: -400, maxZ: 400 };
 export const CITY_INT = 24.667; // paket kavşak boyutu
 // Kıyı / deniz
 export const WATER_Y = -0.55;
-export const SHORE = { minX: -385, maxX: 380, minZ: -360, maxZ: 360 }; // düz kara
+export const SHORE = { minX: -385, maxX: 510, minZ: -360, maxZ: 360 }; // kara ile kıyı yükseltileri
 export const SLOPE = 0.06;
-export const SEA = { minX: -760, maxX: 560, minZ: -560, maxZ: 560 }; // tekne sınırı
+export const SEA = { minX: -760, maxX: 680, minZ: -560, maxZ: 560 }; // tekne sınırı
 export function shoreDist(x: number, z: number) {
   const dx = Math.max(SHORE.minX - x, 0, x - SHORE.maxX);
   const dz = Math.max(SHORE.minZ - z, 0, z - SHORE.maxZ);
@@ -61,7 +63,7 @@ const HILLS: [number, number, number, number][] = [
   [-40, 372, 80, 7], [150, -372, 70, 10], [-250, 366, 74, 8], [372, 20, 60, 9],
 ];
 export function hillH(x: number, z: number) {
-  let h = 0;
+  let h = coastalRelief(x, z);
   for (const [hx, hz, r, hh] of HILLS) {
     const d = Math.hypot(x - hx, z - hz);
     if (d >= r) continue;
@@ -70,20 +72,24 @@ export function hillH(x: number, z: number) {
   }
   return h;
 }
-/** Yola/kaldırıma yakınken tepe sıfıra iner (araç yolda kalır, rampa olmaz). */
+/** Grid yokuşlarını yalnız gerçek yol parçalarında düzleştir; koordinat eksenlerini sonsuza uzatma. */
 export function hillMask(x: number, z: number) {
-  let mx = 1e9, mz = 1e9;
-  for (let k = 0; k <= NB; k++) { mx = Math.min(mx, Math.abs(x - roadC(k))); mz = Math.min(mz, Math.abs(z - roadC(k))); }
-  const nearX = clamp((ROAD_HALF + 3 - mx) / 7, 0, 1), nearZ = clamp((ROAD_HALF + 3 - mz) / 7, 0, 1);
   if (onBlockSlab(x, z) || onBridge(x, z) || onPier(x, z) || inRiver(x, z)) return 0;
-  return 1 - Math.max(nearX, nearZ);
+  let roadDistance = 1e9;
+  for (let k = 0; k <= NB; k++) {
+    const c = roadC(k);
+    const dx = Math.max(Math.abs(x) - CITY_HALF, 0);
+    const dz = Math.max(Math.abs(z) - CITY_HALF, 0);
+    roadDistance = Math.min(roadDistance, Math.hypot(dx, z - c), Math.hypot(x - c, dz));
+  }
+  return clamp((roadDistance - ROAD_HALF - 3) / 7, 0, 1);
 }
 /** Yüzme / boğulma derinliği (m). 0 = karada */
 export function waterDepth(x: number, z: number) {
   if (inInterior(x, z)) return 0;
   if (onPier(x, z)) return 0;
   if (onBridge(x, z)) return 0;
-  return Math.max(0, WATER_Y - terrainH(x, z));
+  return Math.max(0, WATER_Y - groundHeight(x, z));
 }
 export function boatBounds(x: number, z: number) { return x > SEA.minX && x < SEA.maxX && z > SEA.minZ && z < SEA.maxZ; }
 // Trafik ışıkları: 24 sn'lik döngü. axis: 'z' = z ekseninde giden araçlar
@@ -120,13 +126,19 @@ export const VENUES: Record<VenueId, { x: number; z: number; hx: number; hz: num
   barber: { x: 2300, z: 2400, hx: 11, hz: 9, title: 'Berber Salih — saç, sakal, tarz.' },
   gym: { x: 2400, z: 2400, hx: 11, hz: 9, title: 'Iron Coast Gym — antrenman.' },
 };
-export const inInterior = (x: number, z: number) => Object.values(VENUES).some((v) => Math.abs(x - v.x) < v.hx + 2 && Math.abs(z - v.z) < v.hz + 2) || (Math.abs(x - INT.x) < INT.hx + 2 && Math.abs(z - INT.z) < INT.hz + 2) || (Math.abs(x - CAFE.x) < CAFE.hx + 2 && Math.abs(z - CAFE.z) < CAFE.hz + 2);
+const VENUE_LIST = Object.values(VENUES);
+export const inInterior = (x: number, z: number) => VENUE_LIST.some((v) => Math.abs(x - v.x) < v.hx + 2 && Math.abs(z - v.z) < v.hz + 2) || (Math.abs(x - INT.x) < INT.hx + 2 && Math.abs(z - INT.z) < INT.hz + 2) || (Math.abs(x - CAFE.x) < CAFE.hx + 2 && Math.abs(z - CAFE.z) < CAFE.hz + 2);
 export function groundHeight(x: number, z: number) {
   if (inInterior(x, z)) return 0;
   if (onBridge(x, z)) return 0;          // köprü güvertesi
   if (onBlockSlab(x, z)) return 0;
   if (onPier(x, z)) return 0.45;
-  return terrainH(x, z) + hillH(x, z) * hillMask(x, z);
+  const natural = terrainH(x, z) + hillH(x, z) * hillMask(x, z);
+  const road = isCoastalDistrict(x, z) ? nearestCoastalRoad(x, z) : null;
+  if (!road || road.distance >= 14) return natural;
+  const t = clamp((road.distance - 5) / 9, 0, 1);
+  const blend = t * t * (3 - 2 * t);
+  return road.y + (natural - road.y) * blend;
 }
 /** Yaya/kara aracı için yürünebilir + yüzülebilir bölge */
 export function inBounds(x: number, z: number) {
@@ -135,6 +147,7 @@ export function inBounds(x: number, z: number) {
   return shoreDist(x, z) < 110;
 }
 export function areaName(x: number, z: number) {
+  if (isCoastalDistrict(x, z)) return 'Coastal Heights';
   if (shoreDist(x, z) > 12) return 'Açık Deniz';
   if (x < -335) return x < -420 ? 'Okyanus İskelesi' : 'Gün Batımı Plajı';
   if (x > 335) return 'Doğu Kıyısı';

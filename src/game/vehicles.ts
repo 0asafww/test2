@@ -257,7 +257,12 @@ export function stepCar(g: Game, c: Car, dt: number) {
   c.roll = damp(c.roll, clamp(c.yawRate * vF * 0.0022, -0.09, 0.09) + (c.skid > 0.2 ? 0.02 : 0), 6, dt);
   c.rollV = damp(c.rollV, 0, 2, dt);
   m.group.position.set(c.x, c.y, c.z);
-  m.group.rotation.set(0, c.yaw, 0);
+  const fx3 = Math.sin(c.yaw), fz3 = Math.cos(c.yaw), rx3 = -fz3, rz3 = fx3;
+  const halfLen = c.halfLen * 0.82, halfW = c.halfW * 0.82;
+  const frontH = groundHeight(c.x + fx3 * halfLen, c.z + fz3 * halfLen), rearH = groundHeight(c.x - fx3 * halfLen, c.z - fz3 * halfLen);
+  const leftH = groundHeight(c.x - rx3 * halfW, c.z - rz3 * halfW), rightH = groundHeight(c.x + rx3 * halfW, c.z + rz3 * halfW);
+  const terrainPitch = Math.atan2(frontH - rearH, halfLen * 2), terrainRoll = Math.atan2(leftH - rightH, halfW * 2);
+  m.group.rotation.set(-terrainPitch, c.yaw, terrainRoll, 'YXZ');
   m.body.rotation.set(c.pitch, 0, c.roll + c.rollV * 0.15);
   for (const s of m.spins) s.rotation.x += (vF * dt) / m.spec.wheelR;
   for (const s of m.steers) s.rotation.y = -c.steerCur;

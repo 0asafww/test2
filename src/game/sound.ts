@@ -515,8 +515,8 @@ export class SoundEngine {
     const t = this.ctx.currentTime;
     this.indoors = !!o.indoors;
     this.ambLP.frequency.setTargetAtTime(o.indoors ? 850 : 18000, t, 0.25);
-    // deniz: dalga seviyesi kısıldı (eski 0.28 çok yüksekti, kıyıda her şeyi bastırıyordu)
-    this.waveGain.gain.setTargetAtTime(0.02 + o.water * 0.11, t, 0.5);
+    // deniz: yalnız kıyıya yakınken duyulur; kıyıdan uzaklaşınca susar (water: kıyıya yakınlıkla 0..1).
+    this.waveGain.gain.setTargetAtTime(o.water * o.water * 0.1, t, 0.5);
     const cars = clamp01((o.nearCars ?? 4) / 6);
     this.cityGain.gain.setTargetAtTime((0.02 + cars * 0.16) * (1 - o.water * 0.6), t, 0.5);
     this.crowdGain.gain.setTargetAtTime(clamp01((o.nearPeds ?? 4) / 12) * 0.055, t, 0.6);

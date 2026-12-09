@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { mergeProps, type PropPlace, type PropKind } from './streetprops';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Colliders, NB, P, CITY_INT, blockC, roadC, CITY_HALF, mulberry32, clamp, ISLAND, terrainH, shoreDist, WATER_Y, lightState, RIVER, ROAD_HALF, hillH, hillMask, onBridge, inRiver, groundHeight } from './physics';
+import { Colliders, NB, P, CITY_INT, blockC, roadC, CITY_HALF, mulberry32, clamp, ISLAND, shoreDist, WATER_Y, lightState, RIVER, ROAD_HALF, onBridge, inRiver, groundHeight } from './physics';
 import { softTexture } from './fx';
 import { kit, kitBox, instProp, glbReady } from './glbmodels';
+import { isCoastalDistrict } from './coastaldistrict';
+import { buildCoastalDistrict } from './coastalworld';
 
 // Önemli konumlar (x, z)
 export const LOC = {
@@ -207,7 +209,7 @@ export class World {
           vec3 R=reflect(-V,n);
           float fres=pow(1.0-max(dot(n,V),0.0),4.0);
           // Kıyıdaki dikdörtgen kara mesafesi (physics.ts SHORE ile aynı)
-          vec2 q=abs(vW.xz-vec2(-2.5,0.0))-vec2(382.5,360.0); float dist=max(q.x,q.y);
+          vec2 q=abs(vW.xz-vec2(62.5,0.0))-vec2(447.5,360.0); float dist=max(q.x,q.y);
           vec3 shallow=mix(uShallow*(0.4+0.6*(1.0-uNight)),uDeep,smoothstep(0.0,70.0,dist));
           vec3 col=mix(shallow,uDeep,smoothstep(10.0,120.0,dist));
           vec3 refl=mix(uSkyHor,uSkyTop,clamp(R.y,0.0,1.0));
@@ -247,6 +249,7 @@ export class World {
     this.buildTrafficLights();
     this.buildRiver();
     this.buildSuburbHouses();
+    buildCoastalDistrict(this.scene, this.col, this.rnd, this.lampMat);
     this.buildLitter();
     this.buildBeach();
     this.buildProps();
@@ -267,8 +270,8 @@ export class World {
       const idx: number[] = [];
       for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
         const x = x0 + i * st, z = z0 + j * st;
-        const flat = Math.abs(x) < CITY_HALF + 30 && Math.abs(z) < CITY_HALF + 30 && !(z > RIVER.z0 - 4 && z < RIVER.z1 + 4);
-        const h = flat ? -0.5 : terrainH(x, z) + hillH(x, z) * hillMask(x, z);
+        const flat = Math.abs(x) < CITY_HALF + 30 && Math.abs(z) < CITY_HALF + 30 && !isCoastalDistrict(x, z) && !(z > RIVER.z0 - 4 && z < RIVER.z1 + 4);
+        const h = flat ? -0.5 : groundHeight(x, z);
         const d = shoreDist(x, z), k = j * (nx + 1) + i;
         pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
         uv[k * 2] = x / 7; uv[k * 2 + 1] = z / 7;
@@ -748,7 +751,7 @@ export class World {
       else if (side === 1) { x = 336 + rnd() * 30; z = -336 + rnd() * 672; }
       else if (side === 2) { x = -368 + rnd() * 30; z = -336 + rnd() * 672; }
       else { x = -358 + rnd() * 716; z = -384 + rnd() * 18; }
-      if (inRiver(x, z) || inRiver(x, z - 8) || inRiver(x, z + 8)) continue;
+      if (inRiver(x, z) || inRiver(x, z - 8) || inRiver(x, z + 8) || isCoastalDistrict(x, z)) continue;
       // yola ve diğer evlere çok yaklaşma
       let ok = true;
       for (let k = 0; k <= NB; k++) if (Math.abs(x - roadC(k)) < 16 || Math.abs(z - roadC(k)) < 16) { ok = false; break; }
@@ -930,14 +933,7 @@ export class World {
       const g = instProp(name, h, list as any); if (g) this.scene.add(g);
       if (r === 0.6) (list as any).forEach(([x, , z]: number[]) => this.col.addCirc({ x, z, r: 0.5, h: 8 }));
     }
-    // doğu şeridi (x 352..376): alçak Kenney binaları, kıyıya bakan banliyö
-    const names = ['k_building_a', 'k_building_b', 'k_building_c', 'k_building_d', 'k_building_e', 'k_building_f', 'k_building_g', 'k_building_h'];
-    const byName = new Map<string, [number, number, number, number, number][]>();
-    for (const [rx, z0, ry] of [[358, -290, -Math.PI / 2], [376, -276, -Math.PI / 2]] as const) for (let z = z0, j = 0; z < 300; z += 26, j++) {
-      const nm = names[(j * 3 + (rx > 360 ? 5 : 0)) % 8], x = rx + rnd() * 1.5; if (!byName.has(nm)) byName.set(nm, []);
-      byName.get(nm)!.push([x, 0, z, ry, 0.85 + rnd() * 0.3]); this.col.addBox({ minX: x - 6.5, maxX: x + 6.5, minZ: z - 10, maxZ: z + 10, h: 12 } as any);
-    }
-    byName.forEach((pl, nm) => { const g = instProp(nm, 11, pl); if (g) this.scene.add(g); });
+
   }
 
   // ---------- Karşı kıyı gökdelen silueti (ulaşılamaz arka plan; sis dışı, hafif mavi hava perspektifi) ----------

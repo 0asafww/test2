@@ -99,6 +99,7 @@ import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, type SaveData, type SlotInfo } from './save';
 import { Ledger } from './economy';
 import { NEIGHBOURS, whereAt } from './npcdata';
+import { COASTAL_HILLS, COASTAL_ROAD_SAMPLES } from './coastaldistrict';
 const SAVE_KEY = 'neoncoast_save_v2', GFX_KEY = 'neoncoast_gfx_v1';
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
@@ -937,7 +938,7 @@ export class Game {
       this.hour += dt / 400; this.hourT += dt;
       if (this.hourT > 0.3) { this.hourT = 0; this.world.setHour(this.hour); this.world.updateEnv(); }
       for (const c of this.cars) stepCar(this, c, dt);
-      for (const p of this.peds) stepPed(this, p, dt);
+      for (const p of [...this.peds]) stepPed(this, p, dt);
     }
     if (!this.paused) {
       this.fx.update(dt * this.slow); this.tracers.update(dt);
@@ -953,7 +954,7 @@ export class Game {
     this.grade.uniforms.hurt.value = this.hurt;
     this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
     this.bloom.strength = 0.26 + this.world.night * 0.2;
-    { const f = this.scene.fog as THREE.Fog; if (this.interior?.inside || this.cafe?.inside || this.venues?.inside) { f.near = 900; f.far = 5000; } else { f.near = 60; } }
+    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); } if (inside) { f.near = 900; f.far = 5000; } else { f.near = 60; } }
     this.composer.render();
     this.hudT += dt;
     if (this.hudT > 0.09) { this.hudT = 0; this.emitHud(); }
@@ -962,6 +963,7 @@ export class Game {
     if (this.mode === 'playing' && this.mmT > 0.12) { this.mmT = 0; this.drawMinimap(); }
   }
   private mmT = 0;
+  private wasInside = false;
   private resizeT = 0;
   clockT = 0;
 
@@ -1051,7 +1053,8 @@ export class Game {
     for (let i = 0; i < this.cars.length; i++) for (let j = i + 1; j < this.cars.length; j++) carVsCar(this, this.cars[i], this.cars[j]);
     this.carInteractions(dt);
     this.carSolids();
-    for (const p of this.peds) stepPed(this, p, dt);
+    // kopya: NPC rutini (peds.ts) bir pedi listeden çıkarabilir; canlı diziyi değiştirmek sıradakini atlatırdı
+    for (const p of [...this.peds]) stepPed(this, p, dt);
     this.updateProps(dt);
     this.updatePickups(dt);
     this.updateRockets(dt);
@@ -1476,10 +1479,9 @@ export class Game {
     sun.castShadow = g.shadows > 0;
     const ms = g.shadows >= 3 ? 4096 : g.shadows === 2 ? 2048 : 1024;
     if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
-    (this.scene.fog as THREE.Fog).far = g.dist;
-    // Bina/yol görünürlüğü sisin içinde bitmeli: önce 190–340 m'de kesiliyordu,
-    // ağaçlar kalıp evler yok oluyordu (belirgin pop-in). Artık sis mesafesine yakın.
-    { const far = Math.max(300, g.dist * 0.92) * this.viewK; this.world.viewFar = far; this.world.viewNear = far * 0.45; }
+    // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·1.12) sis bitiminden önce kalmalı.
+    // Aksi halde adaptif kalite viewK'yı düşürdüğünde binalar sisin dışında aniden kaybolur.
+    { const far = Math.max(300, g.dist * 0.92) * this.viewK; this.world.viewFar = far; this.world.viewNear = far * 0.45; (this.scene.fog as THREE.Fog).far = Math.min(g.dist, far * 1.12); }
     const cf = Math.max(g.dist * 1.15, 700);
     if (this.camera.far !== cf) { this.camera.far = cf; this.camera.updateProjectionMatrix(); }
     this.hud.gfx = { preset: g.preset, auto: g.auto, scale: Math.round(g.scale * 100) / 100, shadows: g.shadows, bloom: g.bloom };
@@ -2583,8 +2585,18 @@ export class Game {
     g.fillStyle = '#a8d8f0'; rr(ISLAND.minX - 18, ISLAND.minZ - 18, ISLAND.maxX - ISLAND.minX + 36, ISLAND.maxZ - ISLAND.minZ + 36, 40); g.fill();
     g.fillStyle = '#f1e6c3'; rr(ISLAND.minX, ISLAND.minZ, ISLAND.maxX - ISLAND.minX, ISLAND.maxZ - ISLAND.minZ, 30); g.fill();
     g.strokeStyle = '#d9c892'; g.lineWidth = 2 * R; g.stroke();
-    // kara
+    // kara ve doğudaki Coastal Heights sırtı
     g.fillStyle = '#e4e1d4'; rr(-CITY_HALF - 40, -CITY_HALF - 40, CITY_HALF * 2 + 80, CITY_HALF * 2 + 80, 14); g.fill();
+    g.fillStyle = '#d8d8c5'; g.beginPath();
+    g.moveTo(X(322), Z(-193)); g.quadraticCurveTo(X(350), Z(-235), X(398), Z(-226));
+    g.quadraticCurveTo(X(475), Z(-232), X(521), Z(-186)); g.quadraticCurveTo(X(540), Z(-122), X(518), Z(-48));
+    g.quadraticCurveTo(X(541), Z(48), X(516), Z(169)); g.quadraticCurveTo(X(490), Z(228), X(420), Z(218));
+    g.quadraticCurveTo(X(352), Z(231), X(322), Z(188)); g.closePath(); g.fill();
+    g.strokeStyle = '#c0c1ad'; g.lineWidth = 2 * s; g.stroke();
+    for (const hill of COASTAL_HILLS) {
+      g.strokeStyle = '#a7b293'; g.lineWidth = 1.2 * s;
+      for (const f of [0.42, 0.68, 0.9]) { g.beginPath(); g.arc(X(hill.x), Z(hill.z), hill.radius * f * s, 0, Math.PI * 2); g.stroke(); }
+    }
     // bloklar
     for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
       const bx = (i - 3.5) * P, bz = (j - 3.5) * P, w = P - 18;
@@ -2608,6 +2620,17 @@ export class Game {
     // ana arterler: sarı-turuncu çizgi (merkez eksenler)
     g.strokeStyle = '#f6c667'; g.lineWidth = 3 * s;
     for (const cc of [roadC(NB / 2), roadC(2), roadC(6)]) { g.beginPath(); g.moveTo(X(cc), Z(-len)); g.lineTo(X(cc), Z(len)); g.stroke(); g.beginPath(); g.moveTo(X(-len), Z(cc)); g.lineTo(X(len), Z(cc)); g.stroke(); }
+    // Coastal Heights'in kıvrımlı switchback yolları
+    for (const [color, width] of [['#aaa99e', 10.5], ['#4b5154', 7.4]] as const) {
+      g.strokeStyle = color; g.lineWidth = width * s; g.lineCap = 'round'; g.lineJoin = 'round';
+      for (const road of COASTAL_ROAD_SAMPLES) {
+        g.beginPath(); road.points.forEach((p, i) => i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z))); g.stroke();
+      }
+    }
+    g.strokeStyle = '#e9c96c'; g.lineWidth = 1.5 * s; g.setLineDash([3 * s, 3 * s]);
+    for (const road of COASTAL_ROAD_SAMPLES) { g.beginPath(); road.points.forEach((p, i) => i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z))); g.stroke(); }
+    g.setLineDash([]); g.fillStyle = '#4c6455'; g.font = `bold ${10 * s}px Rajdhani, sans-serif`; g.textAlign = 'center';
+    g.fillText('COASTAL HEIGHTS', X(431), Z(-204));
     // sahil yürüyüşü + iskele
     g.fillStyle = '#c9a477'; g.fillRect(X(-346), Z(-330), 14 * s, 660 * s); g.fillRect(X(-486), Z(-103), 60 * s, 7 * s);
     g.fillStyle = '#d9c892'; g.fillRect(X(-486), Z(-103), 60 * s, 7 * s);

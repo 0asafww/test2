@@ -60,7 +60,8 @@ export class Weather {
     (this.snowPlane.material as THREE.MeshBasicMaterial).opacity = 0.62 * this.k;
     if (this.k < 0.01) { this.lines.visible = false; this.flakes.visible = false; return; }
     if (!indoor) {
-      fog.far = this.baseFar * (1 - (snow ? 0.5 : 0.65) * this.k);
+      // Hava sisi kalite mesafesinin altına çeker; ön ayar (g.gfx.dist) tavan olarak kalır.
+      fog.far = Math.min(g.gfx.dist, this.baseFar) * (1 - (snow ? 0.5 : 0.65) * this.k);
       fog.near = Math.min(fog.near, 30);
       fog.color.lerp(this.fogCol.setHex(snow ? 0x93a3b5 : 0x5b6572), 0.6 * this.k);
     }
