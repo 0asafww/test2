@@ -13,27 +13,33 @@ export default function App() {
   const gameRef = useRef<Game | null>(null);
   const [hud, setHud] = useState<HudState | null>(null);
   const [error, setError] = useState('');
+  const [loadPct, setLoadPct] = useState(0);
 
   useEffect(() => {
     let game: Game | null = null;
     let dead = false;
+    let wd = 0;
     const t = setTimeout(async () => {
       try {
-        if (!canvasRef.current) return;
-        await loadGlbAssets();
+        if (!canvasRef.current) { setError('Canvas bulunamadı.'); return; }
+        await loadGlbAssets((d, total) => { if (!dead) setLoadPct(total ? Math.round((d / total) * 100) : 0); });
         if (dead) return;
         game = new Game(canvasRef.current, () => miniRef.current, setHud);
         gameRef.current = game;
         (window as unknown as { __game?: Game }).__game = game;
         game.start();
+        clearTimeout(wd);
       } catch (e) {
         console.error(e);
-        setError(String((e as Error)?.message || e));
+        if (!dead) setError(String((e as Error)?.message || e));
       }
     }, 60);
+    // Bekçi: açılış takılırsa sonsuz karanlık ekran yerine bilgi + yeniden dene göster.
+    wd = window.setTimeout(() => { if (!dead) setError((p) => p || 'Açılış zaman aşımına uğradı (model indirme takılmış olabilir).'); }, 90000);
     return () => {
       dead = true;
       clearTimeout(t);
+      clearTimeout(wd);
       game?.dispose();
       gameRef.current = null;
     };
@@ -63,8 +69,16 @@ export default function App() {
         <>
           <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#0a0418] text-white">
             <div className="animate-pulse text-6xl tracking-[0.3em]" style={{ fontFamily: "'Bebas Neue', Impact, sans-serif" }}>NEON COAST</div>
-            <div className="mt-3 text-sm tracking-[0.4em] text-pink-300">ŞEHİR OLUŞTURULUYOR...</div>
-            {error && <div className="mt-6 max-w-lg text-center text-red-400">WebGL başlatılamadı: {error}</div>}
+            <div className="mt-3 text-sm tracking-[0.4em] text-pink-300">ŞEHİR OLUŞTURULUYOR...{loadPct > 0 && loadPct < 100 ? ` %${loadPct}` : ''}</div>
+            <div className="mt-4 h-2 w-64 overflow-hidden rounded-full bg-white/15">
+              <div className="h-full bg-pink-400 transition-all" style={{ width: `${loadPct}%` }} />
+            </div>
+            {error && (
+              <>
+                <div className="mt-6 max-w-lg text-center text-red-400">Açılış hatası: {error}</div>
+                <button onClick={() => location.reload()} className="mt-4 rounded border border-pink-300/60 bg-pink-500/30 px-5 py-2 text-sm tracking-widest text-white">TEKRAR DENE</button>
+              </>
+            )}
           </div>
         </>
       )}

@@ -32,15 +32,38 @@ export function setShadow(o: THREE.Object3D, on: boolean) {
 }
 
 async function parse(url: string, loader: GLTFLoader): Promise<GLTF> {
-  const buf = await (await fetch(url)).arrayBuffer();
-  return loader.parseAsync(buf, '');
+  // Süre sınırı: tek dosya takılırsa açılış sonsuza dek kilitlenmesin.
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const res = await fetch(url, { signal: ctl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`);
+    const buf = await res.arrayBuffer();
+    return await loader.parseAsync(buf, '');
+  } finally { clearTimeout(to); }
 }
-export async function loadGlbAssets(): Promise<void> {
+export async function loadGlbAssets(onProgress?: (done: number, total: number) => void): Promise<void> {
   if (PACK) return;
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
-  const [city, cityLod] = await Promise.all([parse(cityUrl, loader), parse(cityLodUrl, loader)]);
+  const total = 2 + Object.keys(Q_URLS).length;
+  let done = 0; const tick = () => { done++; onProgress?.(done, total); };
+  // Şehir paketi kritik: bir kez yeniden dene (geçici ağ hatası açılışı çökertmesin).
+  let pair: [GLTF, GLTF];
+  try { pair = await Promise.all([parse(cityUrl, loader), parse(cityLodUrl, loader)]); }
+  catch { pair = await Promise.all([parse(cityUrl, loader), parse(cityLodUrl, loader)]); }
+  const [city, cityLod] = pair; tick(); tick();
   const q: Record<string, GLTF> = {};
-  await Promise.all(Object.entries(Q_URLS).map(async ([path, url]) => { const nm = path.split('/').pop()!.replace('.glb', ''); q[nm] = await parse(url, loader); }));
+  // ~90 dosyayı aynı anda indirmek/ayrıştırmak telefonda bellek patlaması yapar:
+  // 4'erli gruplar hâlinde yükle; tek dosya bozuksa onu atla, açılış devam etsin.
+  const entries = Object.entries(Q_URLS);
+  for (let i = 0; i < entries.length; i += 4) {
+    await Promise.all(entries.slice(i, i + 4).map(async ([path, url]) => {
+      const nm = path.split('/').pop()!.replace('.glb', '');
+      try { q[nm] = await parse(url, loader); }
+      catch (e) { console.warn('Model yüklenemedi, atlanıyor:', nm, e); }
+      finally { tick(); }
+    }));
+  }
   for (const g of Object.values(q)) g.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; if (!(m as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh) m.frustumCulled = true; } });
   // doku kalitesi: piksel (Nearest) örneklemeyi kaldır; mipmap + anisotropi
   const seen = new Set<THREE.Texture>();

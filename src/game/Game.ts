@@ -121,6 +121,10 @@ export class Game {
   scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera;
   composer: EffectComposer;
+  /** Post-process yolu kapatılırsa oyun doğrudan çizilir (telefon/iOS'ta siyah ekran + kasma burada doğuyordu). */
+  composerOk = true;
+  private frameErr = 0;
+  private lastErrHud = 0;
   bloom: UnrealBloomPass;
   grade: ShaderPass;
   col = new Colliders();
@@ -418,7 +422,8 @@ export class Game {
     this.camera.position.set(-340, 4, 10);
     this.scene.add(this.camera);
 
-    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: 4 });
+    // Telefonda MSAA'lı HalfFloat hedefi iOS'ta eksik framebuffer → siyah ekran olabiliyor; dokunmatikte MSAA yok.
+    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: this.isTouch ? 0 : 4 });
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
@@ -428,6 +433,9 @@ export class Game {
     this.composer.addPass(new OutputPass());
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
+    // Post-process yalnız masaüstünde ve HalfFloat render hedefi destekleniyorsa açık.
+    // Telefonda (iOS/touch) doğrudan çizim: hem siyah ekran riski yok hem kare daha ucuz.
+    { const gl = this.renderer.getContext(); const halfFloat = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'); this.composerOk = !this.isTouch && !!halfFloat; }
 
     this.world = new World(this.scene, this.renderer, this.col);
     this.incidents = new IncidentManager(this);
@@ -503,10 +511,21 @@ export class Game {
       if (this.disposed) return;
       this.raf = requestAnimationFrame(loop);
       const now = t / 1000;
-      this.perf.tick(now - this.last);
       const dt = Math.min(0.05, Math.max(0.0001, now - this.last));
       this.last = now;
-      if (!this.ctxLost) this.frame(dt);
+      try {
+        this.perf.tick(dt);
+        if (!this.ctxLost) this.frame(dt);
+        this.frameErr = 0;
+      } catch (e) {
+        // Kare hatası döngüyü ve açılış perdesini kilitlemesin (siyah ekranda takılma buydu).
+        this.frameErr++;
+        if (this.frameErr <= 3) console.error('[frame]', e);
+        this.introT = Math.max(0, this.introT - dt);
+        if (this.composerOk && this.frameErr >= 3) { this.composerOk = false; this.frameErr = 0; try { this.toast('Grafik sade moda alındı'); } catch { /* */ } }
+        const nowMs = performance.now();
+        if (nowMs - this.lastErrHud > 1000) { this.lastErrHud = nowMs; try { this.emitHud(true); } catch { /* */ } }
+      }
     };
     this.raf = requestAnimationFrame(loop);
   }
@@ -617,10 +636,19 @@ export class Game {
   // ---------------------------------------------------------------- girdi
   private bindInput() {
     this.on(window, 'resize', () => {
-      // Dönüş/yeniden boyutlandırma: yalnız değişen boyutta, debounce ile (her olay kare başına değil).
+      // Dönüş/boyut değişimi: kamera en-boyu ucuzdur, hemen güncelle (görüntü ezilmesin).
+      // Ağır iş (render hedefi) 350 ms ertelenir; dönüş olayları üst üste binerken
+      // art arda yeniden kurma telefonda/PC'de bağlamı düşürüp oyunu çökertiyordu.
+      try { const a = window.innerWidth / Math.max(1, window.innerHeight); if (Math.abs(a - this.camera.aspect) > 0.001) { this.camera.aspect = a; this.camera.updateProjectionMatrix(); } } catch { /* */ }
       if (this.resizeT) clearTimeout(this.resizeT);
-      this.resizeT = window.setTimeout(() => { this.resizeT = 0; this.applyGfx(); this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix(); }, 120);
+      this.resizeT = window.setTimeout(() => {
+        this.resizeT = 0;
+        try { this.applyGfx(); }
+        catch (e) { console.warn('[gfx] boyutlandırma hatası, sade mod', e); this.composerOk = false; try { this.renderer.setSize(window.innerWidth, window.innerHeight, false); } catch { /* */ } }
+      }, 350);
     });
+    // iOS'ta döndürmede resize gecikebilir; orientationchange aynı yolu tetikler.
+    this.on(window, 'orientationchange', () => { window.dispatchEvent(new Event('resize')); });
     this.on(window, 'blur', () => { this.keys.clear(); this.mouse.clear(); });
     this.on(window, 'keydown', (e: KeyboardEvent) => {
       if (e.code === 'F3') { this.perfOn = !this.perfOn; e.preventDefault(); return; }
@@ -919,13 +947,14 @@ export class Game {
 
   // ---------------------------------------------------------------- ana döngü
   private frame(dt: number) {
+    // Açılış perdesi her şeyden önce azalır: karede hata olsa bile siyah perde kalıcı olamaz.
+    this.introT = Math.max(0, this.introT - dt);
     this.renderer.info.reset();
     // gölge haritası her 3. karede bir güncellenir (çağrı/üçgen üçte bire iner)
     this.shadowFrame = (this.shadowFrame + 1) % 3;
     if (this.shadowFrame === 0) this.renderer.shadowMap.needsUpdate = true;
     this.perfTick(dt);
     this.clockT += dt;
-    this.introT = Math.max(0, this.introT - dt);
     if (this.mode === 'playing' && !this.paused) {
       this.acc += dt * this.slow;
       let n = 0;
@@ -955,7 +984,11 @@ export class Game {
     this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
     this.bloom.strength = 0.26 + this.world.night * 0.2;
     { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); } if (inside) { f.near = 900; f.far = 5000; } else { f.near = 60; } }
-    this.composer.render();
+    try {
+      if (this.composerOk) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+    } catch (e) {
+      if (this.composerOk) { this.composerOk = false; this.renderer.render(this.scene, this.camera); } else throw e;
+    }
     this.hudT += dt;
     if (this.hudT > 0.09) { this.hudT = 0; this.emitHud(); }
     this.updateGps(dt);
@@ -1471,9 +1504,14 @@ export class Game {
     if (pr !== this.lastPr || w !== this.lastW || h !== this.lastH) {
       this.lastPr = pr; this.lastW = w; this.lastH = h;
       this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false);
-      this.composer.setPixelRatio(pr); this.composer.setSize(w, h);
+      // Post-process kapalıysa (telefon/iOS) hedefleri HİÇ yeniden kurma: dönüşte
+      // HalfFloat/MSAA hedeflerini söküp takmak iOS'ta GPU bağlamını öldürüyordu (çökme).
+      if (this.composerOk) {
+        try { this.composer.setPixelRatio(pr); this.composer.setSize(w, h); }
+        catch (e) { console.warn('[gfx] composer boyutlandıramadı, sade moda geçildi', e); this.composerOk = false; }
+      }
     }
-    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) if (rt.samples !== g.msaa) { rt.samples = g.msaa; rt.dispose(); }
+    if (this.composerOk) for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) if (rt.samples !== g.msaa) { try { rt.samples = g.msaa; rt.dispose(); } catch { this.composerOk = false; break; } }
     this.bloom.enabled = g.bloom;
     const sun = this.world.sun;
     sun.castShadow = g.shadows > 0;
@@ -2541,7 +2579,7 @@ export class Game {
     h.clock = this.clock();
     h.subtitle = this.subtitle;
     h.cine = this.dialog.active && this.dialog.blocking && this.mode === 'playing';
-    h.intro = this.introT / 1.6;
+    h.intro = Math.min(1, Math.max(0, this.introT / 1.6));
     h.banner = this.banner ? { title: this.banner.title, sub: this.banner.sub, kind: this.banner.kind } : null;
     h.toasts = this.toasts.map((t) => ({ id: t.id, text: t.text }));
     h.area = this.lastArea; h.areaKey = this.areaKey;
