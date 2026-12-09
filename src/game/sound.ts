@@ -522,18 +522,7 @@ export class SoundEngine {
     this.crowdGain.gain.setTargetAtTime(clamp01((o.nearPeds ?? 4) / 12) * 0.055, t, 0.6);
     this.windGain.gain.setTargetAtTime(0.01 + o.speed * 0.0025 + o.water * 0.03, t, 0.3);
     this.cricketGain.gain.setTargetAtTime(o.night * 0.015 * (1 - o.speed / 40), t, 0.6);
-    this.birdT -= dt;
-    if (this.birdT < 0) {
-      this.birdT = 3 + Math.random() * 7;
-      if (o.night < 0.5 && o.water > 0.1) {
-        const f = 1400 + Math.random() * 500;
-        this.tone(this.ambLP, { type: 'sine', f0: f, f1: f * 1.5, dur: 0.15, vol: 0.05 * o.water, rev: 0.3 });
-        this.tone(this.ambLP, { type: 'sine', f0: f * 1.4, f1: f * 0.9, dur: 0.3, vol: 0.05 * o.water, delay: 0.17, rev: 0.3 });
-      } else if (o.night < 0.5) {
-        const f = 2800 + Math.random() * 1200;
-        for (let i = 0; i < 3; i++) this.tone(this.ambLP, { type: 'sine', f0: f, f1: f * 1.2, dur: 0.07, vol: 0.025, delay: i * 0.09 });
-      }
-    }
+    // Kuş/martı tek-atım sesleri Ambience (cooldown'lu) tarafından çalınır; burada ikinci bir zamanlayıcı yok.
     this.debugTick(dt);
   }
 
