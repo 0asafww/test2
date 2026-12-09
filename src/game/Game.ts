@@ -4,11 +4,11 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { AudioEngine, STATIONS } from './audio';
+import { AudioEngine } from './audio';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
   Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, lightState, shoreDist,
-  roadC, sideX, ISLAND, CITY_HALF, P, NB, VENUES, INT, CAFE, WATER_Y, waterDepth, mulberry32, lineBlocked,
+  roadC, sideX, ISLAND, CITY_HALF, P, WATER_Y, waterDepth, mulberry32, lineBlocked,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
@@ -27,8 +27,8 @@ import type { Car, Ped, Pickup, Rocket, HudState, ShopState, ShopItem } from './
 // Game sınıfı artık çekirdek; ayrıntılar bu dosyalarda, metotlar ince sarmalayıcılar.
 import { WEAPONS, OUTFITS, clock as hudClock, toast as hudToast, setBanner as hudSetBanner, makeHud as hudMakeHud, emitHud as hudEmit } from './hudstate';
 import { loadGfx as gfxLoadGfx, setPreset as gfxSetPreset, setGfx as gfxSetGfx, saveGfx as gfxSaveGfx, applyGfx as gfxApplyGfx, perfTick as gfxPerfTick, GFX_PRESETS, type Gfx, type QualityPreset } from './gfx';
-import { cellOf as mmCellOf, isDisc as mmIsDisc, loadDisc as mmLoadDisc, updateDisc as mmUpdateDisc, spotCat as mmSpotCat, mapToggleFilter as mmMapToggleFilter, mapAddPin as mmMapAddPin, toggleMap as mmToggleMap, mapCenterOnMission as mmMapCenterOnMission, mapCenterOnPlayer as mmMapCenterOnPlayer, mapPan as mmMapPan, mapZoom as mmMapZoom, mapTap as mmMapTap, clearWaypoint as mmClearWaypoint, setWaypoint as mmSetWaypoint, peopleNearby as mmPeopleNearby, placesNearby as mmPlacesNearby, gpsTarget as mmGpsTarget, drawRoute as mmDrawRoute, pin as mmPin, drawFullMap as mmDrawFullMap, buildMapCanvas as mmBuildMapCanvas, toMini as mmToMini, updateGps as mmUpdateGps, drawRoomMap as mmDrawRoomMap, drawMinimap as mmDrawMinimap, updateBeams as mmUpdateBeams } from './minimap';
-import { rebuildRemap as inRebuildRemap, setBind as inSetBind, resetBinds as inResetBinds, setOpt as inSetOpt, saveOpts as inSaveOpts, loadOpts as inLoadOpts, rm as inRm, touchLook as inTouchLook, touchFire as inTouchFire, touchAim as inTouchAim, skipDialog as inSkipDialog, audioResume as inAudioResume, hornOff as inHornOff, hudMode as inHudMode, isInCar as inIsInCar, nextWeapon as inNextWeapon, handleKeyDown as inHandleKeyDown, bindInput as inBindInput } from './input';
+import { isDisc as mmIsDisc, loadDisc as mmLoadDisc, updateDisc as mmUpdateDisc, spotCat as mmSpotCat, mapToggleFilter as mmMapToggleFilter, mapAddPin as mmMapAddPin, toggleMap as mmToggleMap, mapCenterOnMission as mmMapCenterOnMission, mapCenterOnPlayer as mmMapCenterOnPlayer, mapPan as mmMapPan, mapZoom as mmMapZoom, mapTap as mmMapTap, clearWaypoint as mmClearWaypoint, setWaypoint as mmSetWaypoint, peopleNearby as mmPeopleNearby, placesNearby as mmPlacesNearby, gpsTarget as mmGpsTarget, drawRoute as mmDrawRoute, pin as mmPin, drawFullMap as mmDrawFullMap, buildMapCanvas as mmBuildMapCanvas, toMini as mmToMini, updateGps as mmUpdateGps, drawRoomMap as mmDrawRoomMap, drawMinimap as mmDrawMinimap, updateBeams as mmUpdateBeams } from './minimap';
+import { setBind as inSetBind, resetBinds as inResetBinds, setOpt as inSetOpt, loadOpts as inLoadOpts, rm as inRm, touchLook as inTouchLook, touchFire as inTouchFire, touchAim as inTouchAim, skipDialog as inSkipDialog, audioResume as inAudioResume, hornOff as inHornOff, hudMode as inHudMode, isInCar as inIsInCar, nextWeapon as inNextWeapon, handleKeyDown as inHandleKeyDown, bindInput as inBindInput } from './input';
 export { WEAPONS, GFX_PRESETS, type Gfx, type QualityPreset };
 
 const GradeShader = {
@@ -79,8 +79,6 @@ import { Cafe } from './cafe';
 import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, type SaveData, type SlotInfo } from './save';
 import { Ledger } from './economy';
-import { NEIGHBOURS, whereAt } from './npcdata';
-import { COASTAL_HILLS, COASTAL_ROAD_SAMPLES } from './coastaldistrict';
 export const SAVE_KEY = 'neoncoast_save_v2', GFX_KEY = 'neoncoast_gfx_v1';
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
@@ -223,18 +221,15 @@ export class Game {
   captureBind: ((code: string) => void) | null = null;
   opts = { autoGas: false, assist: true, tilt: false, dayRate: 1, shake: true, sens: 1 };
   touchSteer: number | null = null; touchGas = false; touchBrake = false; tiltV = 0;
-  private rebuildRemap() { inRebuildRemap(this); }
   setBind(action: string, code: string) { inSetBind(this, action, code); }
   resetBinds() { inResetBinds(this); }
   setOpt<K extends keyof Game['opts']>(k: K, v: Game['opts'][K]) { inSetOpt(this, k, v as never); }
-  private saveOpts() { inSaveOpts(this); }
   private loadOpts() { inLoadOpts(this); }
   rm(code: string) { return inRm(this, code); }
   mapView = { x: 0, z: 0, z0: 1.2 };
   mapFilter: Record<string, boolean> = { service: true, mission: true, fun: true, pins: true };
   pins: [number, number][] = [];
   disc = new Set<number>(); discT = 0; discSaveT = 0;
-  private cellOf(x: number, z: number) { return mmCellOf(this, x, z); }
   private isDisc(x: number, z: number) { return mmIsDisc(this, x, z); }
   private loadDisc() { mmLoadDisc(this); }
   private updateDisc(dt: number) { mmUpdateDisc(this, dt); }

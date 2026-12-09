@@ -249,6 +249,7 @@ export class World {
     this.buildTrafficLights();
     this.buildRiver();
     this.buildSuburbHouses();
+    this.buildNewDistrict();
     buildCoastalDistrict(this.scene, this.col, this.rnd, this.lampMat);
     this.buildLitter();
     this.buildBeach();
@@ -784,6 +785,30 @@ export class World {
       });
       im.castShadow = true; im.receiveShadow = true; im.computeBoundingSphere(); this.scene.add(im);
     }
+  }
+
+  /** Yeni mahalle (Polyfork, CC BY 4.0): güneyde tuğla apartmanlar, karşı kıyıda ofis kuleleri,
+   *  sahil bulvarında park hâlinde motosikletler ve güneyde yedek motor. */
+  private buildNewDistrict() {
+    if (!glbReady()) return;
+    const ten: [number, number, number, number, number][] = [];
+    const tenC: [number, number, number, number, number][] = [];
+    for (let i = 0; i < 6; i++) {
+      const x = -270 + i * 56, z = 352;
+      (i % 2 ? tenC : ten).push([x, groundHeight(x, z), z, 0, 1]);
+      this.col.addBox({ minX: x - 5, maxX: x + 5, minZ: z - 5, maxZ: z + 5, h: 17 });
+    }
+    const gt = instProp('k_Tenement', 17.5, ten, true); if (gt) this.scene.add(gt);
+    const gc = instProp('k_TenementCorner', 17.5, tenC, true); if (gc) this.scene.add(gc);
+    const towers: [number, number, number, number, number][] = [];
+    for (let i = 0; i < 5; i++) towers.push([-548 - (i % 2) * 30, -0.5, -280 + i * 135, i * 0.7, 1]);
+    const tw = instProp('k_OfficeTower', 42, towers, false); if (tw) this.scene.add(tw);
+    const motos: [number, number, number, number, number][] = [[-344, 0, -130, 0.2, 1], [-344, 0, -46, -0.15, 1], [-344, 0, 58, 0.1, 1], [-344, 0, 142, -0.2, 1]];
+    const mp = instProp('c_Motorcycle', 1.15, motos.map(([x, , z, r, s]) => [x, groundHeight(x, z), z, r, s] as [number, number, number, number, number]), true);
+    if (mp) this.scene.add(mp);
+    const eng = instProp('k_EngineSpare', 1.5, [[-252, groundHeight(-252, 334), 334, 0.5, 1]], true);
+    if (eng) this.scene.add(eng);
+    this.col.addBox({ minX: -254, maxX: -250, minZ: 332, maxZ: 336, h: 1.6 });
   }
 
   private litterAll: [number, number, number, number, number][] = [];

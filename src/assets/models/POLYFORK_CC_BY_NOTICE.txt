@@ -1,0 +1,17 @@
+Polyfork modelleri — CC BY 4.0 (mesh dosyaları)
+Kaynak: https://polyfork.dev (katalog: github.com/lucas-martinic/polyfork-catalog)
+Lisans: mesh dosyaları CC BY 4.0 — paylaşım/yeniden dağıtımda bu kredi korunur.
+
+Kullanılan dosyalar:
+- c_GT3.glb (GT3 Gymkhana Car)
+- c_Wedge.glb (Wedge coupe 80s)
+- c_BoxySedan.glb (Boxy sedan 70s)
+- c_TownCar.glb (Town Car)
+- c_Motorcycle.glb (Touring Motorcycle)
+- k_EngineSpare.glb (Spare Engine on Transport Stand)
+- k_Tenement.glb (Brick Tenement)
+- k_TenementCorner.glb (Corner Tenement)
+- k_OfficeTower.glb (Office Tower)
+- f_SofaP.glb (Sofa, Open Plan kit)
+- f_KitchenIslandP.glb (Kitchen island, Open Plan kit)
+- f_BedP.glb (Bed, Open Plan kit)

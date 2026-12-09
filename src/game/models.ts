@@ -157,7 +157,7 @@ function makeMoto(color: number): CarModel {
 
 export function makeCar(type: CarType, color: number): CarModel {
   if (type === 'boat') return makeBoat(color);
-  if (type === 'moto') return makeMoto(color);
+  if (type === 'moto') { if (qCarFactory) { const f = qCarFactory('moto', color); if (f) return f; } return makeMoto(color); }
   if (qCarFactory) { const f = qCarFactory(type, color); if (f) return f; }
   const spec = CAR_SPECS[type];
   const group = new THREE.Group();
