@@ -63,7 +63,6 @@ export class SoundEngine {
   private sirenGain!: GainNode;
   private sirenPan!: PannerNode;
   private hornGain!: GainNode;
-  private birdT = 3;
   private rainVoice: { stop(f?: number): void } | undefined;
   private traffic: { osc: OscillatorNode; lp: BiquadFilterNode; g: GainNode; pan: PannerNode }[] = [];
 
