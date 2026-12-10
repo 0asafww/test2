@@ -535,6 +535,9 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   // mesafe LOD: 150 m ötede hiç çizilmez, 40 m ötede gölge atmaz (gölge geçişi üçte bire iner)
   const cdx = p.x - g.camera.position.x, cdz = p.z - g.camera.position.z;
   const cd2 = cdx * cdx + cdz * cdz;
+  // Çömelme: siperdeyken modeli alçalt (basit crouch hissi).
+  const crouch = p.state === 'cover' ? 0.72 : 1;
+  p.model.group.scale.y = (p.model.group.scale.y || 1) + (crouch - (p.model.group.scale.y || 1)) * Math.min(1, dt * 6);
   p.model.group.visible = cd2 < 22500;
   setShadow(p.model.group, cd2 < 1600);
 }

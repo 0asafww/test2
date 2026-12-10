@@ -745,6 +745,8 @@ export class Game {
     // plaj yaşamı
     for (let i = 0; i < 8; i++) { const z = -250 + rnd() * 330 + (rnd() < 0.5 ? 0 : 0); this.spawnPed('sunbather', -382 + rnd() * 14, i % 2 ? z : z + 170, { keep: true }); }
     for (let i = 0; i < 6; i++) this.spawnPed('swimmer', -412 + rnd() * 4, -200 + rnd() * 400, { keep: true });
+    // serbest dolaşım çeteleri
+    for (let i = 0; i < 4; i++) this.spawnPed('gang', 60 + i * 4, 40 + (i % 2) * 6, { keep: true, weapon: i % 2 ? 2 : 1 });
   }
   pkgPos: [number, number][] = [];
   private splashT = 0;
