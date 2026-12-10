@@ -1,0 +1,50 @@
+SES DOSYALARI / SOUND FILES
+===========================
+
+Bu klasördeki tüm efektler Mixkit'ten alınmıştır (https://mixkit.co/free-sound-effects/).
+Lisans: Mixkit Free Sound Effects License — ticari ve ticari olmayan projelerde,
+oyun dahil, ücretsiz kullanım. Ses dosyaları tek başına yeniden satılamaz.
+License: Mixkit Free Sound Effects License — free for commercial and non-commercial
+use, including games. The sound files may not be resold on their own.
+https://mixkit.co/license/#sfxFree
+
+Dosyalar 22.05 kHz mono MP3 (64 kbps) olarak kırpılıp dönüştürüldü.
+
+file                | Mixkit kayıt no | kayıt adı
+--------------------+-----------------+------------------------------------
+gun_pistol          | 1662            | Game gun shot
+gun_smg             | 1693            | Shatter shot explosion
+gun_shotgun         | 1700            | Gun explosion with long echo
+gun_rocket          | 2804            | Bomb drop impact
+step_stone          | 1269            | Walking on stones loop
+step_sand           | 1274            | Crunchy road fast walking loop
+step_grass          | 1921            | Walking on grass
+step_wood           | 533             | Footsteps in woods loop
+step_metal          | 2980            | Factory metal hard hit
+step_wet            | 536             | Footsteps in a muddy puddle
+punch               | 2155            | Impact of a strong punch
+body_hit            | 2198            | Strong punches to the body
+door                | 196             | Door hard shut
+car_door            | 1564            | Car door slam
+reload              | 1674            | Revolver chamber spin
+empty_click         | 1660            | Handgun click
+explosion_big       | 1703            | Explosion with rocks debris
+explosion_small     | 1694            | Short explosion
+crash_heavy         | 1616            | Truck crash with explosion
+crash_light         | 1687            | Dramatic metal explosion impact
+splash              | 1180            | Jump into the water
+pickup              | 1993            | Clinking coins
+cash                | 2003            | Coins sound
+horn                | 718             | Car horn
+ui_click            | 1109            | Select click
+bird                | 17              | Little birds singing in the trees
+gull                | 1277            | Hawk call squawk
+loop_siren          | 1641            | Police siren
+loop_engine         | 1553            | ATV engine motor hum
+loop_rain           | 1253            | Light rain loop
+loop_ocean          | 1196            | Sea waves loop
+loop_city           | 2930            | City traffic background ambience
+loop_crowd          | 364             | Big crowd talking loop
+loop_wind           | 2658            | Wind blowing ambience
+loop_crickets       | 1789            | Summer night crickets loop
+loop_skid           | 2958            | Collapsing structure

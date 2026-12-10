@@ -238,7 +238,7 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     if (p.state === 'idle' || p.state === 'patrol' || p.state === 'walk') {
       if (seen && p.hostile && lethal) {
         p.state = 'alert'; p.reactT = rand(0.45, 1.0); p.stateT = 0;
-        bark(g, p, isCop ? 'DUR! Polis!' : p.kind === 'boss' ? 'Kerem... bekliyordum.' : ['Orada biri var!', 'Hey! Sen!', 'Vurun onu!'][Math.floor(Math.random() * 3)]);
+        bark(g, p, isCop ? (g.stars >= 3 ? ['Merkez, takip ediyorum!', 'Takviye gönderin!', 'Şüpheli burada!'][Math.floor(Math.random() * 3)] : 'DUR! Polis!') : p.kind === 'boss' ? 'Kerem... bekliyordum.' : ['Orada biri var!', 'Hey! Sen!', 'Vurun onu!'][Math.floor(Math.random() * 3)]);
         for (const o of g.peds) if (o !== p && o.kind === p.kind && o.hostile && (o.state === 'idle' || o.state === 'patrol') && Math.hypot(o.x - p.x, o.z - p.z) < 26) { o.state = 'alert'; o.reactT = rand(0.7, 1.6); o.lkx = pl.x; o.lkz = pl.z; }
       } else {
         p.stateT -= dt;
@@ -389,6 +389,8 @@ export function stepPed(g: Game, p: Ped, dt: number) {
         if (p.callT <= 0) { p.state = 'walk'; g.reportCrime(p); }
       } else if (p.state === 'chat') {
         p.stateT -= dt; if (p.stateT <= 0) { p.state = 'walk'; p.idleKind = undefined; }
+        // sohbet ederken yakından geçen oyuncuya döner (cansız durmasın)
+        if (dp < 5) faceTarget = Math.atan2(dxp, dzp);
         if (p.idleKind === 'look' && p.lookYaw !== undefined) faceTarget = p.lookYaw + Math.sin(g.time * 0.5 + p.phase) * 0.6;
         // yağmurda: sığınma/koşuşturma hissi → konuşmayı bırak, yürümeye dön
         if (g.weather && g.weather.k > 0.5 && p.stateT > 0.5) p.stateT = 0.5;
@@ -399,7 +401,14 @@ export function stepPed(g: Game, p: Ped, dt: number) {
         if (d < 0.6) {
           if (p.state === 'walk' && Math.random() < 0.16) { p.state = 'chat'; p.stateT = rand(3, 9); const r = Math.random(); p.idleKind = r < 0.35 ? 'phone' : r < 0.6 ? 'look' : r < 0.8 ? 'stretch' : 'talk'; p.lookYaw = p.yaw + (Math.random() < 0.5 ? 1 : -1) * rand(0.6, 2.4); }
           pickPedNext(p);
-        } else { mv.x = dx / d; mv.z = dz / d; mv.s = (p.state === 'flee' ? 5.8 : 1.45 * (g.weather && g.weather.k > 0.5 ? 1.7 : 1)) * p.speedMul; }
+        } else {
+          mv.x = dx / d; mv.z = dz / d;
+          // bazı yayalar koşuya çıkar (hızlı yürüyüş), yağmurda herkes acele eder
+          const jog = p.kind === 'civ' && p.state === 'walk' && p.speedMul > 1.17;
+          mv.s = p.state === 'flee' ? 5.8 : jog ? 3.5 : 1.45 * (g.weather && g.weather.k > 0.5 ? 1.7 : 1) * p.speedMul;
+          // yakın geçerken selamlaşma (seyrek, aynı kişi 3,5 sn arayla)
+          if (p.kind === 'civ' && dp < 6.5 && p.barkT <= 0 && Math.random() < 0.005) bark(g, p, ['Selam!', 'İyi günler.', 'Merhaba.', 'Güzel gün, değil mi?'][Math.floor(Math.random() * 4)]);
+        }
       }
     }
   }
@@ -442,13 +451,23 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   m.armL.rotation.z = 0; m.armR.rotation.z = 0;
   m.guns.forEach((gn) => (gn.visible = false));
   if (swimming || p.kind === 'swimmer') {
-    rigX = 1.3; rigY = 0.0; rigZ = 0;
-    const s2 = Math.sin(p.phase * 4);
-    m.armL.rotation.x = -2.4 + s2 * 0.9; m.armR.rotation.x = -2.4 - s2 * 0.9;
-    m.legL.rotation.x = s2 * 0.4; m.legR.rotation.x = -s2 * 0.4;
+    // Kurbağalama: gövde suya yatık, kollar birlikte açılıp toplanır, bacaklar yavaş çırpar;
+    // gövde hafif yalpalar ve baş su üstünde kalır (eski düz "yürüme" pozu yerine).
+    const ph = p.phase * 2.1, sweep = Math.sin(ph), kick = Math.sin(ph * 2 + 0.8);
+    const stroke = sp > 0.4 ? 1 : 0.55;
+    rigX = 1.22 + Math.sin(ph) * 0.05; rigY = 0; rigZ = Math.sin(ph * 0.5) * 0.1;
+    m.armL.rotation.x = -2.35 + sweep * 0.85 * stroke; m.armR.rotation.x = m.armL.rotation.x;
+    m.armL.rotation.z = -0.5 - sweep * 0.5 * stroke; m.armR.rotation.z = 0.5 + sweep * 0.5 * stroke;
+    m.legL.rotation.x = 0.25 + kick * 0.45 * stroke; m.legR.rotation.x = 0.25 - kick * 0.45 * stroke;
+    m.legL.rotation.z = 0.12; m.legR.rotation.z = -0.12;
+    if (sp > 0.5 && Math.random() < 0.1) g.fx.smokePuff(p.x - Math.sin(p.yaw) * 0.6, WATER_Y + 0.06, p.z - Math.cos(p.yaw) * 0.6, 0, 0.5, 0, 0.35, 0.5, 0xeaf6ff, 0.4);
   } else if (p.state === 'lie') {
-    rigX = -Math.PI / 2; rigY = 0.2; rigZ = -0.25;
-    m.armL.rotation.x = 0.1; m.armR.rotation.x = 0.1; m.legL.rotation.x = 0; m.legR.rotation.x = 0;
+    // Şezlongta uzanma: sırtüstü, bir dirsek başın altında, bacaklar hafif bükük; yavaş nefes.
+    const br = Math.sin(g.time * 1.6 + p.phase) * 0.02;
+    rigX = -Math.PI / 2 * 0.97; rigY = 0.16 + br; rigZ = -0.2;
+    m.armL.rotation.x = -1.15; m.armL.rotation.z = 0.55;
+    m.armR.rotation.x = -0.25 + br; m.armR.rotation.z = -0.28;
+    m.legL.rotation.x = 0.16; m.legR.rotation.x = -0.22; m.legL.rotation.z = 0.1; m.legR.rotation.z = -0.05;
   } else if (p.state === 'surrender') {
     m.armL.rotation.x = -2.9; m.armR.rotation.x = -2.9; m.armL.rotation.z = 0.35; m.armR.rotation.z = -0.35; m.legL.rotation.x = 0; m.legR.rotation.x = 0;
   } else if (p.state === 'cower') {

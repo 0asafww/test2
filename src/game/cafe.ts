@@ -93,6 +93,23 @@ export class Cafe {
     put('f_bookcaseOpen', 2.0, -hx + 0.5, -2, Math.PI / 2); put('f_loungeSofa', 0.85, hx - 1.3, 7.5 - 4, -Math.PI / 2);
     put('f_rugRectangle', 0.03, 0, 2, 0, 0.03); put('f_lampRoundFloor', 1.5, -hx + 0.9, hz - 3); put('f_radio', 0.3, -4.1, -hz + 1.0, Math.PI, 0.95);
     col.addBox({ minX: X - hx, maxX: X - hx + 1.0, minZ: Z - 3.2, maxZ: Z - 0.8, h: 2 });
+    // bar tabureleri, menü panosu, pasta vitrini
+    for (let i = 0; i < 4; i++) put('f_chairModernCushion', 0.85, -3.6 + i * 2.4, -hz + 2.5, Math.PI);
+    {
+      const menuT = canvasTex(256, 384, (c) => {
+        c.fillStyle = '#241a12'; c.fillRect(0, 0, 256, 384);
+        c.fillStyle = '#ffd9a0'; c.font = 'bold 30px Georgia, serif'; c.textAlign = 'center'; c.fillText('MENÜ', 128, 52);
+        c.font = '20px Georgia, serif'; c.fillStyle = '#f2e6d0';
+        ['Kahve   $6', 'Burger  $15', 'Pizza   $20', 'Kek     $8'].forEach((s, i) => c.fillText(s, 128, 120 + i * 46));
+        c.strokeStyle = '#ffd9a0'; c.lineWidth = 4; c.strokeRect(12, 12, 232, 360);
+      }, [1, 1]);
+      const menu = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.65), new THREE.MeshBasicMaterial({ map: menuT, toneMapped: false }));
+      menu.position.set(X - hx + 0.06, 2.05, Z - 0.5); menu.rotation.y = Math.PI / 2; G.add(menu);
+      const caseM = new THREE.MeshStandardMaterial({ color: 0xcfd8de, transparent: true, opacity: 0.28, roughness: 0.08 });
+      const glassCase = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.5, 0.7), caseM);
+      glassCase.position.set(X, 1.24, Z - hz + 2.05); G.add(glassCase);
+      for (let i = 0; i < 3; i++) put(i % 2 ? 'k_cupcake' : 'k_donut', 0.14, -0.8 + i * 0.8, -hz + 2.05, 0, 1.02);
+    }
     // etkileşim
     g.spots.push(
       { id: 'cafe_coffee', x: X - 1.05, z: Z - hz + 2.4, r: 1.3, label: 'Kahve · $6 (+10 can)', color: '#ffd9a0', icon: '☕' },

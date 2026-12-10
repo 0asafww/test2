@@ -8,11 +8,12 @@ import { AudioEngine } from './audio';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
   Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, lightState, shoreDist,
-  roadC, sideX, ISLAND, CITY_HALF, P, WATER_Y, waterDepth, mulberry32, lineBlocked,
+  roadC, sideX, ISLAND, CITY_HALF, P, WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
-import { makeHumanQ, glbReady, setShadow, skinMergeInfo } from './glbmodels';
+import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
+import { Pursuit } from './pursuit';
 import { Particles, Tracers, softTexture } from './fx';
 import { stepCar, carVsCar, rayCar, circlesOf, nearestNode, pickNext } from './vehicles';
 import { stepPed, nearestSide, pickPedNext, civReact, hearGun } from './peds';
@@ -20,15 +21,17 @@ import { buildActivity } from './activities';
 import { IncidentManager } from './incidents';
 import { CityEvents } from './events';
 import { Interior } from './interior';
+import { Romance } from './romance';
+import { BoardwalkLife } from './beachlife';
 import { buildMissions, type Mission } from './missions';
 import type { Car, Ped, Pickup, Rocket, HudState, ShopState, ShopItem } from './types';
 
 // Bölünmüş modüller: HUD durumu, grafik ayarları, harita/minimap ve girdi.
 // Game sınıfı artık çekirdek; ayrıntılar bu dosyalarda, metotlar ince sarmalayıcılar.
 import { WEAPONS, OUTFITS, clock as hudClock, toast as hudToast, setBanner as hudSetBanner, makeHud as hudMakeHud, emitHud as hudEmit } from './hudstate';
-import { loadGfx as gfxLoadGfx, setPreset as gfxSetPreset, setGfx as gfxSetGfx, saveGfx as gfxSaveGfx, applyGfx as gfxApplyGfx, perfTick as gfxPerfTick, GFX_PRESETS, type Gfx, type QualityPreset } from './gfx';
-import { isDisc as mmIsDisc, loadDisc as mmLoadDisc, updateDisc as mmUpdateDisc, spotCat as mmSpotCat, mapToggleFilter as mmMapToggleFilter, mapAddPin as mmMapAddPin, toggleMap as mmToggleMap, mapCenterOnMission as mmMapCenterOnMission, mapCenterOnPlayer as mmMapCenterOnPlayer, mapPan as mmMapPan, mapZoom as mmMapZoom, mapTap as mmMapTap, clearWaypoint as mmClearWaypoint, setWaypoint as mmSetWaypoint, peopleNearby as mmPeopleNearby, placesNearby as mmPlacesNearby, gpsTarget as mmGpsTarget, drawRoute as mmDrawRoute, pin as mmPin, drawFullMap as mmDrawFullMap, buildMapCanvas as mmBuildMapCanvas, toMini as mmToMini, updateGps as mmUpdateGps, drawRoomMap as mmDrawRoomMap, drawMinimap as mmDrawMinimap, updateBeams as mmUpdateBeams } from './minimap';
-import { setBind as inSetBind, resetBinds as inResetBinds, setOpt as inSetOpt, loadOpts as inLoadOpts, rm as inRm, touchLook as inTouchLook, touchFire as inTouchFire, touchAim as inTouchAim, skipDialog as inSkipDialog, audioResume as inAudioResume, hornOff as inHornOff, hudMode as inHudMode, isInCar as inIsInCar, nextWeapon as inNextWeapon, handleKeyDown as inHandleKeyDown, bindInput as inBindInput } from './input';
+import { loadGfx as gfxLoadGfx, setPreset as gfxSetPreset, setGfx as gfxSetGfx, applyGfx as gfxApplyGfx, perfTick as gfxPerfTick, GFX_PRESETS, type Gfx, type QualityPreset } from './gfx';
+import { loadDisc as mmLoadDisc, updateDisc as mmUpdateDisc, mapToggleFilter as mmMapToggleFilter, mapAddPin as mmMapAddPin, toggleMap as mmToggleMap, mapCenterOnMission as mmMapCenterOnMission, mapCenterOnPlayer as mmMapCenterOnPlayer, mapPan as mmMapPan, mapZoom as mmMapZoom, mapTap as mmMapTap, clearWaypoint as mmClearWaypoint, setWaypoint as mmSetWaypoint, peopleNearby as mmPeopleNearby, placesNearby as mmPlacesNearby, drawFullMap as mmDrawFullMap, buildMapCanvas as mmBuildMapCanvas, updateGps as mmUpdateGps, drawMinimap as mmDrawMinimap, updateBeams as mmUpdateBeams } from './minimap';
+import { DEFAULT_BINDS, setBind as inSetBind, resetBinds as inResetBinds, setOpt as inSetOpt, loadOpts as inLoadOpts, rm as inRm, touchLook as inTouchLook, touchFire as inTouchFire, touchAim as inTouchAim, skipDialog as inSkipDialog, audioResume as inAudioResume, hornOff as inHornOff, hudMode as inHudMode, isInCar as inIsInCar, nextWeapon as inNextWeapon, handleKeyDown as inHandleKeyDown, bindInput as inBindInput } from './input';
 export { WEAPONS, GFX_PRESETS, type Gfx, type QualityPreset };
 
 const GradeShader = {
@@ -71,6 +74,7 @@ void SPEAKER;
 import { ROADS } from './roadgraph';
 import { Weather } from './weather';
 import { PerfMeter } from './perf';
+import { probe } from './probe';
 import { unlockAudio as plinkUnlock } from 'plinkfx';
 import { AnimalManager } from './animals';
 import { Ambience } from './ambience';
@@ -161,7 +165,7 @@ export class Game {
     this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · -$40`);
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', auto: true, scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42 };
+  gfx: Gfx = { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -172,8 +176,8 @@ export class Game {
   packagesFound = new Set<number>();
   ownedOutfits = [true, false, false, false, false];
   outfit = 0;
-  perfOn = false; perfT = 0; perfText = ''; ftAcc = 0; ftN = 0; adaptT = 0; goodT = 0;
-  private lastBark = 0; private autoReloadT = 0; private lastWarn = 0;
+  perfOn = false; perfT = 0; perfText = ''; ftAcc = 0; ftN = 0; adaptT = 0; goodT = 0; slowN = 0;
+  private lastBark = 0; private autoReloadT = 0;
   dialog: Dialog = { active: false, lines: [], i: 0, t: 0, blocking: true, blipT: 0 };
   hud: HudState;
   pl: {
@@ -182,10 +186,12 @@ export class Game {
     fireT: number; footT: number; punchT: number; model: ReturnType<typeof makeHuman>;
   };
   get player() { return this.pl; }
-  get frozen() { return this.phoneOpen || this.mapOpen || !!this.interior?.busy || (this.dialog.active && this.dialog.blocking) || this.mode !== 'playing' || this.bustedT > 0 || this.downT > 0; }
+  get frozen() { return this.phoneOpen || this.mapOpen || !!this.interior?.busy || !!this.romance?.busy || (this.dialog.active && this.dialog.blocking) || this.mode !== 'playing' || this.bustedT > 0 || this.downT > 0; }
 
   // kamera
-  camYaw = -Math.PI / 2; camPitch = -0.12; camKick = 0; shake = 0; camMode = 0; mouseIdle = 0;
+  camYaw = -Math.PI / 2; camPitch = -0.12; camKick = 0; shake = 0; camMode = 0; mouseIdle = 0; camRoll = 0;
+  /** Omuz kamerası hangi tarafta (1 = sağ, -1 = sol). C tuşu değiştirir. */
+  camSide = 1;
   private camPos = new THREE.Vector3();
   private worldTarget = new THREE.Vector3();
   introT = 0;
@@ -209,12 +215,13 @@ export class Game {
   cityEvents!: CityEvents;
   interior!: Interior;
   phoneOpen = false;
+  romance: Romance | null = null;
   phoneMsgs: { from: string; text: string; t: string }[] = [{ from: 'Lale', text: 'Hoş geldin. Hazır olunca ara.', t: '18:00' }];
   phoneAddMsg(from: string, text: string) { this.phoneMsgs.unshift({ from, text, t: this.clock() }); if (this.phoneMsgs.length > 30) this.phoneMsgs.pop(); this.toast(`✉ ${from}: ${text.slice(0, 38)}`); }
   // ---------------------------------------------------------------- tam harita + waypoint
   mapOpen = false; waypoint: [number, number] | null = null;
   // ---- Seçenekler / tuş atama / mobil sürüş girdisi
-  static DEFAULT_BINDS: Record<string, string> = { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', interact: 'KeyF', reload: 'KeyR', radio: 'KeyQ', horn: 'KeyH', cam: 'KeyV', timeskip: 'KeyT', mute: 'KeyM', map: 'KeyN' };
+  static DEFAULT_BINDS: Record<string, string> = DEFAULT_BINDS;
   static BIND_LABELS: Record<string, string> = { forward: 'İleri / Gaz', back: 'Geri / Fren', left: 'Sol', right: 'Sağ', sprint: 'Koş', jump: 'Zıpla / El freni', interact: 'Araca bin / Etkileş', reload: 'Şarjör', radio: 'Radyo', horn: 'Korna', cam: 'Araç kamerası', timeskip: 'Zamanı ileri al', mute: 'Sesi kapat', map: 'Harita' };
   binds: Record<string, string> = { ...Game.DEFAULT_BINDS };
   remap: Record<string, string> = {};
@@ -230,10 +237,8 @@ export class Game {
   mapFilter: Record<string, boolean> = { service: true, mission: true, fun: true, pins: true };
   pins: [number, number][] = [];
   disc = new Set<number>(); discT = 0; discSaveT = 0;
-  private isDisc(x: number, z: number) { return mmIsDisc(this, x, z); }
   private loadDisc() { mmLoadDisc(this); }
   private updateDisc(dt: number) { mmUpdateDisc(this, dt); }
-  private spotCat(id: string): string { return mmSpotCat(this, id); }
   mapToggleFilter(k: string) { mmMapToggleFilter(this, k); }
   mapAddPin() { mmMapAddPin(this); }
   gpsSummary: { dist: number; eta: number; wp: boolean } | null = null;
@@ -250,9 +255,6 @@ export class Game {
   peopleNearby() { return mmPeopleNearby(this); }
   /** Telefon "Mekanlar": kapısı olan iş yerleri, mesafeye göre sıralı. */
   placesNearby() { return mmPlacesNearby(this); }
-  private gpsTarget(): [number, number] | null { return mmGpsTarget(this); }
-  private drawRoute(g: CanvasRenderingContext2D, pts: [number, number][], tr: (x: number, z: number) => [number, number], w: number) { mmDrawRoute(this, g, pts, tr, w); }
-  private pin(g: CanvasRenderingContext2D, x: number, y: number, col: string, r: number) { mmPin(this, g, x, y, col, r); }
   drawFullMap(c: HTMLCanvasElement) { mmDrawFullMap(this, c); }
   togglePhone(open = !this.phoneOpen) {
     if (this.mode !== 'playing' || this.paused || this.shop || this.pl.dead) return;
@@ -269,8 +271,10 @@ export class Game {
   private spawnT = 0; private pedSpawnT = 0; private copSpawnT = 0; unseenT = 0;
   private respawnT = 0; private slow = 1;
   private lastCrash = 0;
-  private shadowFrame = 0;
+  private shadowT = 0;
   private shadowCullT = 0;
+  /** NPC listesinin kopyası için kalıcı tampon: her karede yeni dizi → GC takılması. */
+  private pedScratch: Ped[] = [];
   private tlPrev = '';
   updAcc = 0; updN = 0; updWin: number[] = [];
   updP95 = 0;
@@ -330,16 +334,18 @@ export class Game {
     this.fires = new FireManager(this);
     this.weather = new Weather(this);
     this.animals = new AnimalManager(this);
+    this.beachLife = new BoardwalkLife(this.scene);
     this.ambience = new Ambience(this);
     this.fx = new Particles(this.scene);
     this.tracers = new Tracers(this.scene);
+    this.pursuit = new Pursuit(this);
 
     // ışıklar
     this.boomLight = new THREE.PointLight(0xff9040, 0, 90, 1.6); this.scene.add(this.boomLight);
     this.muzzleLight = new THREE.PointLight(0xffc880, 0, 22, 1.8); this.scene.add(this.muzzleLight);
     for (const c of [0xff2030, 0x2040ff]) { const l = new THREE.PointLight(c, 0, 32, 1.6); this.scene.add(l); this.copLights.push(l); }
     for (let i = 0; i < 2; i++) {
-      const s = new THREE.SpotLight(0xfff0d0, 0, 80, 0.55, 0.7, 1.4);
+      const s = new THREE.SpotLight(0xffe2b0, 0, 72, 0.62, 0.85, 1.15);
       this.scene.add(s, s.target); this.headSpots.push(s);
     }
 
@@ -417,16 +423,63 @@ export class Game {
     this.raf = requestAnimationFrame(loop);
   }
 
+  /** Yükleme ekranında çağrılır: gölge geçişi dahil bütün shader'ları ve dokuları önceden
+   *  hazırlar. Böylece oyun sırasında ilk kez görünen nesne kareyi kilitlemez.
+   *  TELEFONDA hafif mod: tüm bölgeleri görünür yapıp tam kare çizmek belleği patlatıyor
+   *  ve açılışı dakikalarca kilitliyordu — bu yüzden orada yalnız görünür nesneler derlenir.
+   *  Her durumda zaman bütçesi vardır; asla açılışı kilitlemez. */
+  async prepare(onProgress?: (p: number) => void): Promise<void> {
+    const r = this.renderer;
+    const light = this.isTouch;
+    const budget = light ? 1500 : 6000;
+    const t0 = performance.now();
+    this.renderer.info.autoReset = false;
+    try {
+      onProgress?.(0.1);
+      if (light) {
+        // Telefon: yalnız GÖRÜNÜR nesnelerin shader'larını derle. Arka planda süren
+        // async derleme bırakma (bellek ve sonradan takılma riski).
+        try { r.compile(this.scene, this.camera); } catch { /* */ }
+        onProgress?.(1);
+        return;
+      }
+      this.world.allVisibleForCompile(true);
+      const compile = r.compileAsync(this.scene, this.camera).catch(() => undefined);
+      await Promise.race([compile, new Promise((res) => setTimeout(res, budget))]);
+      if (performance.now() - t0 < budget * 0.6) {
+        onProgress?.(0.55);
+        // Gölge (derinlik) programları ayrı varyanttır: bir kez tam kare çizerek derle.
+        this.renderer.shadowMap.needsUpdate = true;
+        try { r.render(this.scene, this.camera); } catch { /* */ }
+        if (performance.now() - t0 < budget) { onProgress?.(0.8); this.world.initTextures(r); }
+      }
+      onProgress?.(1);
+    } finally {
+      this.world.allVisibleForCompile(false);
+      this.renderer.shadowMap.needsUpdate = true;
+      this.renderer.info.reset();
+    }
+  }
+
   beginStory() {
     this.audio.init(); this.audio.resume(); plinkUnlock();
-    this.mode = 'playing'; this.paused = false;
+    this.mode = 'playing'; this.paused = false; this.bustedT = 0; this.arrestT = 0;
     this.hour = 17.6; this.world.setHour(this.hour);
     this.camYaw = -Math.PI / 2; this.camPitch = -0.1;
-    this.introT = 1.6; // açılış: yüksekten oyuncuya inen kamera + siyahtan geçiş
+    this.introT = 0; // açılış yakınlaştırma animasyonu kaldırıldı
     this.startMission(0);
+    this.startAtHome();
     this.requestLock();
     this.hud.mode = 'playing';
     this.emitHud(true);
+  }
+
+  /** Yeni oyun kendi evinde başlar; ilk görev kapının hemen dışında bekler. */
+  startAtHome() {
+    try {
+      this.venues.spawnInside('home');
+      this.toast('Evin — kapıdan çıkıp şehre karış (P: telefon, C: omuz değiştir)');
+    } catch { /* iç mekan kurulamazsa açıkta başla */ }
   }
 
   requestLock() {
@@ -453,6 +506,7 @@ export class Game {
 
   dispose() {
     this.disposed = true;
+    this.pursuit.dispose();
     this.touch?.dispose();
     cancelAnimationFrame(this.raf);
     for (const [t, n, f] of this.handlers) t.removeEventListener(n, f);
@@ -464,11 +518,6 @@ export class Game {
     this.audio.setEngine(0, 0, false);
     this.audio.setSiren(0); this.audio.setSkid(0);
     if (this.audio.started) void this.audio.ctx.close();
-  }
-
-  private on(t: EventTarget, n: string, f: (e: never) => void) {
-    t.addEventListener(n, f as unknown as EventListener);
-    this.handlers.push([t, n, f as unknown as EventListener]);
   }
 
   // ---- mobil kontrol arayüzü
@@ -525,14 +574,14 @@ export class Game {
     for (let rad = 2; rad <= 48; rad += 2) for (let a = 0; a < 16; a++) { const px = x + Math.cos((a / 16) * 6.2832) * rad, pz = z + Math.sin((a / 16) * 6.2832) * rad; if (!blocked(px, pz)) return [px, pz]; }
     return [x, z];
   }
-  spawnPed(kind: Ped['kind'], x: number, z: number, o: { keep?: boolean; weapon?: number; yaw?: number; ambient?: boolean; name?: string } = {}): Ped {
+  spawnPed(kind: Ped['kind'], x: number, z: number, o: { keep?: boolean; weapon?: number; yaw?: number; ambient?: boolean; name?: string; female?: boolean } = {}): Ped {
     if (o.keep) [x, z] = this.snapFree(x, z);
-    const female = kind === 'ally' || kind === 'hostage' || ((kind === 'civ' || kind === 'sunbather' || kind === 'swimmer') && Math.random() < 0.4);
+    const female = o.female ?? (kind === 'ally' || kind === 'hostage' || ((kind === 'civ' || kind === 'sunbather' || kind === 'swimmer') && Math.random() < 0.4));
     const SK = [0xf1c9a5, 0xd9a066, 0xa86b3c, 0x7a4a2a, 0x5a3825, 0xffdbac];
     let opts: Parameters<typeof makeHuman>[0];
     if (kind === 'gang') opts = { shirt: pick([0x8a1a22, 0x151515, 0x6a1a8a, 0x2a4a2a]), pants: 0x1a1a22, skin: pick(SK), hair: 0x111111, jacket: Math.random() < 0.5 ? pick([0x15151a, 0x3a1a1a, 0x1a2a3a]) : undefined, hat: Math.random() < 0.4 ? 'beanie' : 'none', shades: Math.random() < 0.35 };
     else if (kind === 'boss') opts = { shirt: 0xf2f2f2, pants: 0x0c0c10, skin: 0xd9a066, hair: 0x15110e, jacket: 0x0c0c10, shades: true };
-    else if (kind === 'cop') opts = { shirt: 0x1c3a7a, pants: 0x111a33, skin: pick(SK), hair: 0x222222, hat: 'police', vest: true, shades: Math.random() < 0.4 };
+    else if (kind === 'cop') opts = { shirt: 0xbfd0e6, pants: 0x1b2436, skin: pick(SK), hair: pick([0x2a1c12, 0x111111, 0x6b4a2a]), hat: 'police', vest: false, shades: false };
     else if (kind === 'ally' || kind === 'hostage') opts = { shirt: 0xe0407a, pants: 0xf2f2f2, skin: 0xd9a066, hair: 0x1a0e08, female: true, jacket: kind === 'ally' ? 0x2a2a34 : undefined };
     else if (kind === 'doc') opts = { shirt: 0x3a9a8a, pants: 0x2a3a4a, skin: pick(SK), hair: 0x222222, jacket: 0xf4f6f8 };
     else if (kind === 'swimmer' || kind === 'sunbather') opts = { shirt: pick([0xe8505b, 0x3fa7d6, 0xf9c74f, 0xb5179e]), pants: pick([0x1a1a40, 0xe8505b, 0x2aa8c8, 0xf3722c]), skin: pick(SK), hair: pick([0x111111, 0x3a2412, 0xc9a14a]), bare: !female, skirt: false };
@@ -550,7 +599,9 @@ export class Game {
     const qo = { skin: pick(SKINS), hair: pick(HAIRS), tint: pick(TINTS), scale: rand(0.91, 0.98) };
     if (glbReady()) {
       if (kind === 'ally' || kind === 'hostage' || kind === 'doc') model = makeHumanQ(kind === 'doc' ? 'w_Suit' : kind === 'ally' ? 'w_Casual' : 'w_Formal', { skin: kind === 'ally' ? 0xe0b08c : 0xd9a37e, hair: kind === 'ally' ? 0x3a1a10 : 0x2a1c12, tint: kind === 'doc' ? 0xf4f4f4 : undefined, scale: 0.96 });
-      else if (kind === 'cop') model = makeHumanQ('m_Swat', { skin: qo.skin, hair: qo.hair, tint: 0x6c86c8, scale: 0.96 });
+      else if (kind === 'cop') model = this.stars >= 4
+        ? makeHumanQ('m_Swat', { skin: qo.skin, hair: qo.hair, tint: 0x33405c, scale: 0.98 })
+        : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
       else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
       else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
       else if (female) model = makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
@@ -558,6 +609,18 @@ export class Game {
       else model = makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
     } else model = makeHuman({ ...opts, female });
     if (kind === 'boss' && !model.anim) model.group.scale.setScalar(1.06);
+    // GLB gövdeye yüz/kıyafet çeşitliliği: şapka, gözlük, sırt çantası.
+    if (glbReady() && model.anim) {
+      const hat: 'cap' | 'beanie' | 'police' | 'none' = kind === 'cop' ? 'police'
+        : kind === 'gang' ? (Math.random() < 0.4 ? 'beanie' : 'none')
+        : kind === 'civ' ? (Math.random() < 0.3 ? (Math.random() < 0.6 ? 'cap' : 'beanie') : 'none')
+        : 'none';
+      addNpcGear(model, {
+        hat,
+        shades: kind === 'cop' ? this.stars >= 4 && Math.random() < 0.7 : kind === 'gang' || kind === 'boss' ? Math.random() < 0.4 : Math.random() < 0.18,
+        bag: kind === 'civ' && Math.random() < 0.22,
+      });
+    }
     this.scene.add(model.group);
     const maxHp = kind === 'civ' || kind === 'swimmer' || kind === 'sunbather' ? 60 : kind === 'ally' || kind === 'doc' || kind === 'hostage' ? 9999 : kind === 'boss' ? 700 : 100;
     const ambientCop = kind === 'cop' && !!o.ambient;
@@ -643,6 +706,10 @@ export class Game {
     for (let i = 0; i < Math.min(16, this.gfx.traffic); i++) this.spawnTraffic(60, 300);
     for (let i = 0; i < Math.min(24, this.gfx.peds); i++) this.spawnAmbientPed(30, 200);
     for (let i = 0; i < 2; i++) this.spawnAmbientCop(60, 200);
+    // park halinde motosikletler (binilebilir)
+    const bikeSpots: [number, number][] = [[LOC.safe[0] + 12, LOC.safe[1] + 6], [-42, 64], [roadC(6) + 6, roadC(2) + 12], [roadC(2) - 7, roadC(6) - 10]];
+    for (const [bx, bz] of bikeSpots) { const c = this.spawnCar('moto', pick([0xc0392b, 0x1f2937, 0x0e7490, 0xd4a017]), bx, bz, rand(0, 6.28), 'none', 'idle', true); c.hand = true; c.brake = 0.6; }
+    this.romance = new Romance(this); this.romance.init();
     const hp: [number, number][] = [[-10, 10], [150, 10], [-250, -150], [250, 250], [-90, 150], [90, -230], [250, -90]];
     hp.forEach(([x, z], i) => this.spawnPickup(i % 3 === 0 ? 'armor' : 'health', x, z, 0, true));
     [[-30, 40, 3], [-362, 140, 4], [30, 250, 2]].forEach(([x, z, w]) => this.spawnPickup('weapon', x, z, w === 3 ? 24 : w === 4 ? 5 : 90, true, w));
@@ -662,6 +729,12 @@ export class Game {
       this.spawnCar('ambulance', 0xf4f6f8, hs.x + 15, hs.z - 3, 0, 'none', 'idle', true);
     }
     if (ps) { this.spawnCar('police', 0x15151a, ps.x - 15, ps.z - 3, 0, 'none', 'idle', true); this.spawnCar('police', 0x15151a, ps.x + 15, ps.z - 3, 0, 'none', 'idle', true); }
+    const fs = this.spotById('firestation');
+    if (fs) {
+      this.spawnCar('firetruck', 0xd8262c, fs.x - 13, fs.z - 3, 0, 'none', 'idle', true);
+      this.spawnCar('firetruck', 0xd8262c, fs.x + 13, fs.z - 3, 0, 'none', 'idle', true);
+      this.spawnPed('doc', fs.x + 4.8, fs.z - 1.5, { keep: true, yaw: 0, name: 'İtfaiyeci' });
+    }
     // iskele tekneleri
     this.spawnCar('boat', 0xf4f6fa, -455, -89, -Math.PI / 2, 'none', 'idle', true);
     this.spawnCar('boat', 0xd22030, -455, -111, -Math.PI / 2, 'none', 'idle', true);
@@ -670,7 +743,7 @@ export class Game {
     this.spawnCar('moto', 0x38e8ff, 7.5, 34, Math.PI / 2, 'none', 'idle', true);
     this.spawnCar('moto', 0xffd23f, -8.5, 62, -Math.PI / 2, 'none', 'idle', true);
     // plaj yaşamı
-    for (let i = 0; i < 8; i++) { const z = -250 + rnd() * 330 + (rnd() < 0.5 ? 0 : 0); this.spawnPed('sunbather', -374 + rnd() * 18, i % 2 ? z : z + 170, { keep: true }); }
+    for (let i = 0; i < 8; i++) { const z = -250 + rnd() * 330 + (rnd() < 0.5 ? 0 : 0); this.spawnPed('sunbather', -382 + rnd() * 14, i % 2 ? z : z + 170, { keep: true }); }
     for (let i = 0; i < 6; i++) this.spawnPed('swimmer', -412 + rnd() * 4, -200 + rnd() * 400, { keep: true });
   }
   pkgPos: [number, number][] = [];
@@ -737,10 +810,14 @@ export class Game {
   private frame(dt: number) {
     // Açılış perdesi her şeyden önce azalır: karede hata olsa bile siyah perde kalıcı olamaz.
     this.introT = Math.max(0, this.introT - dt);
+    const probeOn = probe.on;
+    const tFrame0 = probeOn ? performance.now() : 0;
     this.renderer.info.reset();
-    // gölge haritası her 3. karede bir güncellenir (çağrı/üçgen üçte bire iner)
-    this.shadowFrame = (this.shadowFrame + 1) % 3;
-    if (this.shadowFrame === 0) this.renderer.shadowMap.needsUpdate = true;
+    // Gölge haritası zamana bağlı 12 Hz güncellenir. Eskiden "her 3. kare" idi:
+    // 60 FPS'te saniyede 20 ağır geçiş ve her 3. karede düzenli takılma demekti.
+    this.shadowT -= dt;
+    const doShadow = this.shadowT <= 0;
+    if (doShadow) { this.shadowT = 1 / 12; this.renderer.shadowMap.needsUpdate = true; }
     this.perfTick(dt);
     this.clockT += dt;
     if (this.mode === 'playing' && !this.paused) {
@@ -755,7 +832,9 @@ export class Game {
       this.hour += dt / 400; this.hourT += dt;
       if (this.hourT > 0.3) { this.hourT = 0; this.world.setHour(this.hour); this.world.updateEnv(); }
       for (const c of this.cars) stepCar(this, c, dt);
-      for (const p of [...this.peds]) stepPed(this, p, dt);
+      const menuPeds = this.pedScratch;
+      menuPeds.length = 0; for (const p of this.peds) menuPeds.push(p);
+      for (const p of menuPeds) stepPed(this, p, dt);
     }
     if (!this.paused) {
       this.fx.update(dt * this.slow); this.tracers.update(dt);
@@ -771,12 +850,15 @@ export class Game {
     this.grade.uniforms.hurt.value = this.hurt;
     this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
     this.bloom.strength = 0.26 + this.world.night * 0.2;
-    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); } if (inside) { f.near = 900; f.far = 5000; } else { f.near = 60; } }
+    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); }     if (inside) { f.near = 900; f.far = 5000; } else { f.near = 60; }
+    }
+    const tRender0 = probeOn ? performance.now() : 0;
     try {
       if (this.composerOk) this.composer.render(); else this.renderer.render(this.scene, this.camera);
     } catch (e) {
       if (this.composerOk) { this.composerOk = false; this.renderer.render(this.scene, this.camera); } else throw e;
     }
+    if (probeOn) { const tEnd = performance.now(); probe.record(dt, tRender0 - tFrame0, tEnd - tRender0, this.renderer, doShadow); }
     this.hudT += dt;
     if (this.hudT > 0.09) { this.hudT = 0; this.emitHud(); }
     this.updateGps(dt);
@@ -820,9 +902,11 @@ export class Game {
       }
     }
     this.incidents.update(dt);
+    this.pursuit.update(dt);
     this.cityEvents.update(dt);
     this.fires.update(dt);
     this.animals.update(dt);
+    this.beachLife.update(dt, this.pl.x, this.pl.z, this.world.night);
     this.ambience.update(dt);
     this.cafe.update(dt); this.venues.update(dt); this.updateDisc(dt);
     this.interior.update(dt);
@@ -859,7 +943,14 @@ export class Game {
     this.fireEdge = false;
 
     // araçlar
-    for (const c of this.cars) stepCar(this, c, dt);
+    probe.begin('cars');
+    // Uzak trafik her 3. karede güncellenir (CPU); kovalayan/sevk araçları her kare.
+    this.carTick = (this.carTick + 1) % 3;
+    for (const c of this.cars) {
+      if (this.carTick !== 0 && c.mode === 'traffic' && c.driver === 'ai' && Math.abs(c.x - pl.x) > 220 && Math.abs(c.z - pl.z) > 220) continue;
+      stepCar(this, c, dt);
+    }
+    probe.end('cars');
     // motosiklet virajda yatar (gövde eğimi hıza bağlı)
     for (const c of this.cars) if (c.type === 'moto') c.model.body.rotation.z = -c.steerCur * Math.min(0.42, Math.hypot(c.vx, c.vz) * 0.02);
     // derin suya giren araç yüzemez: yavaşlar, sonra batar (tekneler hariç)
@@ -871,11 +962,22 @@ export class Game {
         if (wd > 1.0) { c.burn += dt; if (c.burn > 2.5) this.damageCar(c, 9999, false); }
       }
     }
+    probe.begin('carVsCar');
     for (let i = 0; i < this.cars.length; i++) for (let j = i + 1; j < this.cars.length; j++) carVsCar(this, this.cars[i], this.cars[j]);
+    probe.end('carVsCar');
     this.carInteractions(dt);
     this.carSolids();
     // kopya: NPC rutini (peds.ts) bir pedi listeden çıkarabilir; canlı diziyi değiştirmek sıradakini atlatırdı
-    for (const p of [...this.peds]) stepPed(this, p, dt);
+    probe.begin('peds');
+    const pedList = this.pedScratch;
+    pedList.length = 0; for (const p of this.peds) pedList.push(p);
+    this.pedTick ^= 1;
+    for (const p of pedList) {
+      // Uzaktaki sıradan yayalar iki karede bir (görünmez mesafe)
+      if (this.pedTick && p.kind === 'civ' && Math.abs(p.x - pl.x) > 100 && Math.abs(p.z - pl.z) > 100) continue;
+      stepPed(this, p, dt);
+    }
+    probe.end('peds');
     this.updateProps(dt);
     this.updatePickups(dt);
     this.updateRockets(dt);
@@ -893,6 +995,8 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- oyuncu (yaya)
+  private pursuit: Pursuit;
+  private coyote = 0; private jumpBuf = 0; private landDip = 0; private stamina = 1; private carTick = 0; private pedTick = 0;
   private updatePlayerFoot(dt: number) {
     const pl = this.pl, k = this.keys;
     const frozen = this.frozen || pl.dead;
@@ -906,9 +1010,12 @@ export class Game {
     this.swimming = depth > 1.0 && !pl.dead;
     const wading = depth > 0.3 && !this.swimming;
     pl.aiming = !frozen && this.mouse.has(2) && pl.weapon !== 0 && !this.swimming;
-    const sprint = (k.has('ShiftLeft') || k.has('ShiftRight')) && !pl.aiming && pl.fireT > 0.8;
+    const wantSprint = (k.has('ShiftLeft') || k.has('ShiftRight')) && !pl.aiming && pl.fireT > 0.8;
+    // Koşu kondisyonu: sürekli koşamazsın; durunca dolar.
+    this.stamina = clamp(this.stamina + (wantSprint && ml > 0.1 ? -dt * 0.09 : dt * 0.16), 0, 1);
+    const sprint = wantSprint && this.stamina > 0.04;
     let speed = pl.aiming ? 2.8 : sprint ? 7.6 : 4.2;
-    speed *= 1 + this.fitness * 0.04;
+    speed *= 1 + this.fitness * 0.04; if (sprint) speed *= 0.72 + this.stamina * 0.28;
     if (this.swimming) speed = sprint ? 4.6 : 2.9; else if (wading) speed *= 0.72;
     if (ml > 0.01) { pl.vx = damp(pl.vx, mx * speed, 10, dt); pl.vz = damp(pl.vz, mz * speed, 10, dt); }
     else { pl.vx = damp(pl.vx, 0, 12, dt); pl.vz = damp(pl.vz, 0, 12, dt); }
@@ -926,17 +1033,27 @@ export class Game {
     }
     if (!inBounds(pl.x, pl.z)) {
       pl.x = ox; pl.z = oz;
-      if (this.time - this.lastWarn > 4) { this.lastWarn = this.time; this.toast('Çok derin, daha ileri yüzemezsin'); }
     }
-    // dikey
+    // dikey: coyote time + zıplama tamponu + değişken zıplama yüksekliği
     const gh = this.swimming ? WATER_Y - 0.22 : groundHeight(pl.x, pl.z);
-    if (this.swimming) { pl.y = damp(pl.y, gh, 8, dt); pl.vy = 0; }
+    const onGround = pl.y <= gh + 0.07 && pl.vy <= 0.01;
+    this.coyote = onGround ? 0.13 : Math.max(0, this.coyote - dt);
+    this.jumpBuf = !frozen && k.has('Space') ? 0.16 : Math.max(0, this.jumpBuf - dt);
+    if (this.swimming) { pl.y = damp(pl.y, gh, 8, dt); pl.vy = 0; this.landDip = 0; }
     else {
-      if (!frozen && k.has('Space') && pl.y <= gh + 0.05 && pl.vy <= 0) pl.vy = 5.4;
+      if (this.jumpBuf > 0 && this.coyote > 0) {
+        pl.vy = 5.4; this.jumpBuf = 0; this.coyote = 0; this.audio.footstep(false, 'stone');
+      }
+      // tuş bırakılınca yükseliş erken kesilir (kısa zıplama kontrolü)
+      if (!k.has('Space') && pl.vy > 2.0) pl.vy -= 24 * dt;
       if (pl.vy > 0.5 && this.prevVy <= 0.5 && this.jumpLog.length < 40) this.jumpLog.push({ t: +this.time.toFixed(1), src: k.has('Space') ? 'tus' : 'dis-kuvvet', x: Math.round(pl.x), z: Math.round(pl.z), vy: +pl.vy.toFixed(1) });
       this.prevVy = pl.vy;
       pl.vy -= 16 * dt; pl.y += pl.vy * dt;
-      if (pl.y <= gh) { pl.y = gh; pl.vy = 0; }
+      if (pl.y <= gh) {
+        if (this.prevVy < -5) this.landDip = Math.min(0.18, (-this.prevVy - 5) * 0.013);
+        pl.y = gh; pl.vy = 0;
+      }
+      this.landDip = damp(this.landDip, 0, 7, dt);
     }
     // yön
     const sp = Math.hypot(pl.vx, pl.vz);
@@ -972,12 +1089,18 @@ export class Game {
       return;
     }
     if (this.swimming && !pl.dead) {
-      const s2 = Math.sin(pl.phase * 1.3);
-      m.rig.rotation.x = 1.3; m.rig.position.y = 0; m.rig.position.z = 0;
-      m.legL.rotation.x = s2 * 0.4; m.legR.rotation.x = -s2 * 0.4;
-      m.armL.rotation.x = -2.4 + s2 * 0.9 * Math.min(1, sp); m.armR.rotation.x = -2.4 - s2 * 0.9 * Math.min(1, sp);
+      // Serbest stil: gövde suya yatık, kollar sırayla, bacaklar hızlı çırpma, gövde hafif yatar.
+      const ph = pl.phase * 1.6, s2 = Math.sin(ph), c2 = Math.cos(ph), k = Math.min(1, sp / 2.6);
+      m.rig.rotation.x = 1.28 - k * 0.06; m.rig.rotation.z = s2 * 0.12 * k;
+      m.rig.position.y = 0.02 + Math.sin(ph * 2) * 0.035; m.rig.position.z = 0;
+      m.legL.rotation.x = s2 * 0.5 * k; m.legR.rotation.x = -s2 * 0.5 * k;
+      m.legL.rotation.z = 0.08; m.legR.rotation.z = -0.08;
+      m.armL.rotation.x = -2.5 + s2 * 1.15 * k; m.armR.rotation.x = -2.5 - s2 * 1.15 * k;
+      m.armL.rotation.z = -0.35 - c2 * 0.25 * k; m.armR.rotation.z = 0.35 + c2 * 0.25 * k;
       m.guns.forEach((g) => (g.visible = false));
       m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw;
+      // kol çekişinde su sıçraması
+      if (sp > 1.2 && Math.random() < 0.35) this.fx.smokePuff(pl.x + Math.sin(pl.yaw) * 0.9, WATER_Y + 0.08, pl.z + Math.cos(pl.yaw) * 0.9, 0, 0.9, 0, 0.35, 0.55, 0xeaf6ff, 0.45);
       return;
     }
     if (pl.dead) {
@@ -994,7 +1117,7 @@ export class Game {
       m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw; return;
     } else {
       m.armL.rotation.z = 0; m.armR.rotation.z = 0;
-      m.rig.rotation.x = 0; m.rig.position.y = 0; m.rig.position.z = 0;
+      m.rig.rotation.x = 0; m.rig.position.y = -this.landDip * 0.8; m.rig.position.z = 0;
       const sw = Math.sin(pl.phase) * clamp(sp * 0.17, 0, 0.95);
       m.legL.rotation.x = sw; m.legR.rotation.x = -sw;
       const w = pl.weapon;
@@ -1002,7 +1125,7 @@ export class Game {
       m.guns.forEach((g, i) => (g.visible = i === w && w !== 0 && !this.inCar));
       if (armed) {
         m.armR.rotation.x = -Math.PI / 2 - this.camPitch * 0.9 + (this.flashT > 0 ? 0.12 : 0); m.armR.rotation.z = 0;
-        m.armL.rotation.x = -Math.PI / 2.3 - this.camPitch * 0.7; m.armL.rotation.z = 0.3;
+        m.armL.rotation.x = -1.28 - this.camPitch * 0.7; m.armL.rotation.z = 0.56;   // sol el silahı alttan destekler
       } else if (w !== 0) {
         m.armR.rotation.x = -0.5; m.armR.rotation.z = 0; m.armL.rotation.x = -sw * 0.8; m.armL.rotation.z = 0;
       } else {
@@ -1069,6 +1192,7 @@ export class Game {
     this.animals.petNearest();
   }
   private useSpot(sp: Spot) {
+    if (this.romance?.use(sp.id)) return;
     if (this.cafe.use(sp.id) || this.venues.use(sp.id)) return;
     if (sp.id === 'arcade') { this.interior.enter(); return; }
     if (sp.id === 'exit') { this.interior.exit(); return; }
@@ -1174,7 +1298,7 @@ export class Game {
   hasSave() { return this.saveExists; }
   ctxLost = false;
   readonly roads = ROADS;
-  fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter; ambience!: Ambience;
+  fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter; ambience!: Ambience; beachLife!: BoardwalkLife;
   gpsInfo() { return this.gpsRoute ? this.gpsRoute.length : 0; }
   /** QA: iskeletli gövde birleştirme sayıları (kaç model, kaç parça, kaç başarısız). */
   skinInfo() { return skinMergeInfo(); }
@@ -1238,7 +1362,7 @@ export class Game {
   }
   continueGame() {
     this.audio.init(); this.audio.resume(); plinkUnlock();
-    this.mode = 'playing'; this.paused = false;
+    this.mode = 'playing'; this.paused = false; this.bustedT = 0; this.arrestT = 0;
     if (!this.loadGame()) { this.beginStory(); return; }
     this.world.setHour(this.hour); this.world.updateEnv(true);
     this.camYaw = -Math.PI / 2; this.camPitch = -0.1;
@@ -1256,7 +1380,6 @@ export class Game {
   private loadGfx() { gfxLoadGfx(this); }
   setPreset(p: 'low' | 'medium' | 'high', keepAuto = false) { gfxSetPreset(this, p, keepAuto); }
   setGfx(part: Partial<Gfx>) { gfxSetGfx(this, part); }
-  private saveGfx() { gfxSaveGfx(this); }
   private applyGfx() { gfxApplyGfx(this); }
   lastPr = -1; lastW = -1; lastH = -1;
 
@@ -1338,7 +1461,7 @@ export class Game {
   private updateArrest(dt: number) {
     const pl = this.pl;
     let adj = 0;
-    if (this.stars > 0 && this.stars < 3 && !pl.dead && this.bustedT <= 0) for (const p of this.peds) if (p.kind === 'cop' && p.state === 'arrest' && Math.hypot(p.x - pl.x, p.z - pl.z) < 2.8) adj++;
+    if (this.stars > 0 && this.stars < 3 && !pl.dead && this.bustedT <= 0) for (const p of this.peds) if (p.kind === 'cop' && p.state === 'arrest' && Math.hypot(p.x - pl.x, p.z - pl.z) < 3.2) adj++;
     const speed = this.inCar ? Math.hypot(this.inCar.vx, this.inCar.vz) : Math.hypot(pl.vx, pl.vz);
     if (adj > 0 && speed < 4.5 && !this.swimming) this.arrestT += dt * (adj > 1 ? 1.4 : 1); else this.arrestT = Math.max(0, this.arrestT - dt * 1.5);
     if (this.arrestT > 2.4) this.bust();
@@ -1347,14 +1470,16 @@ export class Game {
     if (this.bustedT > 0 || this.pl.dead) return;
     const pl = this.pl;
     this.bustedT = 3.2; this.arrestT = 0; this.audio.missionFail();
+    // Açık kalan diyalog/telefon/harita oyunu dondurmasın (hücrede kilitli kalma).
+    this.dialog.active = false; this.subtitle = null; this.dialogSkip = false;
+    this.phoneOpen = false; this.mapOpen = false; this.shop = null;
     if (this.inCar) this.exitCar();
     this.confiscated = { owned: [...pl.owned], mag: [...pl.mag], reserve: [...pl.reserve] };
     pl.owned = [true, false, false, false, false]; pl.mag = [0, 0, 0, 0, 0]; pl.reserve = [0, 0, 0, 0, 0]; pl.weapon = 0;
     const fee = Math.min(this.money, 200 + Math.floor(this.money * 0.08)); this.spend(fee);
     this.stars = 0; this.unseenT = 0;
-    this.toast(`Para cezası: -$${fee}`); this.toast('Silahlara el konuldu · karakoldan $500 ile geri al');
-    const ps = this.spotById('police');
-    this.teleportPlayer(ps ? ps.x : -10, ps ? ps.z + 2.5 : 10, Math.PI);
+    this.toast(`Para cezası: -$${fee}`); this.toast('Silahlara el konuldu · karakoldaki nöbetçiden $500 ile geri al');
+    this.venues.jail();
     if (this.mActive) this.failMission('Tutuklandın');
     this.endSide('Tutuklandın');
   }
@@ -1400,6 +1525,12 @@ export class Game {
   }
   teleportPlayer(x: number, z: number, yaw: number) {
     if (this.inCar) { this.inCar.driver = 'none'; this.inCar = null; }
+    // Mekândan dışarı ışınlandık: iç mekan bayrağı ("karakolda" durumu) takılı kalmasın.
+    const vid = this.venues?.current;
+    if (vid) {
+      const V = VENUES[vid];
+      if (Math.abs(x - V.x) > V.hx || Math.abs(z - V.z) > V.hz) this.venues.forceExit();
+    }
     const pl = this.pl;
     this.swimming = false;
     pl.x = x; pl.z = z; pl.y = groundHeight(x, z); pl.vx = pl.vz = pl.vy = 0; pl.yaw = yaw; this.camYaw = yaw; this.camPitch = -0.1;
@@ -1783,7 +1914,7 @@ export class Game {
         if (d < 30 || (d < 85 && !lineBlocked(this.col, c.x, c.z, this.targetPos.x, this.targetPos.z, 0.8))) seen = true; // görüş hattı kesilince gözden kaybolursun
         if (d > 340) { this.removeCar(c); continue; }
         // yaya polis çıkarma
-        if (!this.inCar && d < 24 && Math.hypot(c.vx, c.vz) < 9 && !c.copsSpawned && this.peds.filter((q) => q.kind === 'cop' && q.state !== 'dead').length < 2 + this.stars * 2) {
+        if (!this.inCar && d < 30 && Math.hypot(c.vx, c.vz) < 10 && !c.copsSpawned && this.peds.filter((q) => q.kind === 'cop' && q.state !== 'dead').length < 2 + this.stars * 2) {
           c.copsSpawned = true; c.mode = 'idle'; c.driver = 'none'; c.hand = true;
           const n = this.stars >= 3 ? 3 : 2;
           for (let i = 0; i < n; i++) {
@@ -1958,11 +2089,17 @@ export class Game {
       for (const c of this.cars) setShadow(c.model.group, !c.dead && Math.hypot(c.x - pl.x, c.z - pl.z) < 70);
     }
     this.spawnT -= dt; this.pedSpawnT -= dt;
-    const normal = this.cars.filter((c) => !c.keep && !c.police);
-    if (this.spawnT <= 0 && normal.length < this.gfx.traffic) { this.spawnT = 0.7; this.spawnTraffic(110, 260); }
+    // filter() her karede yeni dizi üretiyordu (GC): tek geçişte say.
+    let normal = 0, civs = 0, idleCops = 0;
+    for (const c of this.cars) if (!c.keep && !c.police) normal++;
+    for (const p of this.peds) {
+      if (p.kind === 'civ') civs++;
+      else if (p.kind === 'cop' && !p.hostile && p.state !== 'dead') idleCops++;
+    }
+    if (this.spawnT <= 0 && normal < this.gfx.traffic) { this.spawnT = 0.7; this.spawnTraffic(110, 260); }
     if (this.stars === 0 && this.spawnT <= 0 && Math.random() < 0.02) this.spawnTraffic(120, 260);
-    if (this.pedSpawnT <= 0 && this.peds.filter((p) => p.kind === 'civ').length < Math.round(this.gfx.peds * ((this.hour >= 23 || this.hour < 5) ? 0.4 : (this.hour >= 21.5 || this.hour < 6.5) ? 0.65 : 1))) { this.pedSpawnT = 0.5; this.spawnAmbientPed(55, 160); }
-    if (this.stars === 0 && Math.random() < 0.004 && this.peds.filter((p) => p.kind === 'cop' && !p.hostile && p.state !== 'dead').length < 2) this.spawnAmbientCop(90, 170);
+    if (this.pedSpawnT <= 0 && civs < Math.round(this.gfx.peds * ((this.hour >= 23 || this.hour < 5) ? 0.4 : (this.hour >= 21.5 || this.hour < 6.5) ? 0.65 : 1))) { this.pedSpawnT = 0.5; this.spawnAmbientPed(55, 160); }
+    if (this.stars === 0 && Math.random() < 0.004 && idleCops < 2) this.spawnAmbientCop(90, 170);
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
       if (c.keep || c === this.inCar) continue;
@@ -2080,6 +2217,7 @@ export class Game {
       this.camPos.copy(cam.position);
       return;
     }
+    if (this.romance && this.romance.camera(cam, dt)) return;
     const dlg = this.dialog.active && this.dialog.blocking;
     const k = this.keys;
     if (dlg) {
@@ -2108,9 +2246,17 @@ export class Game {
     let pivot: THREE.Vector3, dist: number, shoulder = 0;
     let yaw = this.camYaw;
     const car = this.inCar;
+    this.camRoll = damp(this.camRoll, 0, 5, dt);
     if (car) {
       const vF = car.vx * Math.sin(car.yaw) + car.vz * Math.cos(car.yaw);
       const speed = Math.hypot(car.vx, car.vz);
+      // yanal kayma (savrulma): kamera gövdenin kaydığı yöne hafifçe yaslanır
+      const vLat = car.vx * -Math.cos(car.yaw) + car.vz * Math.sin(car.yaw);
+      shoulder += clamp(vLat * 0.022, -0.55, 0.55);
+      // hızlanma/yavaşlama: kamera hafifçe geri çekilip öne gelir (ağırlık hissi)
+      const accF = (vF - (this.camVF ?? vF)) / Math.max(dt, 0.001);
+      this.camVF = vF;
+      this.camRoll = damp(this.camRoll, clamp(-car.yawRate * Math.min(speed, 40) * 0.004 - car.roll * 0.3, -0.055, 0.055), 4, dt);
       if (this.mouseIdle > 1.2 && !k.has('ArrowLeft') && !k.has('ArrowRight')) {
         const tgt = vF > 4 ? Math.atan2(car.vx, car.vz) * 0.55 + car.yaw * 0.45 : car.yaw;
         this.camYaw += angleDiff(this.camYaw, tgt) * Math.min(1, 3.2 * dt);
@@ -2119,8 +2265,8 @@ export class Game {
       yaw = this.camYaw;
       pivot = _camPivot.set(car.x, car.y + (car.type === 'moto' ? 1.05 : 1.3), car.z);
       // motosiklette kamera daha yakın: motor hissi
-      dist = (car.type === 'moto' ? (this.camMode === 1 ? 4.2 : 5.4) : (this.camMode === 1 ? 5.6 : 7.6)) + Math.min(speed, 55) * 0.05;
-      fov = 62 + Math.min(speed, 60) * 0.32;
+      dist = (car.type === 'moto' ? (this.camMode === 1 ? 4.2 : 5.4) : (this.camMode === 1 ? 5.6 : 7.6)) + Math.min(speed, 55) * 0.055 + clamp(accF * 0.09, -0.5, 0.9);
+      fov = 61 + Math.min(speed, 60) * 0.32 + clamp(accF * 0.25, -2, 4);
       if (this.camMode === 2) {
         pivot.set(car.x + Math.sin(car.yaw) * 0.4, car.y + 1.2, car.z + Math.cos(car.yaw) * 0.4); dist = 0.01; fov = 74 + Math.min(speed, 60) * 0.2;
         yaw = car.yaw + (this.camYaw - car.yaw) * 0.0; this.camYaw = damp(this.camYaw, car.yaw, 4, dt);
@@ -2132,7 +2278,7 @@ export class Game {
         pivot.set(pl.x, pl.y + (this.swimming ? 1.42 : 1.62), pl.z);
         dist = 0.01; shoulder = 0; fov = pl.aiming ? 56 : 74;
       } else {
-        dist = pl.aiming ? 2.4 : 4.6; shoulder = pl.aiming ? 0.85 : 0.55;
+        dist = pl.aiming ? 2.4 : 4.6; shoulder = (pl.aiming ? 0.85 : 0.55) * this.camSide;
         fov = pl.aiming ? 48 : 62;
       }
     }
@@ -2155,16 +2301,28 @@ export class Game {
     if (car) this.camPos.lerp(desired, Math.min(1, 14 * dt)); else this.camPos.lerp(desired, Math.min(1, 24 * dt));
     if (this.camMode === 2 && car) this.camPos.copy(desired);
     cam.position.copy(this.camPos);
+    // yürüyüş sallanması (head bob): hıza bağlı, çok küçük
+    if (!car && !this.swimming && this.camMode !== 3) {
+      const spd = Math.hypot(pl.vx, pl.vz);
+      if (spd > 0.7) {
+        const a = Math.min(spd / 7.6, 1) * 0.03;
+        cam.position.y += Math.sin(pl.phase * 2) * a;
+        cam.position.x += Math.cos(pl.phase) * a * 0.35 * Math.cos(this.camYaw);
+        cam.position.z -= Math.cos(pl.phase) * a * 0.35 * Math.sin(this.camYaw);
+      }
+    }
     if (this.shake > 0) {
       const s = this.shake * this.shake * 0.35;
       cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; cam.position.z += (Math.random() - 0.5) * s;
     }
     const look = _camLook.copy(pivot).addScaledVector(R, shoulder).addScaledVector(F, 30);
     cam.lookAt(look);
+    if (Math.abs(this.camRoll) > 0.0004) cam.rotateZ(this.camRoll);   // virajda hafif yatış: gerçek araç kamerası hissi
     if (cam.aspect < 1) fov *= 1 + Math.min(0.55, (1 - cam.aspect) * 0.9); // dikey ekranda görüş alanını genişlet
     cam.fov = damp(cam.fov, Math.min(fov, 100), 6, dt); cam.updateProjectionMatrix();
   }
   private cam0: THREE.Vector3 | null = null;
+  private camVF = 0;
 
   private updateLights(dt: number) {
     this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 900);
@@ -2190,7 +2348,7 @@ export class Game {
         s.position.set(c.x + fx * 2 + rx * 0.6 * side, c.y + 0.7, c.z + fz * 2 + rz * 0.6 * side);
         s.target.position.set(c.x + fx * 25 + rx * 0.6 * side, c.y, c.z + fz * 25 + rz * 0.6 * side);
         s.target.updateMatrixWorld();
-        s.intensity = 140 * this.world.night;
+        s.intensity = 200 * this.world.night;
       } else s.intensity = 0;
     });
   }
@@ -2270,12 +2428,9 @@ export class Game {
 
   // ---------------------------------------------------------------- minimap
   private buildMapCanvas() { mmBuildMapCanvas(this); }
-  private toMini(x: number, z: number, cx: number, cy: number, zoom: number, th: number): [number, number] { return mmToMini(this, x, z, cx, cy, zoom, th); }
   gpsRoute: [number, number][] | null = null; gpsT = 0; gpsKey = '';
   /** GPS: aktif görev işaretine ortak yol grafiğinden rota (1 sn'de bir; işaret değişince yenilenir). */
   private updateGps(dtS: number) { mmUpdateGps(this, dtS); }
-  /** İç mekan minimap: oda planı, noktalar, oyuncu oku (dönmez). */
-  private drawRoomMap(g: CanvasRenderingContext2D, W: number, H: number) { mmDrawRoomMap(this, g, W, H); }
   private drawMinimap() { mmDrawMinimap(this); }
 
   // sahneye eklenen işaret ışınlarını güncelle (her kare)

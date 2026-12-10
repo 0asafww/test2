@@ -31,6 +31,12 @@ export const blockC = (i: number) => (i - (NB - 1) / 2) * P;
 export const CITY_HALF = (NB / 2) * P; // 320
 export const ISLAND = { minX: -430, maxX: 540, minZ: -400, maxZ: 400 };
 export const CITY_INT = 24.667; // paket kavşak boyutu
+// Çapraz bulvar: şehrin ortasından geçen ağaçlı yol (x = z doğrusu).
+// 8×8 ızgara tekrarını kırar; binalar bu koridordan çekilir.
+export const BOULEVARD = { halfW: 13 };
+export function onBoulevard(x: number, z: number, pad = 0) {
+  return Math.abs(x - z) * Math.SQRT1_2 < BOULEVARD.halfW + pad;
+}
 // Kıyı / deniz
 export const WATER_Y = -0.55;
 export const SHORE = { minX: -385, maxX: 510, minZ: -360, maxZ: 360 }; // kara ile kıyı yükseltileri
@@ -58,8 +64,11 @@ export function inRiver(x: number, z: number) {
   return z > RIVER.z0 && z < RIVER.z1 && Math.abs(x) < 382 && !onBridge(x, z) && !inInterior(x, z);
 }
 // ---- Tepeler: şehir dışındaki bantlarda yumuşak yükseltiler (yokuş/iniş)
+// Batıdaki iki tepe kumsalın ve tahta yolun tam üstündeydi; kumda aniden yükselen
+// bir tümsek gibi görünüyordu. Bu yüzden kaldırıldı. Yeni tepeler yalnız şehir
+// dışındaki kuzey/güney bantlarında kalır.
 const HILLS: [number, number, number, number][] = [
-  [-366, 150, 66, 11], [-372, -120, 58, 9], [352, -210, 78, 13], [344, 210, 66, 8],
+  [352, -210, 78, 13], [344, 210, 66, 8],
   [-40, 372, 80, 7], [150, -372, 70, 10], [-250, 366, 74, 8], [372, 20, 60, 9],
 ];
 export function hillH(x: number, z: number) {
@@ -74,6 +83,7 @@ export function hillH(x: number, z: number) {
 }
 /** Grid yokuşlarını yalnız gerçek yol parçalarında düzleştir; koordinat eksenlerini sonsuza uzatma. */
 export function hillMask(x: number, z: number) {
+  if (x < -334) return 0;   // kumsal + tahta yol: düz kalsın, tepe oluşmasın
   if (onBlockSlab(x, z) || onBridge(x, z) || onPier(x, z) || inRiver(x, z)) return 0;
   let roadDistance = 1e9;
   for (let k = 0; k <= NB; k++) {
@@ -87,6 +97,7 @@ export function hillMask(x: number, z: number) {
 /** Yüzme / boğulma derinliği (m). 0 = karada */
 export function waterDepth(x: number, z: number) {
   if (inInterior(x, z)) return 0;
+  if (inInteriorDistrict(x, z)) return 0;
   if (onPier(x, z)) return 0;
   if (onBridge(x, z)) return 0;
   return Math.max(0, WATER_Y - groundHeight(x, z));
@@ -114,7 +125,7 @@ export function onPier(x: number, z: number) {
 /** Bina içi (eğlence merkezi): haritanın dışında ayrı bir oda */
 export const INT = { x: 2000, z: 2000, hx: 23, hz: 16 };
 export const CAFE = { x: 2100, z: 2000, hx: 12, hz: 9 };
-export type VenueId = 'gun' | 'clothes' | 'home' | 'hospital' | 'bank' | 'restaurant' | 'market' | 'barber' | 'gym';
+export type VenueId = 'gun' | 'clothes' | 'home' | 'hospital' | 'bank' | 'restaurant' | 'market' | 'barber' | 'gym' | 'police';
 export const VENUES: Record<VenueId, { x: number; z: number; hx: number; hz: number; title: string }> = {
   gun: { x: 2200, z: 2000, hx: 11, hz: 9, title: 'Silah & Mühimmat — tezgâhtan alışveriş yap.' },
   clothes: { x: 2300, z: 2000, hx: 11, hz: 9, title: 'Moda Butik — askıları gez, aynada dene.' },
@@ -125,11 +136,15 @@ export const VENUES: Record<VenueId, { x: number; z: number; hx: number; hz: num
   market: { x: 2200, z: 2400, hx: 11, hz: 9, title: 'Neon Market — alışveriş.' },
   barber: { x: 2300, z: 2400, hx: 11, hz: 9, title: 'Berber Salih — saç, sakal, tarz.' },
   gym: { x: 2400, z: 2400, hx: 11, hz: 9, title: 'Iron Coast Gym — antrenman.' },
+  police: { x: 2500, z: 2000, hx: 13, hz: 10, title: 'Neon Karakol — gözaltı ve ifade.' },
 };
 const VENUE_LIST = Object.values(VENUES);
 export const inInterior = (x: number, z: number) => VENUE_LIST.some((v) => Math.abs(x - v.x) < v.hx + 2 && Math.abs(z - v.z) < v.hz + 2) || (Math.abs(x - INT.x) < INT.hx + 2 && Math.abs(z - INT.z) < INT.hz + 2) || (Math.abs(x - CAFE.x) < CAFE.hx + 2 && Math.abs(z - CAFE.z) < CAFE.hz + 2);
+/** İç mekan bölgesi (venue'lerin bulunduğu ayrı district): deniz/derin arazi görünmesin. */
+export const inInteriorDistrict = (x: number, z: number) => x > 2050 && x < 2550 && z > 1950 && z < 2550;
 export function groundHeight(x: number, z: number) {
   if (inInterior(x, z)) return 0;
+  if (inInteriorDistrict(x, z)) return 0;
   if (onBridge(x, z)) return 0;          // köprü güvertesi
   if (onBlockSlab(x, z)) return 0;
   if (onPier(x, z)) return 0.45;
@@ -143,6 +158,7 @@ export function groundHeight(x: number, z: number) {
 /** Yaya/kara aracı için yürünebilir + yüzülebilir bölge */
 export function inBounds(x: number, z: number) {
   if (inInterior(x, z)) return true;
+  if (inInteriorDistrict(x, z)) return true;
   if (onPier(x, z)) return true;
   return shoreDist(x, z) < 110;
 }

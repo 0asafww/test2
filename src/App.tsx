@@ -14,6 +14,8 @@ export default function App() {
   const [hud, setHud] = useState<HudState | null>(null);
   const [error, setError] = useState('');
   const [loadPct, setLoadPct] = useState(0);
+  const [preparing, setPreparing] = useState(true);
+  const [prepNote, setPrepNote] = useState('');
 
   useEffect(() => {
     let game: Game | null = null;
@@ -27,6 +29,13 @@ export default function App() {
         game = new Game(canvasRef.current, () => miniRef.current, setHud);
         gameRef.current = game;
         (window as unknown as { __game?: Game }).__game = game;
+        // Shader'ları ve dokuları önceden hazırla. Hata veya zaman aşımı olsa bile
+        // menü AÇILIR: hazırlık asla oyunu kilitlemez.
+        setPrepNote('GRAFİK HAZIRLANIYOR');
+        try { await game.prepare((p) => { if (!dead) setLoadPct(100 * p); }); }
+        catch (e) { console.warn('[prepare] atlandı', e); }
+        if (dead) return;
+        setPreparing(false);
         game.start();
         clearTimeout(wd);
       } catch (e) {
@@ -35,7 +44,8 @@ export default function App() {
       }
     }, 60);
     // Bekçi: açılış takılırsa sonsuz karanlık ekran yerine bilgi + yeniden dene göster.
-    wd = window.setTimeout(() => { if (!dead) setError((p) => p || 'Açılış zaman aşımına uğradı (model indirme takılmış olabilir).'); }, 90000);
+    // Grafik ön hazırlığı da bu süreye dahil: 150 sn.
+    wd = window.setTimeout(() => { if (!dead) setError((p) => p || 'Açılış zaman aşımına uğradı (model indirme takılmış olabilir).'); }, 150000);
     return () => {
       dead = true;
       clearTimeout(t);
@@ -69,7 +79,7 @@ export default function App() {
         <>
           <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#0a0418] text-white">
             <div className="animate-pulse text-6xl tracking-[0.3em]" style={{ fontFamily: "'Bebas Neue', Impact, sans-serif" }}>NEON COAST</div>
-            <div className="mt-3 text-sm tracking-[0.4em] text-pink-300">ŞEHİR OLUŞTURULUYOR...{loadPct > 0 && loadPct < 100 ? ` %${loadPct}` : ''}</div>
+            <div className="mt-3 text-sm tracking-[0.4em] text-pink-300">ŞEHİR OLUŞTURULUYOR...{loadPct > 0 && loadPct < 100 ? ` %${Math.round(loadPct)}` : ''}</div>
             <div className="mt-4 h-2 w-64 overflow-hidden rounded-full bg-white/15">
               <div className="h-full bg-pink-400 transition-all" style={{ width: `${loadPct}%` }} />
             </div>
@@ -82,7 +92,7 @@ export default function App() {
           </div>
         </>
       )}
-      {hud && mode === 'menu' && <Menu ready game={gameRef.current} h={hud} hasSave={hud.hasSave} onStart={() => gameRef.current?.beginStory()} onContinue={() => gameRef.current?.continueGame()} />}
+      {hud && mode === 'menu' && <Menu ready={!preparing} note={prepNote} game={gameRef.current} h={hud} hasSave={hud.hasSave} onStart={() => gameRef.current?.beginStory()} onContinue={() => gameRef.current?.continueGame()} />}
       {hud && mode === 'paused' && hud.shop && (
         <Shop s={hud.shop} money={hud.money} onBuy={(i) => gameRef.current?.shopBuyIndex(i)} onClose={() => gameRef.current?.closeShop()} />
       )}

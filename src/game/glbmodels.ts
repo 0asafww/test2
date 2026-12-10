@@ -42,6 +42,23 @@ async function parse(url: string, loader: GLTFLoader): Promise<GLTF> {
     return await loader.parseAsync(buf, '');
   } finally { clearTimeout(to); }
 }
+/** Bellek: 512 pikselden büyük doku görseli tuvale küçültülür. GPU'da doku belleği
+ *  dörtte bire iner (2048² → 512² = 16× az); model görünümü neredeyse aynı kalır.
+ *  Kaynak ImageBitmap kapatılır, böylece tarayıcı belleği de serbest kalır. */
+const MAX_TEX = 512;
+function shrinkTex(t: THREE.Texture) {
+  const img = t.image as (CanvasImageSource & { width?: number; height?: number }) | null;
+  const w = img?.width ?? 0, h = img?.height ?? 0;
+  if (!img || !w || !h || (w <= MAX_TEX && h <= MAX_TEX)) return;
+  const k = Math.min(MAX_TEX / w, MAX_TEX / h);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const g = c.getContext('2d'); if (!g) return;
+  g.drawImage(img, 0, 0, c.width, c.height);
+  (img as ImageBitmap).close?.();
+  t.image = c;
+}
+
 export async function loadGlbAssets(onProgress?: (done: number, total: number) => void): Promise<void> {
   if (PACK) return;
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
@@ -71,7 +88,8 @@ export async function loadGlbAssets(onProgress?: (done: number, total: number) =
     const m = o as THREE.Mesh; if (!m.isMesh) return;
     for (const mt of Array.isArray(m.material) ? m.material : [m.material]) for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap'] as const) {
       const t = (mt as THREE.MeshStandardMaterial)[key] as THREE.Texture | null; if (!t || seen.has(t)) continue; seen.add(t);
-      t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
+      shrinkTex(t);
+      t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
     }
   });
   buildKit(city); buildKit(cityLod);
@@ -89,11 +107,12 @@ export function cloneProp(name: string, height: number): THREE.Group | null {
 }
 
 /** Statik GLB'yi (tek/çok mesh) InstancedMesh'e çevirir. yerleşim: [x,y,z,rotY,ölçek]; height = ölçek 1'deki yükseklik. */
-export function instProp(name: string, height: number, pl: [number, number, number, number, number][], cast = true): THREE.Group | null {
+export function instProp(name: string, height: number, pl: [number, number, number, number, number][], cast = true, fit: 'y' | 'xz' = 'y'): THREE.Group | null {
   const src = PACK?.q[name]; if (!src || !pl.length) return null;
   const root = src.scene.clone(true); root.updateMatrixWorld(true);
   const bb = cachedBox('inst:' + name, src.scene), sz = bb.getSize(_v3);
-  const k = height / Math.max(0.0001, sz.y);
+  // Yükseklikle ölçeklemek düz modelleri (pizza, tabak) dev yapar; 'xz' en geniş yatay ölçüyü hedefler.
+  const k = height / Math.max(0.0001, fit === 'xz' ? Math.max(sz.x, sz.z) : sz.y);
   const norm = new THREE.Matrix4().makeScale(k, k, k).multiply(new THREE.Matrix4().makeTranslation(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2));
   const grp = new THREE.Group(); grp.name = name; const tmp = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   root.traverse((o) => {
@@ -177,7 +196,14 @@ function qMaterials(file: string, root: THREE.Object3D, o: QHumanOpts) {
   root.traverse((n) => { const m = n as THREE.Mesh; if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map((x) => map!.get(x.uuid) ?? x) : (map!.get(m.material.uuid) ?? m.material); });
 }
 
-const Rq = (x: number, y: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z, 'XYZ'));
+// Rq her iskelet karesinde ~30 kez çağrılır. Eskiden her çağrı yeni Quaternion + Euler
+// ayırıyordu (40 NPC × 60 FPS ≈ 140 bin nesne/sn → GC takılması). Artık havuzdan döner.
+// Zincirler en fazla 2 derinlikte olduğu için 8'lik halka yeterli.
+const _rqPool = Array.from({ length: 8 }, () => new THREE.Quaternion());
+let _rqI = 0;
+const _rqE = new THREE.Euler();
+const Rq = (x: number, y: number, z: number) => { _rqI = (_rqI + 1) & 7; return _rqPool[_rqI].setFromEuler(_rqE.set(x, y, z, 'XYZ')); };
+const _headQ = new THREE.Quaternion();
 
 // ------------------------------------------------------------------ iskeletli mesh birleştirme
 // Quaternius insanı ~11 ayrı SkinnedMesh çiziyor (ten, saç, gömlek, pantolon, ayakkabı…).
@@ -286,7 +312,11 @@ function applyMerged(parts: THREE.SkinnedMesh[], m: SkinMerge, root: THREE.Objec
   mesh.name = 'body-merged';
   mesh.position.copy(p0.position); mesh.quaternion.copy(p0.quaternion); mesh.scale.copy(p0.scale);
   mesh.castShadow = true; mesh.receiveShadow = true;
-  mesh.frustumCulled = false;                       // iskeletli mesh: bbox güvenilmez (eskisi gibi)
+  // İskeletli mesh: bağlama pozundaki bbox'a geniş pay verip frustum culling'i AÇ.
+  // (Eskiden tamamen kapalıydı: kamera arkasındaki her gövde de çiziliyordu.)
+  mesh.geometry.computeBoundingSphere();
+  if (mesh.geometry.boundingSphere) mesh.geometry.boundingSphere.radius *= 1.8;
+  mesh.frustumCulled = true;
   (p0.parent ?? root).add(mesh);
   mesh.bind(parts[0].skeleton, m.bind.clone());     // ortak iskelet, parça 0'ın bağlama uzayı
   for (const p of parts) p.parent?.remove(p);
@@ -350,7 +380,7 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
       airB += ((anim.air ? 1 : 0) - airB) * Math.min(1, dt * 12);
       const lean = (clip === 'run' ? 0.2 : 0.05) * blend, tw = (clip === 'run' ? 0.3 : 0.15) * blend * sn * sgnL;
       tq('Hips', Rq(0, -tw * 0.5, 0)); tq('Abdomen', Rq(lean, tw * 0.5, 0)); tq('Torso', Rq(lean * 1.1, tw * 0.9, 0)); tq('Chest', Rq(lean * 1.2, tw, 0));
-      tgt['Head'] = restM['Head'].clone().premultiply(Rq(lean * 0.4, 0, 0));
+      tgt['Head'] = _headQ.copy(restM['Head']).premultiply(Rq(lean * 0.4, 0, 0));
       // bacaklar
       for (const side of ['L', 'R'] as const) {
         const sg = side === 'L' ? 1 : -1, s1 = sn * sg, c1 = cs * sg;
@@ -581,5 +611,49 @@ function buildKit(gltf: GLTF) {
     KIT.set(child.name, merged);
   }
 }
+// ------------------------------------------------------------------ NPC aksesuarları
+export interface NpcGear { hat?: 'cap' | 'beanie' | 'police' | 'none'; shades?: boolean; bag?: boolean }
+const gGeo = {
+  crown: new THREE.SphereGeometry(0.145, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+  band: new THREE.CylinderGeometry(0.148, 0.148, 0.075, 12),
+  brim: new THREE.BoxGeometry(0.24, 0.02, 0.14).translate(0, 0, 0.11),
+  visor: new THREE.BoxGeometry(0.27, 0.025, 0.1).translate(0, -0.01, 0.13),
+  lens: new THREE.BoxGeometry(0.095, 0.045, 0.02),
+  bridge: new THREE.BoxGeometry(0.03, 0.012, 0.015),
+  pack: new THREE.BoxGeometry(0.3, 0.36, 0.16),
+  strap: new THREE.BoxGeometry(0.035, 0.3, 0.02),
+};
+const gMats = new Map<number, THREE.MeshStandardMaterial>();
+const gearMat = (c: number, rough = 0.72) => {
+  let m = gMats.get(c);
+  if (!m) { m = new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: 0.05 }); gMats.set(c, m); }
+  return m;
+};
+/** Yüz ve kıyafet çeşitliliği: GLB gövdeye şapke, güneş gözlüğü ve sırt çantası ekler.
+ *  Geometri ve materyaller paylaşılır; gölge atmaz (çizim maliyeti düşük kalsın). */
+export function addNpcGear(model: HumanModel, o: NpcGear) {
+  const rig = model.rig;
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = false; m.receiveShadow = false; rig.add(m);
+  };
+  if (o.hat && o.hat !== 'none') {
+    const col = o.hat === 'police' ? 0x16233c : o.hat === 'beanie' ? 0x2a2f3a : 0x9c2f3a;
+    add(gGeo.crown, gearMat(col), 0, 1.545, 0);
+    if (o.hat === 'cap') add(gGeo.brim, gearMat(col), 0, 1.555, 0);
+    if (o.hat === 'beanie') add(gGeo.band, gearMat(col), 0, 1.545, 0);
+    if (o.hat === 'police') add(gGeo.visor, gearMat(0x0d1522), 0, 1.55, 0);
+  }
+  if (o.shades) {
+    add(gGeo.lens, gearMat(0x101014, 0.25), -0.06, 1.47, 0.105);
+    add(gGeo.lens, gearMat(0x101014, 0.25), 0.06, 1.47, 0.105);
+    add(gGeo.bridge, gearMat(0x101014, 0.3), 0, 1.474, 0.11);
+  }
+  if (o.bag) {
+    add(gGeo.pack, gearMat(0x3d4756), 0, 1.12, -0.2);
+    add(gGeo.strap, gearMat(0x242a33), -0.1, 1.28, -0.09);
+    add(gGeo.strap, gearMat(0x242a33), 0.1, 1.28, -0.09);
+  }
+}
+
 export const kit = (name: string): KitPart[] => { const k = KIT.get(name); if (!k) throw new Error('Kit parçası yok: ' + name); return k; };
 export const kitBox = (name: string) => { const b = new THREE.Box3(); for (const p of kit(name)) { p.geo.computeBoundingBox(); b.union(p.geo.boundingBox!); } return b; };

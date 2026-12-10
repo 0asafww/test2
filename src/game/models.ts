@@ -30,7 +30,7 @@ export interface CarModel {
 }
 
 export const beamMat = new THREE.MeshBasicMaterial({
-  color: 0xfff1cc, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+  color: 0xffe4b8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
 });
 export const beamGeo = (() => {
   const g = new THREE.ConeGeometry(1.5, 11, 12, 1, true);
@@ -39,13 +39,22 @@ export const beamGeo = (() => {
   return g;
 })();
 const radTex = (() => {
-  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d')!;
-  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,246,220,1)'); gr.addColorStop(0.22, 'rgba(255,238,196,0.6)'); gr.addColorStop(0.6, 'rgba(255,230,170,0.14)'); gr.addColorStop(1, 'rgba(255,230,170,0)');
-  g.fillStyle = gr; g.fillRect(0, 0, 64, 64); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,248,228,1)'); gr.addColorStop(0.1, 'rgba(255,240,205,0.72)');
+  gr.addColorStop(0.32, 'rgba(255,232,180,0.26)'); gr.addColorStop(0.62, 'rgba(255,226,168,0.08)'); gr.addColorStop(1, 'rgba(255,226,168,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
-const glareMat = new THREE.MeshBasicMaterial({ map: radTex, color: new THREE.Color(2.4, 2.1, 1.6), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false });
-const poolMat = new THREE.MeshBasicMaterial({ map: radTex, color: new THREE.Color(0.9, 0.8, 0.55), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-const glareGeo = new THREE.PlaneGeometry(1.0, 1.0), poolGeo = new THREE.PlaneGeometry(3.4, 10).rotateX(-Math.PI / 2);
+// Uzun, yumuşak far havuzu (yol üstünde elips) — ayrı doku
+const poolTex = (() => {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 256; const g = c.getContext('2d')!;
+  const gr = g.createRadialGradient(64, 128, 0, 64, 128, 128);
+  gr.addColorStop(0, 'rgba(255,242,214,0.95)'); gr.addColorStop(0.25, 'rgba(255,234,196,0.5)'); gr.addColorStop(0.6, 'rgba(255,228,180,0.16)'); gr.addColorStop(1, 'rgba(255,228,180,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 256); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const glareMat = new THREE.MeshBasicMaterial({ map: radTex, color: new THREE.Color(1.9, 1.62, 1.15), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false });
+const poolMat = new THREE.MeshBasicMaterial({ map: poolTex, color: new THREE.Color(0.62, 0.52, 0.36), transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+const glareGeo = new THREE.PlaneGeometry(0.9, 0.9), poolGeo = new THREE.PlaneGeometry(4.6, 12).rotateX(-Math.PI / 2);
 /** Far parlaması (lamba çevresi) + yola düşen ışık havuzu. beams listesine eklenir (gece/yakınlıkta görünür). */
 export function addHeadlightFX(body: THREE.Object3D, xs: number[], hy: number, fz: number, beams: THREE.Mesh[]) {
   for (const x of xs) {
@@ -301,16 +310,40 @@ function part(geo: THREE.BufferGeometry, m: THREE.Material, sx: number, sy: numb
 }
 export function makeGun(id: number) {
   const g = new THREE.Group();
+  const steel = mat(0x33373d, 0.3);
+  const dark = mat(0x14161a, 0.45);
+  const add = (geo: THREE.BufferGeometry, m: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number, rz = 0) => {
+    const o = part(geo, m, sx, sy, sz, x, y, z); o.rotation.z = rz; g.add(o); return o;
+  };
   if (id === 1) {
-    g.add(part(boxGeo, metal, 0.04, 0.13, 0.06, 0, -0.05, -0.01), part(boxGeo, metal, 0.045, 0.05, 0.24, 0, 0.04, 0.08));
+    // M1911: sürgü, namlu, eğik kabza, tetik korkuluğu, arpacık
+    add(boxGeo, metal, 0.05, 0.075, 0.27, 0, 0.055, 0.08);
+    add(boxGeo, steel, 0.03, 0.03, 0.04, 0, 0.055, 0.235);
+    add(boxGeo, dark, 0.045, 0.145, 0.075, 0, -0.06, -0.025, 0.26);
+    add(boxGeo, metal, 0.018, 0.035, 0.075, 0, -0.02, 0.035);
+    add(boxGeo, steel, 0.052, 0.012, 0.17, 0, 0.092, 0.08);
   } else if (id === 2) {
-    g.add(part(boxGeo, metal, 0.05, 0.09, 0.32, 0, 0, 0.1), part(boxGeo, metal, 0.035, 0.18, 0.05, 0, -0.12, 0.05), part(boxGeo, metal, 0.03, 0.03, 0.14, 0, 0.01, 0.34), part(boxGeo, metal, 0.04, 0.12, 0.05, 0, -0.08, -0.02));
+    // SMG: gövde, dipçik, namlu, şarjör, gez ve arpacık
+    add(boxGeo, metal, 0.055, 0.1, 0.36, 0, 0.01, 0.11);
+    add(boxGeo, dark, 0.04, 0.12, 0.05, 0, -0.1, 0.02, 0.18);
+    add(boxGeo, dark, 0.035, 0.16, 0.06, 0, -0.11, 0.13, -0.1);
+    add(boxGeo, steel, 0.026, 0.026, 0.18, 0, 0.02, 0.37);
+    add(boxGeo, dark, 0.045, 0.14, 0.05, 0, -0.02, -0.1);
+    add(boxGeo, steel, 0.02, 0.045, 0.02, 0, 0.09, 0.2);
   } else if (id === 3) {
-    g.add(part(boxGeo, metal, 0.05, 0.06, 0.7, 0, 0.02, 0.28), part(boxGeo, wood, 0.06, 0.09, 0.26, 0, -0.02, -0.18), part(boxGeo, wood, 0.065, 0.05, 0.22, 0, -0.03, 0.2));
+    // Pompalı: çift namlu, pompa, ahşap dipçik ve el kundağı
+    add(boxGeo, metal, 0.055, 0.065, 0.72, 0, 0.03, 0.3);
+    add(boxGeo, steel, 0.03, 0.03, 0.6, 0, 0.075, 0.34);
+    add(boxGeo, wood, 0.07, 0.1, 0.28, 0, -0.03, -0.2, -0.12);
+    add(boxGeo, wood, 0.075, 0.06, 0.24, 0, -0.02, 0.2);
+    add(boxGeo, wood, 0.06, 0.09, 0.12, 0, -0.04, 0.02, 0.2);
   } else if (id === 4) {
+    // Roketatar: kalın tüp, arka ağız, kabza ve gez
     const t = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 1.1, 12).rotateX(Math.PI / 2), olive);
     t.position.set(0, 0.05, 0.25); t.castShadow = true;
-    g.add(t, part(boxGeo, metal, 0.04, 0.12, 0.05, 0, -0.07, 0.1));
+    add(boxGeo, dark, 0.04, 0.14, 0.055, 0, -0.09, 0.1, 0.2);
+    add(boxGeo, steel, 0.03, 0.05, 0.02, 0, 0.12, 0.42);
+    g.add(t);
   }
   g.visible = false;
   return g;
@@ -353,7 +386,7 @@ export function makeHuman(o: { shirt: number; pants: number; skin: number; hair:
   const guns = [new THREE.Group(), makeGun(1), makeGun(2), makeGun(3), makeGun(4)];
   for (let i = 1; i < guns.length; i++) {
     guns[i].rotation.x = Math.PI / 2;
-    guns[i].position.set(0, -0.62, 0.0);
+    guns[i].position.set(0, -0.6, 0.05);   // avuç içinde, namlu ileri
     arms[1].add(guns[i]);
   }
   return { group, rig, legL: legs[0], legR: legs[1], armL: arms[0], armR: arms[1], guns };

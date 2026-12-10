@@ -49,7 +49,7 @@ export class IncidentManager {
   }
 
   private dispatchFire(x: number, z: number, fireId: number): string {
-    const g = this.g, spot = g.world.spots.find((s) => s.id === 'hospital');
+    const g = this.g, spot = g.world.spots.find((s) => s.id === 'firestation') ?? g.world.spots.find((s) => s.id === 'hospital');
     const sx = spot ? spot.x - 14 : x + 160, sz = spot ? spot.z - 3 : z;
     const car = g.spawnCar('firetruck', 0xd8262c, sx, sz, 0, 'ai', 'dispatch');
     car.dest = { x, z }; car.driver = 'ai'; car.mode = 'dispatch';
@@ -75,7 +75,7 @@ export class IncidentManager {
     for (const i of this.list) {
       if (i.status === 'bitti' || i.status === 'iptal') continue;
       const c = i.car;
-      if (!c || c.dead || !g.cars.includes(c)) { i.status = 'iptal'; if (i.kind !== 'taxi') g.toast(`${i.label} ekibi araçsız kaldı`); continue; }
+      if (!c || c.dead || !g.cars.includes(c)) { i.status = 'iptal'; continue; }
       i.t += dt;
       if (i.status === 'yolda') {
         if (i.kind === 'taxi') { c.dest = { x: pl.x, z: pl.z }; }

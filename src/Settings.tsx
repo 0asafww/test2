@@ -42,7 +42,7 @@ export function SettingsPanel({ game, h, light = false, onDownload }: { game: Ga
           <div className="flex flex-wrap gap-2">
             {(['low', 'medium', 'high'] as const).map((p) => <button key={p} className={chip(h.gfx.preset === p)} onClick={() => game?.setPreset(p)}>{p === 'low' ? 'Düşük' : p === 'medium' ? 'Orta' : 'Yüksek'}</button>)}
           </div>
-          {tgl('Otomatik kalite (dinamik çözünürlük)', h.gfx.auto, () => game?.setGfx({ auto: !h.gfx.auto }), 'FPS düşünce çözünürlüğü ve gölgeyi kendisi ayarlar')}
+          <div className="rounded-xl bg-white/5 px-4 py-2.5 text-[13px] opacity-70">Çözünürlük sabittir; FPS düşünce otomatik düşürülmez. Profil ve ölçek yalnızca siz değiştirirsiniz.</div>
           <Slider label="Çözünürlük ölçeği" v={h.gfx.scale} min={0.5} max={1.25} step={0.05} on={(n) => game?.setGfx({ scale: n })} />
           <div className="text-[12px] tracking-widest opacity-60">GÖLGE</div>
           <div className="flex gap-2">{[['Kapalı', 0], ['Orta', 1], ['Yüksek', 2], ['Çok yüksek', 3]].map(([l, n]) => <button key={l as string} className={chip(h.gfx.shadows === n)} onClick={() => game?.setGfx({ shadows: n as number })}>{l}</button>)}</div>

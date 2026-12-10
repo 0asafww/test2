@@ -29,7 +29,7 @@ export function Controls() {
 
 type MenuItem = { id: 'continue' | 'new' | 'load' | 'settings' | 'quit'; label: string; off?: boolean };
 
-export function Menu({ onStart, onContinue, hasSave, ready, game, h }: { onStart: () => void; onContinue: () => void; hasSave: boolean; ready: boolean; game: import('./game/Game').Game | null; h: HudState }) {
+export function Menu({ onStart, onContinue, hasSave, ready, note, game, h }: { onStart: () => void; onContinue: () => void; hasSave: boolean; ready: boolean; note?: string; game: import('./game/Game').Game | null; h: HudState }) {
   const [sel, setSel] = useState(0);
   const [panel, setPanel] = useState<null | 'settings' | 'quit'>(null);
   const [msg, setMsg] = useState('');
@@ -87,7 +87,7 @@ export function Menu({ onStart, onContinue, hasSave, ready, game, h }: { onStart
             <span style={{ borderBottom: sel === i && !it.off ? '2px solid #ffb35c' : '2px solid transparent', paddingBottom: 2 }}>{it.label}</span>
           </button>
         ))}
-        {!ready && <div className="mt-2 pl-7 text-base text-white/70" style={{ fontFamily: BODY }}>Yükleniyor...</div>}
+        {!ready && <div className="mt-2 pl-7 text-base text-white/70" style={{ fontFamily: BODY }}>{note || 'Yükleniyor...'}</div>}
         {msg && <div className="mt-2 max-w-xs pl-7 text-base text-amber-200" style={{ fontFamily: BODY }}>{msg}</div>}
       </nav>
       <div className="absolute bottom-10 left-6 hidden items-center gap-5 text-sm text-white/85 md:left-14 md:flex" style={{ fontFamily: BODY, fontWeight: 600 }}>
@@ -209,7 +209,11 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: React.RefObject<HTML
                 <span style={{ color: '#8ab4f8' }}>➤</span> {h.gps.dist >= 1000 ? (h.gps.dist / 1000).toFixed(1) + ' km' : h.gps.dist + ' m'} · {h.gps.eta} dk
               </div>
             )}
-            <div className="absolute right-1 top-1 rounded bg-black/60 px-1.5 text-[11px] font-bold tracking-wider text-white/80" style={{ fontFamily: BODY }}>N · HARİTA</div>
+            <div className="absolute right-1 top-1 flex gap-1 text-[11px] font-bold tracking-wider text-white/80" style={{ fontFamily: BODY }}>
+              <span className="rounded bg-black/60 px-1.5">N · HARİTA</span>
+              <span className="rounded bg-black/60 px-1.5">P · TEL</span>
+              <span className="rounded bg-black/60 px-1.5">C · OMUZ</span>
+            </div>
           </div>
           <div className="mt-2 flex w-[300px] flex-col gap-1">
             <div className="h-3 w-full overflow-hidden rounded-sm border border-black/70 bg-black/60"><div className="h-full bg-gradient-to-r from-green-600 to-green-400 transition-all" style={{ width: `${h.hp}%` }} /></div>

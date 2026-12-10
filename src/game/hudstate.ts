@@ -28,14 +28,16 @@ export function clock(g: Game) {
 }
 export function toast(g: Game, text: string) { g.toasts.push({ id: g.nextId++, text, t: 3.2 }); if (g.toasts.length > 4) g.toasts.shift(); emitHud(g, true); }
 export function setBanner(g: Game, title: string, sub: string, kind: 'pass' | 'fail' | 'info', t = 4) { g.banner = { title, sub, kind, t }; emitHud(g, true); }
+const EMPTY_PHONE: HudState['phone'] = { open: false, incidents: [], msgs: [], people: [], places: [] };
+
 export function makeHud(): HudState {
   return {
     mode: 'loading', hp: 100, armor: 0, money: 0, stars: 0, starsFlash: false,
     weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, radio: STATIONS[0],
     clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
     prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '', intro: 0,
-    shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: { open: false, incidents: [], msgs: [], people: [], places: [] }, map: false, gps: null, mini: null,
-    gfx: { preset: 'high', auto: true, scale: 1, shadows: 2, bloom: true },
+    shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: EMPTY_PHONE, map: false, gps: null, mini: null,
+    gfx: { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true },
   };
 }
 export function emitHud(g: Game, force = false) {
@@ -82,7 +84,14 @@ export function emitHud(g: Game, force = false) {
   h.perf = g.perfOn ? g.perfText : '';
   h.mini = g.interior ? g.interior.view() : null;
   h.map = g.mapOpen; h.gps = g.gpsSummary; h.opts = { ...g.opts }; h.vol = { ...g.audio.vol }; h.binds = { ...g.binds };
-  h.phone = { open: g.phoneOpen, incidents: g.incidents ? g.incidents.views() : [], msgs: g.phoneMsgs, people: g.peopleNearby(), places: g.placesNearby() };
+  // Telefon kapalıyken rehber/mekan listelerini HESAPLAMA: bu listeler 11 kez/sn
+  // tüm NPC'leri ve mekanları geziyordu. Aynı boş nesne kimliği React'in boşa
+  // yeniden çizmesini de engeller.
+  if (g.phoneOpen) {
+    h.phone = { open: true, incidents: g.incidents ? g.incidents.views() : [], msgs: g.phoneMsgs, people: g.peopleNearby(), places: g.placesNearby() };
+  } else if (h.phone.open) {
+    h.phone = { ...EMPTY_PHONE, msgs: g.phoneMsgs };
+  }
   const bs = g.ms.boss; h.boss = bs && bs.state !== 'dead' && g.mActive ? { name: 'DIEGO', hp: Math.max(0, bs.hp / bs.maxHp) } : null;
   if (g.mode === 'playing') h.mode = pl.dead ? 'dead' : g.paused ? 'paused' : 'playing';
   g.onHud({ ...h });

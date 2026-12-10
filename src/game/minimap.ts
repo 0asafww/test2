@@ -12,7 +12,7 @@ export const REGIONS: [string, number, number][] = [['MERKEZ', 0, 0], ['SANAYİ'
 export const PLACE_LABEL: Record<string, string> = {
   gun: 'Silah Mağazası', clothes: 'Moda Butik', home: 'Evin', hospital: 'Devlet Hastanesi', bank: 'Neon Bank',
   restaurant: 'Ristorante Costa', market: 'Neon Market', barber: 'Berber Salih', gym: 'Iron Coast Gym',
-  cafe: 'Café Luna', arcade: 'Neon Arcade',
+  cafe: 'Café Luna', arcade: 'Neon Arcade', police: 'Neon Karakol',
 };
 
 export function cellOf(gm: Game, x: number, z: number) { void gm; return Math.floor((x - ISLAND.minX + 200) / 50) + 100 * Math.floor((z - ISLAND.minZ + 200) / 50); }

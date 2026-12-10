@@ -85,14 +85,9 @@ export function perfTick(g: Game, dt: number) {
       const sorted = [...g.updWin].sort((a, b) => a - b);
       g.updP95 = +sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))].toFixed(2);
     }
-    if (g.gfx.auto && !g.paused && g.mode === 'playing') {
-      if (avg > 26 && g.gfx.scale <= 0.5 && g.viewK > 0.6) { g.viewK -= 0.1; g.goodT = 0; applyGfx(g); }
-      else if (avg > 26 && g.gfx.scale > 0.5) { g.gfx.scale = Math.max(0.5, g.gfx.scale - 0.08); applyGfx(g); }
-      else if (avg > 40 && g.gfx.shadows > 0) { g.gfx.shadows = 0; applyGfx(g); }
-      else if (avg > 30 && g.gfx.bloom) { g.gfx.bloom = false; applyGfx(g); }
-      else if (avg < 15) { g.goodT += 2; if (g.goodT >= 8 && g.gfx.scale < g.baseScale) { g.gfx.scale = Math.min(g.baseScale, g.gfx.scale + 0.06); g.goodT = 0; applyGfx(g); } }
-      else g.goodT = 0;
-    }
+    // Kullanıcının izni olmadan grafik kalitesini çözünürlüğü değiştirme YASAK.
+    // Otomatik çözünürlük düşürme / dinamik render scale KULLANILMAZ.
+    // Ölçüm yalnızca raporlama ve performans paneli için tutulur; hiçbir ayar değiştirilmez.
     g.lastAvg = avg;
   }
   g.perfT += dt;

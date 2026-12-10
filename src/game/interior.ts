@@ -204,6 +204,35 @@ export class Interior {
     col.addBox({ minX: X - 17.6, maxX: X - 17 + 7 * 1.3 + 0.6, minZ: Z + hz - 1.7, maxZ: Z + hz - 0.7, h: 1.8 });
     const signT = tex(512, 128, (c) => { c.fillStyle = '#0b0614'; c.fillRect(0, 0, 512, 128); c.font = 'bold 64px Impact, sans-serif'; c.textAlign = 'center'; c.fillStyle = '#ff3fa4'; c.shadowColor = '#ff3fa4'; c.shadowBlur = 24; c.fillText('NEON ARCADE', 256, 82); });
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(8, 2), new THREE.MeshBasicMaterial({ map: signT, toneMapped: false })); sign.position.set(X, 4.0, Z - hz + 0.05); G.add(sign);
+    // --- ek detay: ayakkabı rafı, top rafı, bar ve oturma
+    {
+      const shelf = new THREE.MeshStandardMaterial({ color: 0x3a2a1c, roughness: 0.7 });
+      const shelfBox = (w: number, h: number, d: number, x: number, y: number, z: number) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), shelf); m.position.set(x, y, z); m.castShadow = true; G.add(m); };
+      shelfBox(0.5, 1.8, 4.4, X - hx + 0.3, 0.9, Z + 3.0);
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 6; k++) {
+        const s = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.12, 0.3), new THREE.MeshStandardMaterial({ color: [0xf2f2f2, 0x2a2a32, 0xc23a3a][(r + k) % 3], roughness: 0.8 }));
+        s.position.set(X - hx + 0.32, 0.45 + r * 0.52, Z + 1.2 + k * 0.62); G.add(s);
+      }
+      // top dönüş rafı
+      const rack = new THREE.Group();
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 2; j++) {
+        const b = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), new THREE.MeshStandardMaterial({ color: [0x1b3aa0, 0xc23a3a, 0x2a8a4a, 0xd8a020][(i + j) % 4], roughness: 0.25, metalness: 0.25 }));
+        b.position.set(X + 6.0 + j * 0.26, 0.15 + i * 0.24, Z - 13.4); rack.add(b);
+      }
+      G.add(rack);
+      // bar + tabureler
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(7.5, 1.05, 1.0), new THREE.MeshStandardMaterial({ color: 0x2a1a3a, roughness: 0.5, metalness: 0.2 }));
+      bar.position.set(X + 14, 0.52, Z + hz - 3.2); bar.castShadow = true; G.add(bar);
+      col.addBox({ minX: X + 10.25, maxX: X + 17.75, minZ: Z + hz - 3.7, maxZ: Z + hz - 2.7, h: 1.1 });
+      for (let i = 0; i < 4; i++) {
+        const st = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.62, 10), new THREE.MeshStandardMaterial({ color: 0x14141c, roughness: 0.6 }));
+        st.position.set(X + 11.4 + i * 1.6, 0.31, Z + hz - 4.6); G.add(st);
+      }
+      // neon afiş
+      const pT = tex(256, 384, (c) => { const gr = c.createLinearGradient(0, 0, 0, 384); gr.addColorStop(0, '#12002a'); gr.addColorStop(1, '#5a1060'); c.fillStyle = gr; c.fillRect(0, 0, 256, 384); c.fillStyle = '#ff3fa4'; c.font = 'bold 52px Impact, sans-serif'; c.textAlign = 'center'; c.fillText('ARCADE', 128, 150); c.fillStyle = '#38e8ff'; c.font = 'bold 30px Impact, sans-serif'; c.fillText('OPEN', 128, 220); });
+      const poster = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.4), new THREE.MeshBasicMaterial({ map: pT, toneMapped: false }));
+      poster.position.set(X - hx + 0.07, 2.2, Z - 8); poster.rotation.y = Math.PI / 2; G.add(poster);
+    }
     G.position.y = 0;
     // etkileşim noktaları
     g.spots.push(

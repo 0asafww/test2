@@ -5,13 +5,17 @@ import { clamp } from './physics';
 import { applyGfx } from './gfx';
 import { emitHud } from './hudstate';
 
+// Varsayılan tuş atamaları burada tutulur: input.ts Game'i değer olarak import etmez
+// (döngüsel bağımlılık olmasın); Game.DEFAULT_BINDS bu sabite bağlanır.
+export const DEFAULT_BINDS: Record<string, string> = { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', interact: 'KeyF', reload: 'KeyR', radio: 'KeyQ', horn: 'KeyH', cam: 'KeyV', timeskip: 'KeyT', mute: 'KeyM', map: 'KeyN' };
+
 export function rebuildRemap(g: Game) {
   g.remap = {};
-  for (const [a, d] of Object.entries(Game.DEFAULT_BINDS)) if (g.binds[a] !== d) g.remap[d] = '_off';
-  for (const [a, d] of Object.entries(Game.DEFAULT_BINDS)) if (g.binds[a] !== d) g.remap[g.binds[a]] = d;
+  for (const [a, d] of Object.entries(DEFAULT_BINDS)) if (g.binds[a] !== d) g.remap[d] = '_off';
+  for (const [a, d] of Object.entries(DEFAULT_BINDS)) if (g.binds[a] !== d) g.remap[g.binds[a]] = d;
 }
 export function setBind(g: Game, action: string, code: string) { g.binds[action] = code; rebuildRemap(g); saveOpts(g); emitHud(g, true); }
-export function resetBinds(g: Game) { g.binds = { ...Game.DEFAULT_BINDS }; rebuildRemap(g); saveOpts(g); emitHud(g, true); }
+export function resetBinds(g: Game) { g.binds = { ...DEFAULT_BINDS }; rebuildRemap(g); saveOpts(g); emitHud(g, true); }
 export function setOpt(g: Game, k: string, v: never) { (g.opts as Record<string, unknown>)[k] = v; saveOpts(g); emitHud(g, true); }
 export function saveOpts(g: Game) { try { localStorage.setItem('neoncoast_opts_v1', JSON.stringify({ o: g.opts, b: g.binds })); } catch { /* */ } }
 export function loadOpts(g: Game) { try { const r = JSON.parse(localStorage.getItem('neoncoast_opts_v1') || 'null'); if (r) { Object.assign(g.opts, r.o); Object.assign(g.binds, r.b); rebuildRemap(g); } } catch { /* */ } }
@@ -52,7 +56,7 @@ export function handleKeyDown(g: Game, code: string) {
   if (g.mapOpen && (code === 'Escape' || code === 'KeyN')) { g.toggleMap(false); return; }
   if (code === 'KeyN' && !g.paused) { g.toggleMap(true); return; }
   if (g.phoneOpen && (code === 'Escape' || code === 'ArrowUp' || code === 'KeyP')) { g.togglePhone(false); return; }
-  if (code === 'ArrowUp' && !g.paused) { g.togglePhone(true); return; }
+  if ((code === 'ArrowUp' || code === 'KeyP') && !g.paused) { g.togglePhone(true); return; }
   if (code === 'Escape' || code === 'KeyP') { g.setPaused(!g.paused); return; }
   if (g.paused) return;
   if (code === 'Enter') g.dialogSkip = true;
@@ -61,6 +65,7 @@ export function handleKeyDown(g: Game, code: string) {
   if (code === 'KeyR') g.reload();
   if (code === 'KeyQ') { const n = g.audio.nextStation(); g.toast('📻 ' + n); }
   if (code === 'KeyV') { g.camMode = (g.camMode + 1) % 4; g.toast(['Kamera: omuz', 'Kamera: yakın', 'Kamera: kokpit', 'Kamera: birinci şahıs'][g.camMode]); }
+  if (code === 'KeyC') { g.camSide = -g.camSide; g.toast(g.camSide > 0 ? 'Kamera: sağ omuz' : 'Kamera: sol omuz'); }
   if (code === 'KeyU') { g.weather.toggle(); return; }
   if (code === 'KeyT') { g.hour += 1; g.world.setHour(g.hour); g.world.updateEnv(true); g.toast('Saat: ' + g.clock()); }
   if (code === 'KeyM') g.setMuted(!g.audio.muted);

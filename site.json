@@ -1,0 +1,13 @@
+{
+  "entrypoint": "worker.mjs",
+  "compatibilityDate": "2026-01-01",
+  "modules": [
+    {
+      "name": "worker.mjs",
+      "type": "esm",
+      "path": "/workspace/chats/937b59bcb21ba2996b3f4543/repo/site/worker.mjs"
+    }
+  ],
+  "assetsDirectory": "/workspace/chats/937b59bcb21ba2996b3f4543/repo/dist",
+  "spa": true
+}

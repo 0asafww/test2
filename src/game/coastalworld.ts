@@ -2,19 +2,24 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Colliders, groundHeight } from './physics';
 import { COASTAL_HOMES, COASTAL_ROAD_SAMPLES, COASTAL_STAIRS, isCoastalDistrict, nearestCoastalRoad } from './coastaldistrict';
-import { glbReady, instProp } from './glbmodels';
+import { glbReady, instProp, kit } from './glbmodels';
 
 type Placement = [number, number, number, number, number];
 
 function roadRibbon(samples: { x: number; y: number; z: number }[][], halfWidth: number, lift: number) {
-  const positions: number[] = [], indices: number[] = [];
+  const positions: number[] = [], uvs: number[] = [], indices: number[] = [];
   for (const path of samples) {
     const base = positions.length / 3;
+    let dist = 0;
     for (let i = 0; i < path.length; i++) {
+      const p = path[i];
+      if (i > 0) dist += Math.hypot(p.x - path[i - 1].x, p.z - path[i - 1].z);
       const a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)];
       const dx = b.x - a.x, dz = b.z - a.z, inv = 1 / (Math.hypot(dx, dz) || 1);
-      const nx = dz * inv, nz = -dx * inv, p = path[i];
+      const nx = dz * inv, nz = -dx * inv;
       positions.push(p.x + nx * halfWidth, p.y + lift, p.z + nz * halfWidth, p.x - nx * halfWidth, p.y + lift, p.z - nz * halfWidth);
+      const v = dist / 6;
+      uvs.push(0, v, 1, v);
     }
     for (let i = 0; i < path.length - 1; i++) {
       const a = base + i * 2, b = a + 2;
@@ -22,7 +27,29 @@ function roadRibbon(samples: { x: number; y: number; z: number }[][], halfWidth:
     }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3)); g.setIndex(indices); g.computeVertexNormals();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  g.setIndex(indices); g.computeVertexNormals();
+  return g;
+}
+
+/** Kıyı yolunun şehir ızgarasına bağlandığı ağzı geniş bir asfalt yamayla kapatır.
+ *  Böylece dar kıvrımlı yol, ızgara kavşağının ortasında kopuk bir leke gibi bitmez. */
+function junctionPads(mat: THREE.Material) {
+  const g = new THREE.Group();
+  const x0 = 338.668, x1 = 356.5, h0 = 9.6, h1 = 4.7;
+  for (const zc of [-169.334, 169.334]) {
+    const pos = [
+      x0, 0.088, zc - h0, x0, 0.088, zc + h0,
+      x1, 0.088, zc + h1, x1, 0.088, zc - h1,
+    ];
+    const uv = [x0 / 6, (zc - h0) / 6, x0 / 6, (zc + h0) / 6, x1 / 6, (zc + h1) / 6, x1 / 6, (zc - h1) / 6];
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex([0, 2, 1, 0, 3, 2]); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; g.add(m);
+  }
   return g;
 }
 
@@ -74,9 +101,20 @@ function makeSign(text: string) {
 
 export function buildCoastalDistrict(scene: THREE.Scene, col: Colliders, rnd: () => number, lampMat: THREE.MeshBasicMaterial) {
   const roads = COASTAL_ROAD_SAMPLES.map((r) => r.points);
-  const shoulders = new THREE.Mesh(roadRibbon(roads, 5.3, 0.035), new THREE.MeshStandardMaterial({ color: 0xb5b1a6, roughness: 0.94 }));
-  const asphalt = new THREE.Mesh(roadRibbon(roads, 3.8, 0.075), new THREE.MeshStandardMaterial({ color: 0x343a40, roughness: 0.93, metalness: 0.02 }));
-  shoulders.receiveShadow = true; asphalt.receiveShadow = true; scene.add(shoulders, asphalt);
+  // Şehir yolunun kendi asfalt/bordür malzemesini kullan: kıyı yolu ile ızgara
+  // aynı dokuyu ve rengi paylaşır, birleşme yeri görünmez olur.
+  const streetParts = kit('Street_4Lane');
+  const asphaltSrc = streetParts.find((p) => p.mat.name === 'MI_Asphalt')?.mat as THREE.MeshStandardMaterial | undefined;
+  const trimSrc = streetParts.find((p) => /Trim/.test(p.mat.name ?? ''))?.mat as THREE.MeshStandardMaterial | undefined;
+  const asphaltMat = asphaltSrc ? asphaltSrc.clone() : new THREE.MeshStandardMaterial({ color: 0x343a40, roughness: 0.93, metalness: 0.02 });
+  asphaltMat.vertexColors = false; asphaltMat.polygonOffset = true; asphaltMat.polygonOffsetFactor = -2; asphaltMat.polygonOffsetUnits = -2;
+  if (asphaltMat.map) { asphaltMat.map.wrapS = asphaltMat.map.wrapT = THREE.RepeatWrapping; asphaltMat.map.needsUpdate = true; }
+  const shoulderMat = trimSrc ? trimSrc.clone() : new THREE.MeshStandardMaterial({ color: 0xb5b1a6, roughness: 0.94 });
+  shoulderMat.vertexColors = false; shoulderMat.polygonOffset = true; shoulderMat.polygonOffsetFactor = -2; shoulderMat.polygonOffsetUnits = -2;
+  if (shoulderMat.map) { shoulderMat.map.wrapS = shoulderMat.map.wrapT = THREE.RepeatWrapping; shoulderMat.map.needsUpdate = true; }
+  const shoulders = new THREE.Mesh(roadRibbon(roads, 5.3, 0.035), shoulderMat);
+  const asphalt = new THREE.Mesh(roadRibbon(roads, 3.8, 0.075), asphaltMat);
+  shoulders.receiveShadow = true; asphalt.receiveShadow = true; scene.add(shoulders, asphalt, junctionPads(asphaltMat));
 
   let dashCount = 0;
   for (const path of roads) dashCount += Math.ceil(path.length / 3);
@@ -150,6 +188,26 @@ export function buildCoastalDistrict(scene: THREE.Scene, col: Colliders, rnd: ()
   if (glbReady()) {
     placementsByModel.forEach((placements, model) => { const g = instProp(model, 9.4, placements, true); if (g) scene.add(g); });
   } else addFallbackHomes(scene, allHomes);
+  // Veranda lambası + posta kutusu: evler gece de okunur, bahçe ölçeği netleşir.
+  {
+    const porch = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 8, 6), lampMat, allHomes.length);
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x3b3f44, roughness: 0.65, metalness: 0.45 });
+    const boxMat = new THREE.MeshStandardMaterial({ color: 0x8e4636, roughness: 0.72 });
+    const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.09, 1.05, 0.09), postMat, allHomes.length);
+    const boxes = new THREE.InstancedMesh(new THREE.BoxGeometry(0.34, 0.26, 0.46), boxMat, allHomes.length);
+    allHomes.forEach(([x, y, z, rot, scale], i) => {
+      const fx = Math.sin(rot), fz = Math.cos(rot), sx = Math.cos(rot), sz = -Math.sin(rot);
+      dummy.rotation.set(0, rot, 0); dummy.scale.setScalar(1);
+      dummy.position.set(x + fx * 5.4 * scale + sx * 2.7 * scale, y + 2.85 * scale, z + fz * 5.4 * scale + sz * 2.7 * scale);
+      dummy.updateMatrix(); porch.setMatrixAt(i, dummy.matrix);
+      const mx = x + fx * 7.9 * scale + sx * 4.5 * scale, mz = z + fz * 7.9 * scale + sz * 4.5 * scale;
+      dummy.position.set(mx, y + 0.52, mz); dummy.updateMatrix(); posts.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(mx, y + 1.14, mz); dummy.updateMatrix(); boxes.setMatrixAt(i, dummy.matrix);
+    });
+    porch.computeBoundingSphere(); posts.computeBoundingSphere(); boxes.computeBoundingSphere();
+    posts.castShadow = true; boxes.castShadow = true;
+    scene.add(porch, posts, boxes);
+  }
 
   // A small paved overlook, open toward the eastern ocean, marks the high point of the road.
   const vx = 459, vz = 65, vy = groundHeight(vx, vz);

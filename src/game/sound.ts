@@ -3,6 +3,7 @@
 // Tüm efektler sentezdir; kısa arayüz sesleri için plinkfx (CC0) korunur.
 import { play as plink, muted as plinkMuted } from 'plinkfx';
 import * as B from './soundbank';
+import { SAMPLES, SAMPLE_NAMES, SampleBank, type SampleName, type SampleSpec } from './samples';
 import { pickVictim, voicePriority } from './voicelimit';
 
 export const STATIONS = ['Radyo Kapalı', 'NEON FM · Synthwave', 'PLAYA BEATS · Latin Trap', 'SMOOTH WAVES · Chill'];
@@ -17,6 +18,12 @@ export interface SoundStats {
 }
 
 interface Voice { cat: SoundCat; prio: number; g: GainNode; lp: BiquadFilterNode; pan: PannerNode | null; until: number; dead?: boolean }
+
+const SURFACE_SAMPLE: Record<string, SampleName> = {
+  stone: 'step_stone', sand: 'step_sand', grass: 'step_grass',
+  wood: 'step_wood', metal: 'step_metal', wet: 'step_wet',
+};
+const GUN_SAMPLE: SampleName[] = ['punch', 'gun_pistol', 'gun_smg', 'gun_shotgun', 'gun_rocket'];
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
@@ -63,12 +70,18 @@ export class SoundEngine {
   private sirenGain!: GainNode;
   private sirenPan!: PannerNode;
   private hornGain!: GainNode;
-  private rainVoice: { stop(f?: number): void } | undefined;
-  private traffic: { osc: OscillatorNode; lp: BiquadFilterNode; g: GainNode; pan: PannerNode }[] = [];
+  private traffic: { src: AudioBufferSourceNode | null; lp: BiquadFilterNode; g: GainNode; pan: PannerNode }[] = [];
 
-  // motor (oyuncu)
-  private eng1!: OscillatorNode;
-  private eng2!: OscillatorNode;
+  /** Gerçek kayıt bankası (public/audio). */
+  bank: SampleBank | null = null;
+  private loopsOn = false;
+  private sirenSrc: AudioBufferSourceNode | null = null;
+  private freeG: GainNode[] = [];
+  private freeLp: BiquadFilterNode[] = [];
+  private freePan: PannerNode[] = [];
+
+  // motor (oyuncu) — gerçek kayıt döngüsü, hıza göre perde
+  private engSrc: AudioBufferSourceNode | null = null;
   private engGain!: GainNode;
   private engFilter!: BiquadFilterNode;
 
@@ -134,49 +147,25 @@ export class SoundEngine {
     this.musicFilter = ctx.createBiquadFilter(); this.musicFilter.type = 'lowpass'; this.musicFilter.frequency.value = 18000;
     this.musicBus.connect(this.musicFilter); this.musicFilter.connect(this.master);
 
-    // oyuncu motoru
-    this.eng1 = ctx.createOscillator(); this.eng1.type = 'sawtooth';
-    this.eng2 = ctx.createOscillator(); this.eng2.type = 'square';
+    // oyuncu motoru: gerçek kayıt döngüsü (startLoops'ta bağlanır)
     this.engFilter = ctx.createBiquadFilter(); this.engFilter.type = 'lowpass'; this.engFilter.frequency.value = 400;
     this.engGain = ctx.createGain(); this.engGain.gain.value = 0;
-    const g2 = ctx.createGain(); g2.gain.value = 0.35;
-    this.eng1.connect(this.engFilter); this.eng2.connect(g2); g2.connect(this.engFilter);
     this.engFilter.connect(this.engGain); this.engGain.connect(this.sfxBus);
-    this.eng1.start(); this.eng2.start();
 
-    // ambiyans döngüleri (ambLP üzerinden → iç mekan boğukluğu)
-    this.waveGain = this.loopNoise(this.noiseBuf, 'lowpass', 600, 0.6, 0);
-    const lfo = ctx.createOscillator(); lfo.frequency.value = 0.11;
-    const lg = ctx.createGain(); lg.gain.value = 0.05;
-    lfo.connect(lg); lg.connect(this.waveGain.gain); lfo.start();
-    this.cityGain = this.loopNoise(this.brownBuf, 'lowpass', 260, 0.7, 0);
-    this.crowdGain = this.loopNoise(this.noiseBuf, 'bandpass', 620, 0.9, 0);
-    const clfo = ctx.createOscillator(); clfo.frequency.value = 0.7;
-    const clg = ctx.createGain(); clg.gain.value = 0.35;
-    clfo.connect(clg); clg.connect((this.crowdGain.gain as AudioParam)); clfo.start();
-    this.windGain = this.loopNoise(this.noiseBuf, 'bandpass', 800, 0.4, 0);
-    this.rainGain = this.loopNoise(this.noiseBuf, 'highpass', 3200, 0.5, 0);
-    const cr = ctx.createOscillator(); cr.type = 'sine'; cr.frequency.value = 4300;
-    const cm = ctx.createGain(); cm.gain.value = 0;
-    const cl = ctx.createOscillator(); cl.type = 'square'; cl.frequency.value = 13;
-    const clg2 = ctx.createGain(); clg2.gain.value = 0.5;
-    cl.connect(clg2); clg2.connect(cm.gain);
-    this.cricketGain = ctx.createGain(); this.cricketGain.gain.value = 0;
-    cr.connect(cm); cm.connect(this.cricketGain); this.cricketGain.connect(this.ambLP);
-    cr.start(); cl.start();
-    this.skidGain = this.loopNoise(this.noiseBuf, 'bandpass', 1900, 3, 0);
+    // ambiyans katmanları: kayıt döngüleri için yalnız kazanç düğümleri
+    this.waveGain = this.ambGain(0);
+    this.cityGain = this.ambGain(0);
+    this.crowdGain = this.ambGain(0);
+    this.windGain = this.ambGain(0);
+    this.rainGain = this.ambGain(0);
+    this.cricketGain = this.ambGain(0);
+    this.skidGain = ctx.createGain(); this.skidGain.gain.value = 0; this.skidGain.connect(this.worldLP);
 
-    // siren (konumsal)
-    const so = ctx.createOscillator(); so.type = 'sawtooth'; so.frequency.value = 900;
-    const sl = ctx.createOscillator(); sl.frequency.value = 0.55;
-    const slg = ctx.createGain(); slg.gain.value = 330;
-    sl.connect(slg); slg.connect(so.frequency);
-    const sf = ctx.createBiquadFilter(); sf.type = 'bandpass'; sf.frequency.value = 1100; sf.Q.value = 1.2;
+    // siren (konumsal) — kayıt döngüsü startLoops'ta bağlanır
     this.sirenGain = ctx.createGain(); this.sirenGain.gain.value = 0;
     this.sirenPan = ctx.createPanner(); this.sirenPan.panningModel = 'equalpower'; this.sirenPan.distanceModel = 'inverse';
     this.sirenPan.refDistance = 20; this.sirenPan.maxDistance = 300; this.sirenPan.rolloffFactor = 1;
-    so.connect(sf); sf.connect(this.sirenGain); this.sirenGain.connect(this.sirenPan); this.sirenPan.connect(this.worldLP);
-    so.start(); sl.start();
+    this.sirenGain.connect(this.sirenPan); this.sirenPan.connect(this.worldLP);
 
     // korna
     const h1 = ctx.createOscillator(); h1.type = 'square'; h1.frequency.value = 392;
@@ -186,20 +175,74 @@ export class SoundEngine {
     h1.connect(hf); h2.connect(hf); hf.connect(this.hornGain); this.hornGain.connect(this.sfxBus);
     h1.start(); h2.start();
 
-    // yakın araç motorları (3 konumsal ses)
+    // yakın araç motorları (3 konumsal kayıt döngüsü)
     for (let i = 0; i < 3; i++) {
-      const osc = ctx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 60;
       const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600;
       const g = ctx.createGain(); g.gain.value = 0;
       const pan = ctx.createPanner(); pan.panningModel = 'equalpower'; pan.distanceModel = 'inverse';
       pan.refDistance = 10; pan.maxDistance = 120; pan.rolloffFactor = 1.4;
-      osc.connect(lp); lp.connect(g); g.connect(pan); pan.connect(this.worldLP);
-      osc.start();
-      this.traffic.push({ osc, lp, g, pan });
+      lp.connect(g); g.connect(pan); pan.connect(this.worldLP);
+      this.traffic.push({ src: null, lp, g, pan });
     }
 
     this.started = true;
     this.applyVolumes();
+
+    // gerçek kayıtlar: arka planda indir/çöz; her dosya hazır olunca döngüsü başlar.
+    const bank = new SampleBank(ctx);
+    this.bank = bank;
+    void bank.preload(SAMPLE_NAMES, (n) => this.onSample(n));
+  }
+
+  private ambGain(v: number) { const g = this.ctx.createGain(); g.gain.value = v; g.connect(this.ambLP); return g; }
+
+  /** Kayıt çözüldü: sürekli katmanlar ilk dosyada bir kez kurulur. */
+  private onSample(name: SampleName) {
+    if (!this.started) return;
+    if (!this.loopsOn && (name === 'loop_ocean' || name === 'loop_engine')) { this.startLoops(); return; }
+    if (this.loopsOn) this.startLoop(name);
+  }
+
+  private startLoops() {
+    if (this.loopsOn || !this.bank) return;
+    this.loopsOn = true;
+    for (const n of SAMPLE_NAMES) this.startLoop(n);
+  }
+
+  /** Tek bir döngü kaydını ilgili kanala bağla (zaten bağlıysa atla). */
+  private startLoop(name: SampleName) {
+    const dest = name === 'loop_ocean' ? this.waveGain
+      : name === 'loop_city' ? this.cityGain
+      : name === 'loop_crowd' ? this.crowdGain
+      : name === 'loop_wind' ? this.windGain
+      : name === 'loop_rain' ? this.rainGain
+      : name === 'loop_crickets' ? this.cricketGain
+      : name === 'loop_skid' ? this.skidGain
+      : name === 'loop_engine' ? this.engFilter
+      : name === 'loop_siren' ? this.sirenGain
+      : null;
+    if (!dest) return;
+    if (name === 'loop_engine') {
+      if (this.engSrc || !this.bank?.has(name)) return;
+      this.engSrc = this.loopSrc(name, dest, 0.8);
+      for (const v of this.traffic) if (!v.src) v.src = this.loopSrc(name, v.lp, 0.9);
+      return;
+    }
+    if (name === 'loop_siren') { if (!this.sirenSrc) this.sirenSrc = this.loopSrc(name, dest, 1); return; }
+    if (!this.bank?.has(name)) return;
+    if (this.loops.find((l) => l.name === name)) return;
+    const src = this.loopSrc(name, dest, 1);
+    if (src) this.loops.push({ name, src });
+  }
+
+  private loops: { name: SampleName; src: AudioBufferSourceNode }[] = [];
+
+  private loopSrc(name: SampleName, dest: AudioNode, rate: number): AudioBufferSourceNode | null {
+    const buf = this.bank?.get(name); if (!buf) return null;
+    const s = this.ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.playbackRate.value = rate;
+    s.connect(dest);
+    s.start(0, Math.random() * Math.max(0, buf.duration - 0.1));
+    return s;
   }
 
   resume() { if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume(); }
@@ -245,8 +288,13 @@ export class SoundEngine {
     const keep: Voice[] = [];
     for (const v of this.voices) {
       const gone = v.dead ? v.until < now - 0.15 : v.until < now - 0.6;
-      if (gone) { try { v.g.disconnect(); v.lp.disconnect(); v.pan?.disconnect(); } catch { /* */ } }
-      else keep.push(v);
+      if (gone) {
+        try { v.g.disconnect(); v.lp.disconnect(); v.pan?.disconnect(); } catch { /* */ }
+        // Düğümleri geri dönüştür: her ses için yeni düğüm kurulmaz.
+        if (this.freeG.length < 64) this.freeG.push(v.g);
+        if (this.freeLp.length < 64) this.freeLp.push(v.lp);
+        if (v.pan && this.freePan.length < 48) this.freePan.push(v.pan);
+      } else keep.push(v);
     }
     this.voices = keep;
   }
@@ -283,12 +331,14 @@ export class SoundEngine {
       if (idx < 0) { this.dropped++; return null; }
       this.kill(same[idx], 0.05); this.stolen++;
     }
-    const g = this.ctx.createGain(); g.gain.value = Math.max(0.0006, vol);
-    const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 18000;
+    const g = this.freeG.pop() ?? this.ctx.createGain();
+    g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(Math.max(0.0006, vol), now);
+    const lp = this.freeLp.pop() ?? this.ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 18000; lp.Q.value = 1;
     g.connect(lp);
     let pan: PannerNode | null = null;
     if (at) {
-      pan = this.ctx.createPanner();
+      pan = this.freePan.pop() ?? this.ctx.createPanner();
       pan.panningModel = this.hrtf ? 'HRTF' : 'equalpower';
       pan.distanceModel = 'inverse';
       pan.refDistance = ref; pan.maxDistance = 260; pan.rolloffFactor = 1.1;
@@ -309,6 +359,27 @@ export class SoundEngine {
       tone: (o) => this.tone(g, o),
     };
     return { ctx, v };
+  }
+
+  /** Kayıtlı sesi çal (hazır değilse false döner ve sentez yedeği kullanılır). */
+  private sfx(name: SampleName, cat: SoundCat, at: At | undefined, vol: number, base = 6, ref = 12, pitch = 1): boolean {
+    const buf = this.bank?.get(name); if (!buf) return false;
+    const spec: SampleSpec = SAMPLES[name];
+    const o = this.open(cat, at, vol * (spec.gain ?? 1), base, 'smp:' + name, ref); if (!o) return false;
+    const src = this.ctx.createBufferSource(); src.buffer = buf;
+    const r = spec.rate ? spec.rate[0] + Math.random() * (spec.rate[1] - spec.rate[0]) : 1;
+    src.playbackRate.value = r * pitch;
+    src.connect(o.v.g);
+    let dur = buf.duration / src.playbackRate.value;
+    if (spec.chunk) {
+      const take = Math.min(dur, spec.chunk);
+      const off = Math.random() * Math.max(0, buf.duration - take * src.playbackRate.value - 0.02);
+      src.start(0, off, take * src.playbackRate.value);
+      dur = take;
+    } else src.start(0);
+    o.v.until = this.ctx.currentTime + Math.min(dur, 8) + 0.25;
+    src.onended = () => { try { src.disconnect(); } catch { /* */ } };
+    return true;
   }
 
   private busFor(cat: SoundCat): AudioNode {
@@ -372,37 +443,52 @@ export class SoundEngine {
     osc.start(t); osc.stop(t + o.dur + 0.05);
   }
 
-  private loopNoise(buf: AudioBuffer, type: BiquadFilterType, freq: number, q: number, vol: number) {
-    const s = this.ctx.createBufferSource(); s.buffer = buf; s.loop = true;
-    const f = this.ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
-    const g = this.ctx.createGain(); g.gain.value = vol;
-    s.connect(f); f.connect(g); g.connect(this.ambLP);
-    s.start(0, Math.random() * 2);
-    return g;
-  }
-
   // ---------------------------------------------------------------- efektler
   gun(kind: number, vol = 1, at?: At) {
+    if (this.sfx(GUN_SAMPLE[kind] ?? 'gun_pistol', 'gun', at, 0.95 * vol, 12, 14)) return;
     const o = this.open('gun', at, 0.9 * vol, 12, 'gun' + kind, 14); if (!o) return;
     B.gun(o.ctx, kind);
   }
-  empty() { const o = this.open('ui', undefined, 0.4, 9, 'empty'); if (o) B.emptyClick(o.ctx); }
+  empty() { if (this.sfx('empty_click', 'ui', undefined, 0.5)) return; const o = this.open('ui', undefined, 0.4, 9, 'empty'); if (o) B.emptyClick(o.ctx); }
   reload() {
+    if (this.sfx('reload', 'impact', undefined, 0.75, 6)) return;
     const o = this.open('impact', undefined, 0.6, 6, 'reload'); if (!o) return;
     B.reload(o.ctx, 0);
     const o2 = this.open('impact', undefined, 0.55, 6, 'reload'); o2 && B.reload(o2.ctx, 1);
     const o3 = this.open('impact', undefined, 0.5, 6, 'reload'); o3 && B.reload(o3.ctx, 2);
   }
-  impact(vol = 1, at?: At) { const o = this.open('impact', at, 0.5 * vol, 5, 'imp', 8); if (o) B.impact(o.ctx, vol > 0.6); }
-  bodyHit(vol = 1, at?: At) { const o = this.open('impact', at, 0.6 * vol, 6, 'body', 8); if (o) B.bodyHit(o.ctx); }
-  hitmark() { const o = this.open('ui', undefined, 0.5, 8, 'hitmark'); if (o) o.ctx.tone({ type: 'square', f0: 1500, dur: 0.025, vol: 0.14 }); }
-  explosion(vol = 1, at?: At) { const o = this.open('impact', at, Math.min(1, 0.9 * vol), 16, 'boom', 40); if (o) B.explosion(o.ctx, vol > 0.6); }
-  crash(vol = 1, at?: At) { const o = this.open('impact', at, 0.85 * vol, 9, 'crash', 12); if (o) B.crash(o.ctx, vol > 0.5); }
-  door(at?: At) { const o = this.open('impact', at, 0.7, 6, 'door', 6); if (o) B.door(o.ctx); }
+  impact(vol = 1, at?: At) {
+    if (this.sfx('punch', 'impact', at, 0.45 * vol, 5, 8, 1.35)) return;
+    const o = this.open('impact', at, 0.5 * vol, 5, 'imp', 8); if (o) B.impact(o.ctx, vol > 0.6);
+  }
+  bodyHit(vol = 1, at?: At) {
+    if (this.sfx('body_hit', 'impact', at, 0.7 * vol, 6, 8)) return;
+    const o = this.open('impact', at, 0.6 * vol, 6, 'body', 8); if (o) B.bodyHit(o.ctx);
+  }
+  hitmark() {
+    if (this.sfx('ui_click', 'ui', undefined, 0.35, 8, 12, 1.25)) return;
+    const o = this.open('ui', undefined, 0.5, 8, 'hitmark'); if (o) o.ctx.tone({ type: 'square', f0: 1500, dur: 0.025, vol: 0.14 });
+  }
+  explosion(vol = 1, at?: At) {
+    if (this.sfx(vol > 0.6 ? 'explosion_big' : 'explosion_small', 'impact', at, Math.min(1.1, vol), 16, 40)) return;
+    const o = this.open('impact', at, Math.min(1, 0.9 * vol), 16, 'boom', 40); if (o) B.explosion(o.ctx, vol > 0.6);
+  }
+  crash(vol = 1, at?: At) {
+    if (this.sfx(vol > 0.5 ? 'crash_heavy' : 'crash_light', 'impact', at, 0.9 * vol, 9, 12)) return;
+    const o = this.open('impact', at, 0.85 * vol, 9, 'crash', 12); if (o) B.crash(o.ctx, vol > 0.5);
+  }
+  door(at?: At) {
+    if (this.sfx('car_door', 'impact', at, 0.8, 6, 6)) return;
+    const o = this.open('impact', at, 0.7, 6, 'door', 6); if (o) B.door(o.ctx);
+  }
   footstep(run: boolean, surface: B.Surface = 'stone', at?: At) {
+    if (this.sfx(SURFACE_SAMPLE[surface] ?? 'step_stone', 'foot', at, run ? 0.85 : 0.68, 3, 4)) return;
     const o = this.open('foot', at, run ? 0.9 : 0.7, 3, 'step' + surface, 4); if (o) B.step(o.ctx, surface, run);
   }
-  splash(at?: At) { const o = this.open('impact', at, 0.6, 6, 'splash', 6); if (o) B.splash(o.ctx); }
+  splash(at?: At) {
+    if (this.sfx('splash', 'impact', at, 0.75, 6, 6)) return;
+    const o = this.open('impact', at, 0.6, 6, 'splash', 6); if (o) B.splash(o.ctx);
+  }
   /** Trafik ışığı rölesi: kısa, konumlu tıkırtı (yakındaki kavşaktan gelir). */
   relay(at?: At) {
     const o = this.open('impact', at, 0.3, 4, 'relay', 8); if (!o) return;
@@ -410,6 +496,19 @@ export class SoundEngine {
     o.ctx.tone({ type: 'square', f0: 300, f1: 170, dur: 0.03, vol: 0.12 });
   }
   // ---------------------------------------------------------------- ortam sesleri (panlı)
+  /** Panlı ortam tek-atışı (kuş/martı) kayıttan. */
+  private ambSample(name: SampleName, pan: number, vol: number): boolean {
+    const buf = this.bank?.get(name); if (!buf) return false;
+    const spec: SampleSpec = SAMPLES[name];
+    const s = this.ctx.createBufferSource(); s.buffer = buf;
+    s.playbackRate.value = spec.rate ? spec.rate[0] + Math.random() * (spec.rate[1] - spec.rate[0]) : 1;
+    const p = this.ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
+    const g = this.ctx.createGain(); g.gain.value = vol;
+    s.connect(g); g.connect(p); p.connect(this.ambBus);
+    s.start(0);
+    s.onended = () => { try { s.disconnect(); g.disconnect(); p.disconnect(); } catch { /* */ } };
+    return true;
+  }
   /** Panlı ortam çıkışı (ucuz stereo panner, ortam veriyoluna bağlı). */
   private ambNode(pan: number) {
     const s = this.ctx.createStereoPanner();
@@ -417,15 +516,17 @@ export class SoundEngine {
     s.connect(this.ambBus);
     return s;
   }
-  /** Kuş cıvıltısı (gündüz, park/banliyö): 2–4 heceli. */
+  /** Kuş cıvıltısı (gündüz, park/banliyö): kayıttan. */
   bird(pan = 0, vol = 1) {
     if (!this.started || this.muted) return;
+    if (this.ambSample('bird', pan, 0.5 * vol)) return;
     const o = this.ambNode(pan), f = 2100 + Math.random() * 1600, n = 2 + Math.floor(Math.random() * 3);
     for (let i = 0; i < n; i++) this.tone(o, { type: 'sine', f0: f, f1: f * (1.15 + Math.random() * 0.22), dur: 0.05 + Math.random() * 0.05, vol: 0.07 * vol, delay: i * (0.06 + Math.random() * 0.07) });
   }
-  /** Martı çığlığı (kıyı): uzun, düşen çift ton. */
+  /** Martı çığlığı (kıyı): kayıttan. */
   gull(pan = 0, vol = 1) {
     if (!this.started || this.muted) return;
+    if (this.ambSample('gull', pan, 0.55 * vol)) return;
     const o = this.ambNode(pan), f = 880 + Math.random() * 420;
     this.tone(o, { type: 'sawtooth', f0: f, f1: f * 0.7, dur: 0.3, vol: 0.055 * vol, rev: 0.45 });
     this.tone(o, { type: 'sine', f0: f * 1.1, f1: f * 0.78, dur: 0.36, vol: 0.04 * vol, delay: 0.17, rev: 0.45 });
@@ -444,8 +545,12 @@ export class SoundEngine {
     this.tone(o, { type: 'sawtooth', f0: 100, f1: 98, dur: 0.9, vol: 0.035 * vol });
     this.tone(o, { type: 'sine', f0: 200, f1: 202, dur: 0.9, vol: 0.018 * vol, delay: 0.02 });
   }
-  pickup() { const o = this.open('ui', undefined, 0.5, 8, 'pickup'); if (!o) return; [0, 4, 7, 12].forEach((s, i) => o.ctx.tone({ type: 'triangle', f0: mtof(72 + s), dur: 0.15, vol: 0.22, delay: i * 0.05 })); }
+  pickup() {
+    if (this.sfx('pickup', 'ui', undefined, 0.6, 8)) return;
+    const o = this.open('ui', undefined, 0.5, 8, 'pickup'); if (!o) return; [0, 4, 7, 12].forEach((s, i) => o.ctx.tone({ type: 'triangle', f0: mtof(72 + s), dur: 0.15, vol: 0.22, delay: i * 0.05 }));
+  }
   cash() {
+    if (this.sfx('cash', 'ui', undefined, 0.7, 8)) return;
     this.fx2('ka-ching', { volume: 0.5 });
     const o = this.open('ui', undefined, 0.6, 8, 'cash'); if (!o) return;
     o.ctx.tone({ type: 'triangle', f0: 1318, dur: 0.08, vol: 0.2 });
@@ -456,7 +561,19 @@ export class SoundEngine {
   missionPass() { const o = this.open('ui', undefined, 0.6, 8, 'pass'); if (!o) return; [0, 4, 7, 12, 16].forEach((s, i) => o.ctx.tone({ type: 'triangle', f0: mtof(60 + s), dur: 0.9, vol: 0.2, delay: i * 0.12, rev: 0.5 })); }
   missionFail() { const o = this.open('ui', undefined, 0.6, 8, 'fail'); if (!o) return; [0, -3, -7, -12].forEach((s, i) => o.ctx.tone({ type: 'sawtooth', f0: mtof(55 + s), f1: mtof(52 + s), dur: 0.7, vol: 0.18, delay: i * 0.25, rev: 0.5 })); }
   wasted() { const o = this.open('ui', undefined, 0.8, 9, 'wasted'); if (!o) return; o.ctx.tone({ type: 'sawtooth', f0: 120, f1: 35, dur: 3, vol: 0.4, rev: 0.8 }); o.ctx.tone({ type: 'sine', f0: 55, f1: 30, dur: 3, vol: 0.6 }); }
-  honk(on: boolean) { if (this.started) this.hornGain.gain.setTargetAtTime(this.muted ? 0 : on ? 0.12 : 0, this.ctx.currentTime, 0.015); }
+  honk(on: boolean) {
+    if (!this.started) return;
+    if (!on) { if (this.hornGain) this.hornGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02); return; }
+    const buf = this.bank?.get('horn');
+    if (buf && !this.muted) {
+      const s = this.ctx.createBufferSource(); s.buffer = buf;
+      const g = this.ctx.createGain(); g.gain.value = 0.85 * this.vol.sfx;
+      s.connect(g); g.connect(this.sfxBus); s.start();
+      s.onended = () => { try { s.disconnect(); g.disconnect(); } catch { /* */ } };
+      return;
+    }
+    this.hornGain.gain.setTargetAtTime(this.muted ? 0 : 0.12, this.ctx.currentTime, 0.015);
+  }
   radioSwitch() { const o = this.open('ui', undefined, 0.5, 8, 'radio'); if (o) o.ctx.burst({ dur: 0.35, type: 'bandpass', f0: 1500, f1: 3000, q: 2, vol: 0.25 }); }
 
   // ---------------------------------------------------------------- sürekli sesler
@@ -473,17 +590,22 @@ export class SoundEngine {
     this.shiftT = Math.max(0, this.shiftT - 0.016);
     const rpm = clamp01((speed - gears[g]) / (gears[g + 1] - gears[g]) * 0.8 + 0.2 + throttle * 0.05) * (this.shiftT > 0 ? 0.72 : 1);
     if (this.shiftT > 0) throttle *= 0.2;
-    const f = 38 + rpm * 70 + g * 6;
-    this.eng1.frequency.setTargetAtTime(f, t, 0.05);
-    this.eng2.frequency.setTargetAtTime(f * 0.5, t, 0.05);
-    this.engFilter.frequency.setTargetAtTime(300 + rpm * 700 + throttle * 700, t, 0.08);
-    this.engGain.gain.setTargetAtTime((0.1 + throttle * 0.1 + rpm * 0.06) * vol, t, 0.08);
+    // Kayıt döngüsünün perdesi motor devrine bağlı (osilatör yok).
+    this.engSrc?.playbackRate.setTargetAtTime(0.62 + rpm * 0.95 + throttle * 0.18, t, 0.06);
+    this.engFilter.frequency.setTargetAtTime(320 + rpm * 900 + throttle * 800, t, 0.08);
+    this.engGain.gain.setTargetAtTime((0.06 + throttle * 0.06 + rpm * 0.04) * vol, t, 0.08);
   }
-  setSkid(level: number) { if (this.started) this.skidGain.gain.setTargetAtTime(this.muted ? 0 : level * 0.2, this.ctx.currentTime, 0.04); }
+  setSkid(level: number) { if (this.started) this.skidGain.gain.setTargetAtTime(this.muted ? 0 : level * 0.45, this.ctx.currentTime, 0.04); }
   setSiren(level: number, at?: At) {
     if (!this.started) return;
-    this.sirenGain.gain.setTargetAtTime(this.muted ? 0 : level * 0.07, this.ctx.currentTime, 0.2);
+    const t = this.ctx.currentTime;
+    this.sirenGain.gain.setTargetAtTime(this.muted ? 0 : level * 0.5, t, 0.2);
     if (at) this.setPan(this.sirenPan, at);
+    // Karışım (ducking): siren sesi yükselince radyo ve şehir uğultusu kısılır,
+    // böylece siren/silah sesleri maskelenmez. Siren susunca eski seviye döner.
+    const duck = 1 - 0.55 * clamp01(level);
+    this.musicBus.gain.setTargetAtTime(this.station > 0 && this.inCarRadio ? 0.55 * this.vol.music * duck : 0, t, 0.25);
+    this.ambBus.gain.setTargetAtTime(duck, t, 0.3);
   }
   /** En yakın 3 aracın motoru: trafik uğultusu gerçek araçlardan gelir. */
   setTraffic(list: { x: number; z: number; speed: number; throttle: number; yaw: number }[]) {
@@ -494,7 +616,7 @@ export class SoundEngine {
       if (!c) { v.g.gain.setTargetAtTime(0, t, 0.15); continue; }
       const d = Math.hypot(c.x - this.pos.x, c.z - this.pos.z);
       const k = clamp01(1 - d / 90);
-      v.osc.frequency.setTargetAtTime(46 + Math.abs(c.speed) * 2.2 + c.throttle * 20, t, 0.08);
+      v.src?.playbackRate.setTargetAtTime(0.7 + Math.abs(c.speed) * 0.028 + c.throttle * 0.22, t, 0.08);
       v.lp.frequency.setTargetAtTime(500 + Math.abs(c.speed) * 18, t, 0.1);
       v.g.gain.setTargetAtTime(this.muted ? 0 : (0.02 + 0.07 * c.throttle) * k, t, 0.1);
       this.setPan(v.pan, { x: c.x, y: 1, z: c.z });
@@ -503,10 +625,8 @@ export class SoundEngine {
 
   setRain(v: number, indoors: boolean) {
     if (!this.started) return;
-    if (v > 0.25 && !this.rainVoice && !this.muted) this.rainVoice = this.fx2('rain-loop', { volume: 0.35 });
-    else if (v < 0.08 && this.rainVoice) { this.rainVoice.stop(1.5); this.rainVoice = undefined; }
-    if (indoors && this.rainVoice) { this.rainVoice.stop(0.5); this.rainVoice = undefined; }
-    this.rainGain.gain.setTargetAtTime(v * (indoors ? 0.02 : 0.11), this.ctx.currentTime, 0.5);
+    // Yağmur kaydı her zaman döner; seviye kazancı belirler (yeni düğüm kurulmaz).
+    this.rainGain.gain.setTargetAtTime(v * (indoors ? 0.05 : 0.5), this.ctx.currentTime, 0.5);
   }
 
   updateAmbient(dt: number, o: { night: number; water: number; speed: number; indoors?: boolean; nearCars?: number; nearPeds?: number }) {
@@ -515,12 +635,12 @@ export class SoundEngine {
     this.indoors = !!o.indoors;
     this.ambLP.frequency.setTargetAtTime(o.indoors ? 850 : 18000, t, 0.25);
     // deniz: yalnız kıyıya yakınken duyulur; kıyıdan uzaklaşınca susar (water: kıyıya yakınlıkla 0..1).
-    this.waveGain.gain.setTargetAtTime(o.water * o.water * 0.1, t, 0.5);
+    this.waveGain.gain.setTargetAtTime(o.water * o.water * 0.45, t, 0.5);
     const cars = clamp01((o.nearCars ?? 4) / 6);
-    this.cityGain.gain.setTargetAtTime((0.02 + cars * 0.16) * (1 - o.water * 0.6), t, 0.5);
-    this.crowdGain.gain.setTargetAtTime(clamp01((o.nearPeds ?? 4) / 12) * 0.055, t, 0.6);
-    this.windGain.gain.setTargetAtTime(0.01 + o.speed * 0.0025 + o.water * 0.03, t, 0.3);
-    this.cricketGain.gain.setTargetAtTime(o.night * 0.015 * (1 - o.speed / 40), t, 0.6);
+    this.cityGain.gain.setTargetAtTime((0.05 + cars * 0.5) * (1 - o.water * 0.6), t, 0.5);
+    this.crowdGain.gain.setTargetAtTime(clamp01((o.nearPeds ?? 4) / 12) * 0.3, t, 0.6);
+    this.windGain.gain.setTargetAtTime(0.05 + o.speed * 0.01 + o.water * 0.12, t, 0.3);
+    this.cricketGain.gain.setTargetAtTime(o.night * 0.24 * (1 - o.speed / 40), t, 0.6);
     // Kuş/martı tek-atım sesleri Ambience (cooldown'lu) tarafından çalınır; burada ikinci bir zamanlayıcı yok.
     this.debugTick(dt);
   }

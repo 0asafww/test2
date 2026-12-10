@@ -18,6 +18,7 @@ export class Venues {
   private ret = { x: 0, z: 0 };
   private lights: Record<string, THREE.PointLight[]> = {};
   private mannequins: HumanModel[] = [];
+  private posterMat: THREE.MeshBasicMaterial | null = null;
 
   constructor(private g: Game) {
     (Object.keys(VENUES) as VenueId[]).forEach((id) => this.build(id));
@@ -57,28 +58,74 @@ export class Venues {
     } catch { /* model yoksa mekan boş kalsın */ }
   }
 
+  /** Tutuklanma: oyuncuyu karakolun gözaltı hücresine koyar; çıkış kapısı karakolun önüne açar. */
+  jail() {
+    const g = this.g, V = VENUES.police, ps = g.spotById('police');
+    this.forceExit();                       // eski mekânın ışığı ve iç mekan bayrağı kapanır
+    this.ret = ps ? { x: ps.x, z: ps.z + 2 } : { x: V.x, z: V.z + V.hz + 2.6 };
+    // Hücrenin ortası: ranza (10.6/-3.4), tuvalet (5.6/-7.6) ve parmaklıklardan uzak.
+    g.teleportPlayer(V.x + 7.0, V.z - 5.0, -Math.PI / 2);
+    g.pl.vx = 0; g.pl.vz = 0; g.pl.vy = 0;
+    this.current = 'police'; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
+    for (const l of this.lights.police ?? []) l.intensity = 3.4;
+  }
+  /** Işınlama ile mekândan çıkıldı: çıkış noktasına dokunmadan yalnız iç mekan durumunu kapat. */
+  forceExit() {
+    const id = this.current; if (!id) return;
+    this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
+    for (const l of this.lights[id] ?? []) l.intensity = 0;
+  }
   enter(id: VenueId) {
-    const g = this.g, V = VENUES[id]; this.ret = { x: g.player.x, z: g.player.z };
+    const g = this.g, V = VENUES[id];
+    if (this.current && this.current !== id) this.forceExit();
+    this.ret = { x: g.player.x, z: g.player.z };
     g.teleportPlayer(V.x, V.z + V.hz - 2.6, Math.PI);
     this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
     for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
     g.toast(V.title);
   }
+  /** Oyuncuyu mekânın içine yerleştirir (yeni oyun evde başlar). */
+  spawnInside(id: VenueId) {
+    const g = this.g, V = VENUES[id];
+    // Dışarı çıkış noktası: şehirdeki mekân giriş kapısı (su/derin araziye ışınlanmayı önler).
+    // Yeni oyunda çıkış noktası şehir merkezine (deniz/derin arazi değil).
+    this.ret = { x: 0, z: 0 };
+    g.teleportPlayer(V.x - 2.0, V.z + V.hz - 4.2, Math.PI);
+    this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
+    for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
+  }
   exit() {
     const id = this.current; if (!id) return;
-    this.g.teleportPlayer(this.ret.x, this.ret.z + 3, 0);
-    this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
-    for (const l of this.lights[id]) l.intensity = 0;
+    // Çıkışta kısa kararma/açılma efekti.
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => { overlay.style.opacity = '1'; });
+    setTimeout(() => {
+      this.g.teleportPlayer(this.ret.x, this.ret.z + 3, 0);
+      this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
+      for (const l of this.lights[id]) l.intensity = 0;
+      requestAnimationFrame(() => { overlay.style.opacity = '0'; });
+      setTimeout(() => overlay.remove(), 260);
+    }, 220);
   }
 
   /** E ile kullanılan noktalar. true = işlendi. */
   use(sid: string): boolean {
     const g = this.g;
-    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym'];
+    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym', 'police'];
     const vid = enterIds.find((v) => v === sid);
     if (vid) { this.enter(vid); return true; }
     if (sid.endsWith('_exit')) { if (this.current) this.exit(); return true; }
     if (sid === 'gun_counter') { g.openShop('gun'); return true; }
+    if (sid === 'police_counter') { g.openShop('police'); return true; }
+    if (sid === 'police_cell') {
+      // Hücre kapısından çıkar: nöbetçi masasının önüne geç (karakol içinde kalırsın).
+      const V = VENUES.police;
+      g.teleportPlayer(V.x - 3.5, V.z - 4.2, Math.PI / 2);
+      g.toast('Hücre kapısı açıldı — çıkış kapısı güneyde');
+      return true;
+    }
     if (sid === 'clothes_counter' || sid === 'clothes_mirror' || sid === 'home_wardrobe') { g.openShop('clothes'); return true; }
     if (sid === 'home_bed') { g.sleepAtHome(); return true; }
     if (sid === 'home_fridge') {
@@ -86,6 +133,16 @@ export class Venues {
       g.pl.hp = Math.min(100, g.pl.hp + 25); g.audio.cash(); g.toast('Buzdolabından bir şeyler atıştırdın (+25 can)'); return true;
     }
     if (sid === 'home_tv') { g.hour += 1; g.world.setHour(g.hour); g.toast('Bir saat TV izledin'); return true; }
+    if (sid === 'home_shower') {
+      if (g.pl.hp >= 100) { g.toast('Zaten temizsin'); return true; }
+      g.pl.hp = Math.min(100, g.pl.hp + 15); g.hour += 0.33; g.world.setHour(g.hour);
+      g.toast('Sıcak duş (+15 can, 20 dk)'); return true;
+    }
+    if (sid === 'home_cook') {
+      if (g.pl.hp >= 100) { g.toast('Karnın tok'); return true; }
+      g.pl.hp = Math.min(100, g.pl.hp + 20); g.hour += 0.5; g.world.setHour(g.hour);
+      g.audio.cash(); g.toast('Ev yemeği (+20 can, 30 dk)'); return true;
+    }
     // ---- yeni mekanlar
     if (sid === 'hospital_reception' || sid === 'hospital_bed') { g.openShop('hospital'); return true; }
     if (sid === 'bank_teller' || sid === 'bank_atm') { g.openShop('bank'); return true; }
@@ -147,6 +204,9 @@ export class Venues {
     } else if (id === 'barber') {
       push('barber_chair', X - 4, Z - 3.0, 'Saç kestir & tarzını değiştir', '#9ec7ff', '✂', 2.0);
       push('barber_wash', X + 4, Z - 4.6, 'Yıkama + masaj (+10 can)', '#bfe0ff', '●');
+    } else if (id === 'police') {
+      push('police_counter', X - 5.0, Z - 7.1, 'Nöbetçi masası · ifade ve eşya', '#3a7bff', '★', 2.2);
+      push('police_cell', X + 8.0, Z - 6.0, 'Gözaltı hücresi', '#9ec7ff', '▯');
     } else if (id === 'gym') {
       push('gym_bench', X - 6.4, Z - 3.0, 'Ağırlık · kondisyon zırhı', '#ffcf6a', '✚', 2.0);
       push('gym_treadmill', X + 1.6, Z - 5.0, 'Koşu bandı · hız geliştir', '#c9a0ff', '▶', 2.0);
@@ -189,6 +249,34 @@ export class Venues {
     const spots = g.spots;
     const exitSpot = (sid: string) => spots.push({ id: sid, x: X, z: Z + hz - 1.8, r: 2.0, label: 'Çıkış', color: '#ffffff', icon: '⮌' });
 
+    // ---- her odada ortak detay: süpürgelik, tavan paneli, duvar afişi, saat
+    {
+      const skirt = std(0x2a2a2e, 0.8);
+      box(hx * 2 - 0.2, 0.16, 0.06, 0, 0.08, -hz + 0.05, skirt);
+      box(hx * 2 - 0.2, 0.16, 0.06, 0, 0.08, hz - 0.05, skirt);
+      box(0.06, 0.16, hz * 2 - 0.2, -hx + 0.05, 0.08, 0, skirt);
+      box(0.06, 0.16, hz * 2 - 0.2, hx - 0.05, 0.08, 0, skirt);
+      const panelM = new THREE.MeshBasicMaterial({ color: 0xfff4e0, toneMapped: false });
+      for (const px of [-hx / 2, hx / 2]) for (const pz of [-hz / 3, hz / 3]) box(1.8, 0.05, 0.7, px, H - 0.07, pz, panelM);
+      if (!this.posterMat) {
+        const t = canvasTex(256, 384, (c) => {
+          const gr = c.createLinearGradient(0, 0, 256, 384);
+          gr.addColorStop(0, '#1a1040'); gr.addColorStop(0.55, '#6a2a8c'); gr.addColorStop(1, '#ff5fa8');
+          c.fillStyle = gr; c.fillRect(0, 0, 256, 384);
+          c.strokeStyle = 'rgba(255,255,255,0.6)'; c.lineWidth = 5;
+          for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(128, 150, 24 + i * 20, 0, 7); c.stroke(); }
+          c.fillStyle = '#8ff4ff'; c.font = 'bold 34px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText('NEON', 128, 310); c.fillText('COAST', 128, 348);
+        }, [1, 1]);
+        this.posterMat = new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+      }
+      for (const [px, pz, ry] of [[-hx + 0.06, hz / 2, Math.PI / 2], [hx - 0.06, -hz / 2, -Math.PI / 2]] as [number, number, number][]) {
+        const p = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.2), this.posterMat);
+        p.position.set(X + px, 1.95, Z + pz); p.rotation.y = ry; G.add(p);
+      }
+      const clock = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.06, 20).rotateX(Math.PI / 2), std(0xf2f2f2, 0.5));
+      clock.position.set(X, 2.9, Z + hz - 0.09); clock.rotation.y = Math.PI; G.add(clock);
+    }
+
     if (def) {
       for (const it of def.items) {
         if (it.k === 'sign') { sign(it.text, it.bg, it.fg, it.w); continue; }
@@ -199,6 +287,47 @@ export class Venues {
         }
         put(it.name, it.h, it.x, it.z, it.ry ?? 0, it.y ?? 0);
         if (it.solid) solid(it.x - 0.6, it.x + 0.6, it.z - 0.6, it.z + 0.6, it.h);
+      }
+      // ---- oda tipine özel ek mobilya ve detay
+      if (id === 'hospital') {
+        for (let i = -2; i <= 2; i++) put('f_chairModernCushion', 0.85, i * 1.4, hz - 2.6, Math.PI);
+        for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) box(0.6, 0.5, 0.4, hx - 0.9, 0.6 + r * 0.55, -2 + k * 0.9, std(0xdbe6ee, 0.6));
+        for (const bz of [-4, 0, 4]) { box(0.08, 2.1, 0.08, -6.2, 1.05, bz, std(0xaab8c6, 0.5, 0.5)); box(0.5, 0.06, 0.3, -6.2, 2.1, bz, std(0xdfe8f0, 0.5)); }
+        box(2.2, 0.9, 0.6, 2.2, 0.45, hz - 1.2, std(0xd7e2ea, 0.6), 0);
+        put('f_pottedPlant', 1.3, 9.2, -6.8);
+      } else if (id === 'bank') {
+        for (let k = 0; k < 6; k++) { box(0.08, 0.95, 0.08, -3 + k * 1.4, 0.48, 2.4, std(0x9aa3b2, 0.4, 0.8)); box(0.08, 0.95, 0.08, -3 + k * 1.4, 0.48, 4.0, std(0x9aa3b2, 0.4, 0.8)); }
+        box(5.4, 0.05, 0.05, 0.5, 0.8, 2.4, std(0x2b3442, 0.5)); box(5.4, 0.05, 0.05, 0.5, 0.8, 4.0, std(0x2b3442, 0.5));
+        for (let r = 0; r < 4; r++) for (let k = 0; k < 8; k++) box(0.42, 0.3, 0.12, -hx + 0.1, 1.1 + r * 0.36, -2 + k * 0.52, std(0x455160, 0.4, 0.5));
+        box(1.1, 0.9, 0.5, 7.6, 0.45, 6.6, std(0x1f2937, 0.6), 0); put('f_pottedPlant', 1.4, -9.2, -7.6);
+      } else if (id === 'restaurant') {
+        box(0.8, 1.05, 8.0, hx - 1.0, 0.52, 1.0, std(0x4a2c18, 0.7), 0); solid(hx - 1.5, hx - 0.5, -3.2, 5.2, 1.1);
+        for (let k = 0; k < 6; k++) put('f_chairModernCushion', 0.85, hx - 1.9, -2.6 + k * 1.4, -Math.PI / 2);
+        for (let k = 0; k < 9; k++) box(0.16, 0.34, 0.16, hx - 0.6, 1.25 + (k % 3) * 0.36, -2.4 + Math.floor(k / 3) * 1.6, std([0x2f6b3a, 0x6b2030, 0xc2a24a][k % 3], 0.3, 0.1));
+        box(0.55, 0.05, 3.2, hx - 0.6, 2.42, -1.0, std(0x3a2416, 0.7));
+        put('f_pottedPlant', 1.4, -9.2, -7.6); put('f_lampRoundFloor', 1.6, 8.6, -3.4);
+      } else if (id === 'market') {
+        box(2.6, 1.0, 1.2, -7.0, 0.5, 4.6, std(0x9aa3ad, 0.5, 0.3)); box(2.6, 0.45, 1.1, -7.0, 1.28, 4.6, std(0xbfe8ff, 0.15, 0.1));
+        box(2.0, 0.9, 1.0, 4.6, 0.45, 6.6, std(0x5b6472, 0.7), 0); solid(3.6, 5.6, 6.1, 7.1, 1.0);
+        for (let k = 0; k < 3; k++) box(0.55, 0.4, 0.55, 3.6 + k * 0.6, 0.2, 5.0, std([0x2f8a4a, 0xc23a3a, 0x2f5ac2][k], 0.8));
+        for (let s = 0; s < 4; s++) for (let r = 0; r < 3; r++) for (let k = 0; k < 5; k++) box(0.3, 0.26, 0.3, -7.5 + s * 5, 0.62 + r * 0.42, -4.0 + k * 1.6, std([0xd8dde2, 0xe0c05a, 0x8fd8a0, 0xd88a6a][(r + k) % 4], 0.85));
+        put('f_pottedPlant', 1.3, -9.4, -7.4);
+      } else if (id === 'barber') {
+        for (let r = 0; r < 3; r++) for (let k = 0; k < 6; k++) box(0.22, 0.3, 0.16, -hx + 0.35, 1.3 + r * 0.42, -3.0 + k * 0.36, std([0x2f6bb0, 0xb0304a, 0x50d8a0, 0xd8b050][(r + k) % 4], 0.4, 0.2));
+        box(0.35, 0.05, 2.4, -hx + 0.35, 1.1, -2.1, std(0x2a2a30, 0.6));
+        put('f_tableCoffee', 0.42, 1.2, 3.6); put('f_chairModernCushion', 0.85, 0, 3.6, Math.PI); put('f_chairModernCushion', 0.85, 2.4, 3.6, 0); put('f_radio', 0.28, 1.2, 3.6, 0, 0.42);
+        put('f_pottedPlant', 1.3, 9.2, -7.2);
+      } else if (id === 'gym') {
+        for (let k = 0; k < 4; k++) box(0.22, 0.22, 1.9, -8.4 + k * 0.5, 0.11, 1.2, std(0x1c1f24, 0.5, 0.4));
+        box(1.9, 0.9, 0.5, 8.4, 0.45, 6.6, std(0x2a2f36, 0.5, 0.3)); for (let k = 0; k < 3; k++) box(0.5, 0.55, 0.4, 7.7 + k * 0.6, 1.05, 6.6, std(0x3aa0c8, 0.3, 0.1));
+        box(1.6, 0.02, 3.2, 5.0, 0.02, 2.4, std(0x2a4a3a, 0.9)); box(1.6, 0.02, 3.2, -5.4, 0.02, 2.4, std(0x4a2a3a, 0.9));
+        box(1.4, 0.7, 0.1, 0, 2.6, -hz + 0.12, std(0x101216, 0.5)); put('f_pottedPlant', 1.3, 9.2, 7.4);
+      }
+      if (id === 'police') {
+        // parmaklıklar: yalnız hücre kapısı boşluğu (z -4.0 … -2.4) açık kalır
+        solid(4.3, 4.5, -8.9, -4.0, 2.8);
+        solid(4.3, 4.5, -2.4, -1.0, 2.8);
+        solid(4.3, 12.9, -9.0, -8.8, 2.8);
       }
       this.addSpots(id, X, Z);
       this.spawnStaff(id, X, Z);
@@ -257,24 +386,84 @@ export class Venues {
       spots.push({ id: 'clothes_mirror', x: X + hx - 1.5, z: Z, r: 1.4, label: 'Aynada dene', color: '#ff5fa8', icon: '✦' });
       exitSpot('clothes_exit');
     } else {
+      // ---- OYUNCUNUN EVİ: dört bölmeli daire (yatak odası · banyo · mutfak · salon)
       sign('EV', '#2b2118', '#ffd9a0', 3);
-      // yatak odası (sol), oturma (orta), mutfak (kuzey)
-      put('f_bedDouble', 0.7, -hx + 2.4, -hz + 3.0, Math.PI / 2); solid(-hx, -hx + 3.8, -hz + 1.2, -hz + 4.8, 0.8);
-      put('f_cabinetBedDrawerTable', 0.6, -hx + 0.9, -hz + 5.6, Math.PI / 2); put('f_lampRoundTable', 0.5, -hx + 0.9, -hz + 5.6, 0, 0.6);
-      put('f_bookcaseClosedWide', 1.9, -hx + 0.6, -hz + 8, Math.PI / 2); solid(-hx, -hx + 1.0, -hz + 6.6, -hz + 9.4, 2);
-      put('f_loungeSofa', 0.85, 0, 1.5, 0); solid(-1.3, 1.3, 1.0, 2.0, 0.85); put('f_tableCoffee', 0.4, 0, -0.5); put('f_rugRectangle', 0.03, 0, -0.3, 0, 0.03);
-      put('f_cabinetTelevisionDoors', 0.6, 0, -hz + 7.5, 0); put('f_televisionModern', 0.7, 0, -hz + 7.5, 0, 0.6); solid(-1.1, 1.1, -hz + 6.9, -hz + 8.1, 1.3);
-      for (let i = 0; i < 4; i++) put(i === 1 ? 'f_kitchenSink' : 'f_kitchenCabinet', 0.95, hx - 1.0 - i * 1.05, -hz + 0.7, Math.PI); put('f_kitchenFridgeBuiltIn', 1.9, hx - 5.4, -hz + 0.6, Math.PI); put('f_kitchenStove', 0.95, hx - 6.5, -hz + 0.6, Math.PI);
-      solid(hx - 7.3, hx, -hz, -hz + 1.4, 1.9);
-      put('f_desk', 0.75, hx - 2.2, 3, -Math.PI / 2); put('f_chairDesk', 0.95, hx - 3.4, 3, Math.PI / 2); put('f_computerScreen', 0.45, hx - 1.9, 3, -Math.PI / 2, 0.75); put('f_computerKeyboard', 0.04, hx - 2.6, 3, -Math.PI / 2, 0.76); solid(hx - 3.0, hx - 0.8, 2.0, 4.0, 0.8);
-      put('f_pottedPlant', 1.3, hx - 1, hz - 1.4); put('f_plantSmall2', 0.6, -hx + 1, hz - 1.4); put('f_bear', 0.4, -hx + 2.6, -hz + 3.6, 0.5, 0.7);
-      // gardırop: duvara dayalı dolap
-      box(2.4, 2.1, 0.7, -hx + 2.4, 1.05, hz - 0.5, std(0x5a3d26, 0.7)); box(0.04, 1.9, 0.02, -hx + 2.4, 1.05, hz - 0.84, std(0x2a1c10)); solid(-hx + 1.1, -hx + 3.7, hz - 0.9, hz, 2.1);
+      const paint = std(0xd9cdb8, 0.92), tileM = std(0xdfe6ea, 0.5), trim = std(0xf2ece2, 0.7);
+      const part = (w: number, h: number, d: number, x: number, y: number, z: number) => box(w, h, d, x, y, z, paint);
+      // yatak odası | salon (kuzeyde, kapı boşluğu z=0..3)
+      part(0.16, H, 9.0, 0.5, H / 2, -4.5); solid(0.42, 0.58, -9, 0.0, H);
+      // mutfak | salon (kapı boşluğu x=4..6.5)
+      part(3.5, H, 0.16, 2.25, H / 2, -3.5); solid(0.5, 4.0, -3.58, -3.42, H);
+      part(4.5, H, 0.16, 8.75, H / 2, -3.5); solid(6.5, 11, -3.58, -3.42, H);
+      // banyo duvarları (kapı x=-4, z=-7.4..-6.5)
+      part(6.9, H, 0.16, -7.55, H / 2, -6.5); solid(-11, -4.1, -6.58, -6.42, H);
+      part(0.16, H, 1.6, -4.0, H / 2, -8.2); solid(-4.08, -3.92, -9, -7.4, H);
+      box(6.8, 0.02, 2.3, -7.5, 0.035, -7.7, tileM);
+      // kapı söveleri
+      for (const [z, h] of [[-6.7, 2.1], [-3.4, 2.1]] as [number, number][]) box(0.22, h, 0.22, 0.5, h / 2, z, trim);
+      box(0.22, 2.1, 0.22, 4.0, 1.05, -3.5, trim); box(0.22, 2.1, 0.22, 6.5, 1.05, -3.5, trim);
+      lamp(-7.6, -7.7, 0xffe6c8); lamp(7.0, 1.6, 0xfff0d8);
+
+      // --- yatak odası
+      put('f_bedDouble', 0.7, -9.4, 5.2, Math.PI / 2); solid(-11, -7.4, 3.4, 7.0, 0.9);
+      put('f_cabinetBedDrawerTable', 0.6, -9.6, 1.6, Math.PI / 2); put('f_lampRoundTable', 0.5, -9.6, 1.6, 0, 0.6);
+      put('f_cabinetBedDrawerTable', 0.6, -9.6, 8.4, Math.PI / 2); put('f_lampRoundTable', 0.5, -9.6, 8.4, 0, 0.6);
+      put('f_rugRectangle', 0.03, -5.2, 5.0, 0, 0.03);
+      box(0.7, 2.15, 2.8, -10.4, 1.08, -0.6, std(0x5a3d26, 0.7));
+      for (const dz of [-0.7, 0.7]) box(0.04, 1.9, 1.25, -10.03, 1.1, -0.6 + dz, std(0x3a2618, 0.6));
+      box(0.06, 0.1, 0.5, -10.0, 1.1, -0.05, std(0xb8a078, 0.4, 0.8)); box(0.06, 0.1, 0.5, -10.0, 1.1, -1.15, std(0xb8a078, 0.4, 0.8));
+      solid(-11, -10.0, -2.0, 0.8, 2.2);
+      put('f_pottedPlant', 1.3, -1.4, 7.9);
+      put('f_chairModernCushion', 0.85, -6.4, 1.2, -Math.PI / 2);
+
+      // --- banyo
+      put('f_shower', 1.2, -9.8, -8.2, Math.PI / 2); solid(-11, -9.0, -9, -7.4, 1.3);
+      put('f_bathroomSink', 0.85, -6.4, -8.6, 0); put('f_bathroomMirror', 1.1, -6.4, -8.94, 0, 1.2);
+      box(0.62, 0.42, 0.78, -4.9, 0.21, -8.3, std(0xf4f6f8, 0.35)); box(0.6, 0.36, 0.1, -4.9, 0.6, -8.66, std(0xe8ecef, 0.35));
+      solid(-5.25, -4.55, -8.7, -7.9, 0.8);
+      box(0.06, 0.06, 1.1, -8.9, 1.75, -8.9, std(0xb8bec6, 0.3, 0.9));
+      for (let k = 0; k < 3; k++) box(0.02, 0.42, 0.34, -8.93, 1.55, -8.5 + k * 0.36, std([0xdfe8f0, 0xcfe0ec, 0xe8eef4][k], 0.9));
+
+      // --- mutfak (kuzey duvar + ada)
+      for (let i = 0; i < 5; i++) put(i === 2 ? 'f_kitchenSink' : 'f_kitchenCabinet', 0.92, 6.0 + i * 1.02, -8.45, Math.PI);
+      put('f_kitchenStove', 0.92, 3.6, -8.45, Math.PI); put('f_hoodModern', 0.7, 3.6, -8.75, Math.PI, 1.75);
+      put('f_kitchenFridgeBuiltIn', 1.9, 1.4, -8.4, Math.PI);
+      for (const ux of [1.4, 3.6, 6.2, 7.2, 8.2, 9.2]) box(0.92, 0.62, 0.38, ux, 2.15, -8.75, std(0xcfc4b0, 0.8));
+      solid(0.6, 10.6, -9, -7.75, 1.9);
+      box(2.8, 0.92, 1.15, 7.4, 0.46, -5.7, std(0xe4dccc, 0.7)); box(2.9, 0.06, 1.25, 7.4, 0.95, -5.7, std(0x3a3028, 0.4, 0.2));
+      solid(6.0, 8.8, -6.3, -5.1, 1.0);
+      for (const sx of [-0.85, 0, 0.85]) put('f_chairModernCushion', 0.85, 7.4 + sx, -4.6, Math.PI);
+      put('f_kitchenCoffeeMachine', 0.45, 8.6, -5.7, 0, 1.0);
+      box(0.55, 0.32, 0.4, 6.3, 1.12, -5.7, std(0x2a2a30, 0.5));
+
+      // --- salon (yemek masası, kanepe, TV duvarı, kitaplık)
+      put('f_table', 0.75, 7.6, 3.4); put('f_rugRound', 0.02, 7.6, 3.4, 0, 0.02);
+      for (const [cx, cz, ry] of [[7.6, 1.9, Math.PI], [7.6, 4.9, 0], [6.1, 3.4, Math.PI / 2], [9.1, 3.4, -Math.PI / 2]] as [number, number, number][]) put('f_chairModernCushion', 0.85, cx, cz, ry);
+      put('f_loungeSofa', 0.85, 9.7, 6.4, -Math.PI / 2); solid(8.9, 11, 5.0, 7.8, 0.9);
+      put('f_tableCoffee', 0.4, 5.3, 6.4); put('f_rugRectangle', 0.03, 5.4, 6.4, Math.PI / 2, 0.03);
+      put('f_lampRoundFloor', 1.6, 8.8, 8.2); put('f_pottedPlant', 1.35, 10.0, 8.4);
+      put('f_cabinetTelevisionDoors', 0.6, 3.0, 8.5, Math.PI); put('f_televisionModern', 0.7, 3.0, 8.5, Math.PI, 0.6); solid(1.9, 4.1, 7.9, 9, 1.3);
+      put('f_speaker', 0.9, 4.4, 8.6, Math.PI); put('f_speaker', 0.9, 1.6, 8.6, Math.PI);
+      put('f_bookcaseClosedWide', 1.9, 10.3, -1.6, -Math.PI / 2); solid(9.7, 11, -3.2, 0.0, 2);
+      put('f_bookcaseOpen', 1.9, 10.3, 0.6, -Math.PI / 2);
+      put('f_plantSmall2', 0.6, 1.2, -0.4);
+
+      // --- giriş holü
+      box(1.3, 0.55, 0.45, -2.6, 0.28, 8.2, std(0x5a4530, 0.7)); solid(-3.25, -1.95, 7.95, 8.45, 0.6);
+      for (let k = 0; k < 3; k++) box(0.28, 0.12, 0.36, -3.1 + k * 0.5, 0.62, 8.2, std([0x2a2a30, 0x8a2a2a, 0x2a4a6a][k], 0.8));
+      box(0.06, 0.06, 0.9, -4.6, 1.75, 8.85, std(0xb8a078, 0.4, 0.8));
+      for (const hx2 of [-4.9, -4.6, -4.3]) box(0.1, 0.26, 0.06, hx2, 1.62, 8.85, std(0x8a6a4a, 0.7));
+      put('f_rugRectangle', 0.02, -1.6, 7.2, 0, 0.02);
+      // evdeki oyuncak ayı ve kişisel eşyalar
+      put('f_bear', 0.4, -9.4, 6.6, 0.6, 0.75);
+      box(0.4, 0.5, 0.25, 1.0, 0.25, -1.2, std(0x6a4a2a, 0.7));
       spots.push(
-        { id: 'home_bed', x: X - hx + 3.4, z: Z - hz + 3.0, r: 1.9, label: 'Yat · sabaha kadar uyu, kaydet', color: '#9ad7ff', icon: '◐' },
-        { id: 'home_wardrobe', x: X - hx + 2.4, z: Z + hz - 2.0, r: 1.5, label: 'Gardırop · kıyafet değiştir', color: '#ffd9a0', icon: '✦' },
-        { id: 'home_fridge', x: X + hx - 5.4, z: Z - hz + 2.0, r: 1.5, label: 'Buzdolabı · atıştır (+25 can)', color: '#b8ffb8', icon: '●' },
-        { id: 'home_tv', x: X, z: Z - hz + 9.3, r: 1.5, label: 'TV izle (1 saat)', color: '#9ad7ff', icon: '▶' },
+        { id: 'home_bed', x: X - 8.0, z: Z + 5.2, r: 2.0, label: 'Yat · sabaha kadar uyu, kaydet', color: '#9ad7ff', icon: '◐' },
+        { id: 'home_wardrobe', x: X - 9.2, z: Z - 0.6, r: 1.6, label: 'Gardırop · kıyafet değiştir', color: '#ffd9a0', icon: '✦' },
+        { id: 'home_fridge', x: X + 1.4, z: Z - 7.3, r: 1.6, label: 'Buzdolabı · atıştır (+25 can)', color: '#b8ffb8', icon: '●' },
+        { id: 'home_tv', x: X + 3.0, z: Z + 7.0, r: 1.6, label: 'TV izle (1 saat)', color: '#9ad7ff', icon: '▶' },
+        { id: 'home_shower', x: X - 9.2, z: Z - 7.9, r: 1.5, label: 'Duş al (+15 can, 20 dk)', color: '#bfe8ff', icon: '●' },
+        { id: 'home_cook', x: X + 7.4, z: Z - 4.5, r: 1.6, label: 'Mutfak · yemek pişir (+20 can)', color: '#ffd9a0', icon: '●' },
       );
       exitSpot('home_exit');
     }

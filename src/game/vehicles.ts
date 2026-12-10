@@ -200,11 +200,17 @@ export function stepCar(g: Game, c: Car, dt: number) {
     else vF += thr * c.accel * 0.55 * Math.max(0, 1 - sp / (c.maxSpeed * 0.28)) * dt;
   }
   const toZero = (v: number, a: number) => (v > 0 ? Math.max(0, v - a) : Math.min(0, v + a));
-  if (brake > 0) vF = toZero(vF, brake * 22 * dt);
+  // Fren: sert direksiyonda tekerlek kilitlenmesin (ABS hissi) — fren gücü bir miktar düşer.
+  const brakeF = brake * 22 * (1 - Math.min(0.35, Math.abs(c.steerCur) * Math.max(0, sp - 10) * 0.05));
+  if (brake > 0) vF = toZero(vF, brakeF * dt);
   if (hand) vF = toZero(vF, 5 * dt);
   if (Math.abs(thr) < 0.01) vF = toZero(vF, 1.6 * dt);
-  vF *= Math.exp(-0.05 * dt);
-  const grip = Math.max(1.4, (hand ? 1.1 : 7.5) - Math.abs(c.steerCur) * sp * 0.12);
+  // Hava direnci hızın karesiyle artar; yüksek hızda gaz kesince araç kendi kendine yavaşlar.
+  vF -= Math.sign(vF) * Math.min(Math.abs(vF), 0.0016 * vF * vF) * dt;
+  vF *= Math.exp(-0.03 * dt);
+  // Islak asfalt tutuşu düşürür: yağmurda araç daha kolay kayar.
+  const wet = g.weather ? g.weather.k : 0;
+  const grip = Math.max(1.2, (hand ? 1.1 : 7.9 - wet * 2.4) - Math.abs(c.steerCur) * sp * (0.12 + wet * 0.04));
   vR *= Math.exp(-grip * dt);
   c.skid = clamp((Math.abs(vR) - 2.5) / 5, 0, 1) * (sp > 4 ? 1 : 0);
   c.vx = fx * vF + rx * vR; c.vz = fz * vF + rz * vR;
@@ -254,7 +260,7 @@ export function stepCar(g: Game, c: Car, dt: number) {
   const aF = (vF - c.lastVF) / Math.max(dt, 0.001);
   c.lastVF = vF;
   c.pitch = damp(c.pitch, clamp(-aF * 0.0028, -0.07, 0.07), 6, dt);
-  c.roll = damp(c.roll, clamp(c.yawRate * vF * 0.0022, -0.09, 0.09) + (c.skid > 0.2 ? 0.02 : 0), 6, dt);
+  c.roll = damp(c.roll, clamp(c.yawRate * vF * 0.0022 + vR * 0.012, -0.1, 0.1) + (c.skid > 0.2 ? 0.02 : 0), 6, dt);
   c.rollV = damp(c.rollV, 0, 2, dt);
   m.group.position.set(c.x, c.y, c.z);
   const fx3 = Math.sin(c.yaw), fz3 = Math.cos(c.yaw), rx3 = -fz3, rz3 = fx3;
@@ -313,15 +319,27 @@ export function carVsCar(g: Game, a: Car, b: Car) {
       a.x -= nx * pen * wa; a.z -= nz * pen * wa; b.x += nx * pen * wb; b.z += nz * pen * wb;
       const vrel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
       if (vrel < 0) {
-        const j = (-1.35 * vrel) / (1 / a.mass + 1 / b.mass);
+        // kütle oranlı darbe + hafif esneklik (0.32) + sürtünme (0.28)
+        const e = 0.32, j = (-(1 + e) * vrel) / (1 / a.mass + 1 / b.mass);
         a.vx -= (j / a.mass) * nx; a.vz -= (j / a.mass) * nz; b.vx += (j / b.mass) * nx; b.vz += (j / b.mass) * nz;
-        const rax = -Math.cos(a.yaw), raz = Math.sin(a.yaw);
-        a.yawRate -= Math.sign(oa || 1) * (nx * rax + nz * raz) * -vrel * 0.05 * -1;
-        b.yawRate += Math.sign(ob || 1) * (nx * (-Math.cos(b.yaw)) + nz * Math.sin(b.yaw)) * -vrel * 0.05 * -1;
+        // teğetsel sürtünme: çarpışan araçlar birbirine sürtünüp döner
+        const tx = -nz, tz = nx, vt = (b.vx - a.vx) * tx + (b.vz - a.vz) * tz;
+        const jt = (-vt * 0.28) / (1 / a.mass + 1 / b.mass);
+        a.vx -= (jt / a.mass) * tx; a.vz -= (jt / a.mass) * tz; b.vx += (jt / b.mass) * tx; b.vz += (jt / b.mass) * tz;
+        // açısal darbe: temas noktası ağırlık merkezinden uzaksa araç savrulur
+        const la = oa, lb = ob;
+        a.yawRate += (la * (nx * Math.cos(a.yaw) + nz * -Math.sin(a.yaw)) * -vrel * 0.06) / a.mass;
+        b.yawRate -= (lb * (nx * Math.cos(b.yaw) + nz * -Math.sin(b.yaw)) * -vrel * 0.06) / b.mass;
         const imp = -vrel;
-        if (imp > 2.5) {
-          g.carImpact(a, imp * wa * 1.6, ax, az, b);
-          g.carImpact(b, imp * wb * 1.6, bx, bz, a);
+        if (imp > 2.0) {
+          g.carImpact(a, imp * wa * 1.7, ax, az, b);
+          g.carImpact(b, imp * wb * 1.7, bx, bz, a);
+          // kıvılcım + toz: gerçek çarpışma hissi
+          if (imp > 4) {
+            g.fx.spark((ax + bx) / 2, a.y + 0.75, (az + bz) / 2, Math.min(14, Math.floor(imp * 0.7)));
+            g.fx.smokePuff((ax + bx) / 2, a.y + 0.5, (az + bz) / 2, 0, 0.5, 0, 0.6 + imp * 0.05, 0.8, 0x9a9a9a, 0.35);
+            if (imp > 9) g.shake = Math.max(g.shake, Math.min(0.8, imp * 0.045));
+          }
         }
       }
       return;
