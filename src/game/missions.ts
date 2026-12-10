@@ -384,6 +384,39 @@ export function buildMissions(g: Game): Mission[] {
       ],
     },
     {
+      title: 'Banka Soygunu', reward: 6000,
+      setup: (retry) => {
+        if (retry) g.teleportPlayer(LOC.bank[0], LOC.bank[1], 0);
+        g.ms.gang = [];
+      },
+      steps: [
+        dlg([
+          ['Lale', '(telefon) Neon Bank kasasında Diego\'nın parası var. Soygun zamanı.'],
+          ['Kerem', 'Polis alarmı verir. Hazırım.'],
+        ], () => [g.player.x, g.player.z]),
+        goto('Neon Bank\'a git', LOC.bank, 6),
+        {
+          text: 'Bankayı soy (ATM/nöbetçi)', markers: () => [LOC.bank],
+          start: () => g.startDialog([['Lale', '(telefon) Nöbetçiyi etkisiz hale getir ve kasayı aç.']], false),
+          update: () => dist(LOC.bank) < 6 && g.stars >= 2,
+        },
+        {
+          text: 'Polisten kaç ve güvenli bölgeye ulaş', markers: () => [LOC.safe],
+          start: () => { g.ms.timer = 90; },
+          update: (dt) => {
+            g.ms.timer -= dt;
+            if (g.ms.timer <= 0) { g.failMission('Süre doldu'); return false; }
+            if (dist(LOC.safe) < 12) { g.ms.timer = -1; return true; }
+            return false;
+          },
+        },
+        dlg([
+          ['Lale', 'Parayı aldık. Diego çıldıracak.'],
+          ['Kerem', 'Olsun.'],
+        ], () => [g.player.x, g.player.z]),
+      ],
+    },
+    {
       title: 'Son Hesaplaşma', reward: 15000,
       setup: (retry) => {
         for (const p of g.ms.gang) g.removePed(p);
