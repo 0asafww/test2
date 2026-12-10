@@ -434,6 +434,17 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   p.x += p.vx * dt; p.z += p.vz * dt;
   pt.x = p.x; pt.z = p.z;
   if (resolveCircle(g.col, pt, 0.36, hit)) { p.x = pt.x; p.z = pt.z; }
+  // NPC-NPC çarpışması: birbirinin içinden geçmesin.
+  for (const o of g.peds) {
+    if (o === p || o.state === 'dead') continue;
+    const ddx = p.x - o.x, ddz = p.z - o.z;
+    const dd = Math.hypot(ddx, ddz);
+    if (dd > 0.001 && dd < 0.72) {
+      const push = (0.72 - dd) * 0.5;
+      p.x += (ddx / dd) * push;
+      p.z += (ddz / dd) * push;
+    }
+  }
   if (!inBounds(p.x, p.z)) { p.x = ox; p.z = oz; }
   // ceset: kara/su
   const depth = waterDepth(p.x, p.z);
