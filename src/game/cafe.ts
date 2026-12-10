@@ -38,6 +38,11 @@ export class Cafe {
     this.inside = true; g.world.indoor = true; g.scene.environmentIntensity = 0.35; g.world.updateEnv(true); this.l1.intensity = 3.2; this.l2.intensity = 3.2;
     g.toast('Café Luna — tezgâhtan bir şey al, masaya otur.');
   }
+  /** Işınlama ile mekândan çıkıldı: iç mekan durumunu kapat (fade yok). */
+  forceExit() {
+    if (!this.inside) return;
+    this.inside = false; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true); this.l1.intensity = 0; this.l2.intensity = 0;
+  }
   exit() {
     const g = this.g;
     // Çıkışta kısa kararma/açılma efekti (diğer mekanlarla aynı).

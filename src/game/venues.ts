@@ -62,6 +62,8 @@ export class Venues {
   jail() {
     const g = this.g, V = VENUES.police, ps = g.spotById('police');
     this.forceExit();                       // eski mekânın ışığı ve iç mekan bayrağı kapanır
+    this.g.cafe?.forceExit();
+    this.g.interior?.forceExit();
     this.ret = ps ? { x: ps.x, z: ps.z + 2 } : { x: V.x, z: V.z + V.hz + 2.6 };
     // Hücrenin ortası: ranza (10.6/-3.4), tuvalet (5.6/-7.6) ve parmaklıklardan uzak.
     g.teleportPlayer(V.x + 7.0, V.z - 5.0, -Math.PI / 2);

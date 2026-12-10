@@ -48,6 +48,12 @@ export class Interior {
     this.inside = true; g.world.indoor = true; g.scene.environmentIntensity = 0.3; g.world.updateEnv(true); this.light1.intensity = 12; this.light2.intensity = 12;
     g.toast('Neon Arcade — bowling, basketbol ve dart. Para kazanabilirsin.');
   }
+  /** Işınlama ile mekândan çıkıldı: iç mekan durumunu kapat (fade yok). */
+  forceExit() {
+    if (!this.inside) return;
+    this.cancel();
+    this.inside = false; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true); this.light1.intensity = 0; this.light2.intensity = 0;
+  }
   exit() {
     this.cancel();
     const g = this.g;

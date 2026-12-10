@@ -8,7 +8,7 @@ import { AudioEngine } from './audio';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
   Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, lightState, shoreDist,
-  roadC, sideX, ISLAND, CITY_HALF, P, WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES,
+  roadC, sideX, ISLAND, CITY_HALF, P, WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
@@ -1537,6 +1537,12 @@ export class Game {
     if (vid) {
       const V = VENUES[vid];
       if (Math.abs(x - V.x) > V.hx || Math.abs(z - V.z) > V.hz) this.venues.forceExit();
+    }
+    if (this.cafe?.inside) {
+      if (Math.abs(x - CAFE.x) > CAFE.hx || Math.abs(z - CAFE.z) > CAFE.hz) this.cafe.forceExit();
+    }
+    if (this.interior?.inside) {
+      if (Math.abs(x - INT.x) > INT.hx || Math.abs(z - INT.z) > INT.hz) this.interior.forceExit();
     }
     const pl = this.pl;
     this.swimming = false;
