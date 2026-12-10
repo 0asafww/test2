@@ -1581,7 +1581,7 @@ export class Game {
 
   private castRay(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, range: number, ignoreCar: Car | null) {
     let best = rayWorld(this.col, ox, oy, oz, dx, dy, dz, range);
-    let kind: 'none' | 'world' | 'ped' | 'car' | 'prop' = best < range ? 'world' : 'none';
+    let kind: 'none' | 'world' | 'ped' | 'car' | 'prop' | 'heli' = best < range ? 'world' : 'none';
     let ped: Ped | undefined, car: Car | undefined, head = false, prop: Prop | undefined;
     for (const p of this.peds) {
       if (p.state === 'dead' || p.kind === 'ally') continue;
@@ -1596,6 +1596,11 @@ export class Game {
       if (Math.hypot(c.x - ox, c.z - oz) > range + 6) continue;
       const t = rayCar(c, ox, oy, oz, dx, dy, dz);
       if (t < best) { best = t; kind = 'car'; car = c; }
+    }
+    const heli = this.pursuit?.heli;
+    if (heli && heli.visible && !this.pursuit.heliDead) {
+      const t = raySphere(ox, oy, oz, dx, dy, dz, heli.position.x, heli.position.y, heli.position.z, 3.5);
+      if (t < best) { best = t; kind = 'heli'; }
     }
     for (const pr of this.world.props) {
       const t = raySphere(ox, oy, oz, dx, dy, dz, pr.x, pr.y + 0.45, pr.z, 0.45);
@@ -1652,6 +1657,10 @@ export class Game {
       this.damagePed(r.ped, dmg * (r.head ? 2.6 : 1), d, true);
       this.fx.smokePuff(end.x, end.y, end.z, 0, 0.5, 0, 0.5, 0.5, 0x8a1a1a, 0.6);
       this.audio.bodyHit(0.6, { x: end.x, y: end.y, z: end.z }); this.hitT = 0.25; if (r.head) this.audio.hitmark();
+    } else if (r.kind === 'heli') {
+      this.pursuit?.damageHeli(dmg, true);
+      this.fx.spark(end.x, end.y, end.z, 8);
+      this.audio.impact(0.8, { x: end.x, y: end.y, z: end.z });
     } else if (r.kind === 'car' && r.car) {
       this.damageCar(r.car, dmg * 0.8, true);
       this.fx.spark(end.x, end.y, end.z, 5);
@@ -1703,6 +1712,7 @@ export class Game {
       if (!boom && rayWorld(this.col, r.x, r.y, r.z, r.vx / (len / dt), r.vy / (len / dt), r.vz / (len / dt), len + 0.3) < len + 0.3) boom = true;
       if (!boom) for (const c of this.cars) if (Math.hypot(c.x - nx, c.z - nz) < c.halfLen && Math.abs(c.y + 0.8 - ny) < 1.8) { boom = true; break; }
       if (!boom) for (const p of this.peds) if (p.state !== 'dead' && p.kind !== 'ally' && Math.hypot(p.x - nx, p.z - nz) < 0.8 && Math.abs(p.y + 1 - ny) < 1.2) { boom = true; break; }
+      if (!boom && this.pursuit?.heli && this.pursuit.heli.visible && !this.pursuit.heliDead && Math.hypot(this.pursuit.heli.position.x - nx, this.pursuit.heli.position.z - nz) < 4 && Math.abs(this.pursuit.heli.position.y - ny) < 4) { boom = true; this.pursuit.damageHeli(200, true); }
       r.x = nx; r.y = ny; r.z = nz;
       r.mesh.position.set(nx, ny, nz);
       this.fx.smokePuff(nx, ny, nz, 0, 0.2, 0, 0.7, 1.2, 0xbbbbbb, 0.45);

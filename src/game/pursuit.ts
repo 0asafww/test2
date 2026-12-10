@@ -26,7 +26,10 @@ function policeDecal() {
 }
 
 export class Pursuit {
-  private heli: THREE.Group | null = null;
+  heli: THREE.Group | null = null;
+  heliHp = 600;
+  heliDead = false;
+  private heliExplodeT = 0;
   private rotor: THREE.Object3D | null = null;
   private tailRotor: THREE.Object3D | null = null;
   private rotorDisc: THREE.Mesh | null = null;
@@ -224,15 +227,43 @@ export class Pursuit {
     this.blockCars.length = 0;
   }
 
+  damageHeli(dmg: number, byPlayer: boolean) {
+    if (!this.heli || !this.heli.visible || this.heliDead) return;
+    this.heliHp -= dmg;
+    if (this.heliHp <= 0) {
+      this.heliDead = true;
+      this.heliExplodeT = 0;
+      if (byPlayer) this.g.addWanted(0);
+      this.g.toast('Helikopter düşürüldü!');
+    }
+  }
   update(dt: number) {
     const g = this.g, pl = g.pl;
     const wanted = g.stars;
+    // Helikopter patlama animasyonu
+    if (this.heliDead && this.heli) {
+      const h = this.heli;
+      this.heliExplodeT += dt;
+      if (this.heliExplodeT < 0.05 || Math.random() < 0.4) g.fx.fireBall(h.position.x, h.position.y, h.position.z, 0, 2, 0, 2.5, 0.4, 0xff6020, 1);
+      h.position.y -= dt * 12;
+      h.rotation.x += dt * 3;
+      h.rotation.z += dt * 2;
+      if (this.heliExplodeT > 2.2) {
+        g.fx.fireBall(h.position.x, h.position.y, h.position.z, 0, 0, 0, 6, 0.6, 0xff4010, 1);
+        g.scene.remove(h); this.heli = null;
+        if (this.cone) { this.cone.visible = false; }
+        if (this.spot) this.spot.intensity = 0;
+        if (this.pool) this.pool.visible = false;
+        this.heliDead = false; this.heliHp = 600;
+      }
+      return;
+    }
     // ---- helikopter
     if (wanted >= 3) {
       if (!this.heli) this.buildHeli();
       const h = this.heli!;
       if (!h.visible) {
-        h.visible = true;
+        h.visible = true; this.heliHp = 600; this.heliDead = false;
         h.position.set(pl.x + 55, groundHeight(pl.x, pl.z) + 46, pl.z + 55);
         this.vel.set(0, 0, 0); this.lastKnown.x = pl.x; this.lastKnown.z = pl.z;
       }
