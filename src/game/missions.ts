@@ -417,6 +417,91 @@ export function buildMissions(g: Game): Mission[] {
       ],
     },
     {
+      title: 'Zırhlı Araç', reward: 5000,
+      setup: () => {
+        for (const p of g.ms.gang) g.removePed(p);
+        g.ms.gang = []; g.ms.bags = 0; g.ms.elapsed = 0;
+        if (g.ms.target) g.removeCar(g.ms.target);
+        const [bx, bz] = LOC.bank;
+        g.ms.target = g.spawnCar('van', 0x33404f, bx + 22, bz + 34, Math.PI, 'ai', 'traffic', true);
+      },
+      steps: [
+        dlg([
+          ['Lale', '(telefon) Diego’nun parasını taşıyan zırhlı araç bankadan çıktı. Peşine takıl.'],
+          ['Kerem', 'Zırhlıyı durdurmak kolay değil. Lastikleri hedef alacağım.'],
+        ], () => [g.player.x, g.player.z]),
+        {
+          text: 'Zırhlı aracı durdur (150 sn)',
+          markers: () => (g.ms.target && !g.ms.target.dead ? [[g.ms.target.x, g.ms.target.z]] : []),
+          start: () => { g.ms.elapsed = 0; g.ms.timer = 150; },
+          update: (dt) => {
+            g.ms.timer -= dt;
+            const t = g.ms.target;
+            if (t && t.dead) { g.ms.timer = -1; return true; }
+            if (g.ms.timer <= 0) { g.failMission('Zırhlı araç kaçtı'); return false; }
+            return false;
+          },
+        },
+        {
+          text: 'Düşen para çantasını al',
+          markers: () => g.pickups.filter((p) => p.kind === 'bag').map((p) => [p.x, p.z] as [number, number]),
+          start: () => {
+            const t = g.ms.target;
+            const px = t ? t.x : LOC.bank[0], pz = t ? t.z : LOC.bank[1];
+            g.spawnPickup('bag', px + 2, pz, 3800, true);
+            g.toast('Zırh delindi — para çantası yerde!');
+          },
+          update: () => g.ms.bags > 0,
+        },
+        {
+          text: 'Polisten kaç',
+          start: () => { g.addWanted(3); g.ms.elapsed = 0; },
+          update: (dt) => { g.ms.elapsed += dt; return g.stars === 0 && g.ms.elapsed > 6; },
+        },
+        dlg([
+          ['Lale', 'Zırhlıdan çıkan para Diego’nun kara kasası. Şimdi biraz nefes al.'],
+          ['Kerem', 'Bu para bize yeni bir başlangıç alacak.'],
+        ], () => [g.player.x, g.player.z]),
+      ],
+    },
+    {
+      title: 'Kulüp Gecesi', reward: 5500,
+      setup: () => {
+        for (const p of g.ms.gang) g.removePed(p);
+        g.ms.gang = [];
+        if (g.ms.hostage) g.removePed(g.ms.hostage);
+        g.ms.hostage = g.spawnPed('hostage', LOC.club[0] + 4, LOC.club[1] + 8, { keep: true, name: 'Selin' });
+        g.ms.elapsed = 0;
+      },
+      steps: [
+        dlg([
+          ['Lale', '(telefon) Kulüpte bir şarkıcı var, Selin. Diego’nun adamları onu istiyor. Bu gece koruması sensin.'],
+          ['Kerem', 'Kulübe gidiyorum. Kimse ona dokunmayacak.'],
+        ], () => [g.player.x, g.player.z]),
+        { text: 'Neon Club’a git', markers: () => [LOC.club], update: () => dist(LOC.club) < 12 },
+        {
+          text: 'Selin’i 45 saniye koru',
+          markers: () => (g.ms.hostage ? [[g.ms.hostage.x, g.ms.hostage.z]] : []),
+          start: () => {
+            g.ms.elapsed = 0;
+            trickleStart([[-14, -6], [12, -4], [-10, 10], [16, 6], [0, 16]], 6, LOC.club);
+            g.startDialog([['Selin', 'Kapıda silahlı adamlar var! Lütfen bir şey yap!']], false);
+          },
+          update: (dt) => {
+            g.ms.elapsed += dt;
+            g.hud.progress = `${Math.max(0, Math.ceil(45 - g.ms.elapsed))} sn`;
+            if (!g.ms.hostage || g.ms.hostage.state === 'dead') { g.hud.progress = ''; g.failMission('Selin’i koruyamadın'); return false; }
+            if (g.ms.elapsed > 45 && alive(g.ms.gang) === 0) { g.hud.progress = ''; return true; }
+            return false;
+          },
+        },
+        dlg([
+          ['Selin', 'Hayatımı kurtardın. Diego’nun adamları her yerde, dikkatli ol.'],
+          ['Kerem', 'Bu şehirde kimseye dokunamayacaklar.'],
+        ], () => [g.player.x, g.player.z]),
+      ],
+    },
+    {
       title: 'Son Hesaplaşma', reward: 15000,
       setup: (retry) => {
         for (const p of g.ms.gang) g.removePed(p);

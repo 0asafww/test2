@@ -357,7 +357,7 @@ export class Venues {
         put('f_pottedPlant', 1.3, 9.2, -7.2);
       } else if (id === 'club') {
         // renkli kulüp ışıkları, dans pistesi karoları ve pilli tavanda küre
-        for (const [lx, lz, c] of [[-5, 0, 0xff3fa4], [5, 0, 0x38e8ff], [1, 6, 0xffb340]] as [number, number, number][]) {
+        for (const [lx, lz, c] of [[-5, 0, 0xff3fa4], [5, 0, 0x38e8ff], [1, 6, 0xffb340], [0, -8.0, 0xfff0d8]] as [number, number, number][]) {
           const l = new THREE.PointLight(c, 0, 28, 1.4); l.position.set(X + lx, H - 0.5, Z + lz); G.add(l); (this.lights[id] ||= []).push(l);
           const pan = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.5), new THREE.MeshBasicMaterial({ color: c, toneMapped: false })); pan.position.set(X + lx, H - 0.05, Z + lz); G.add(pan);
         }

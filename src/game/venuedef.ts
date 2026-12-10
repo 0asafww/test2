@@ -180,6 +180,12 @@ export const ROOMS: Partial<Record<VenueId, RoomDef>> = {
       box(3.4, 0.5, 1.0, 9.4, 0.62, -6.6, 0x5a6470, true),
       box(0.8, 0.55, 0.7, 5.6, 0.28, -7.6, 0xb8c2cc, true),
       prop('f_bedSingle', 0.65, 10.6, -3.4, -Math.PI / 2),
+      prop('f_bedSingle', 0.65, 10.6, -7.0, -Math.PI / 2),
+      prop('f_bathroomSink', 0.85, 5.2, -2.2, 0, 0.9),
+      box(1.4, 0.9, 0.7, 6.4, 0.45, -8.6, 0x4a5560, true),
+      box(1.4, 0.05, 0.7, 6.4, 0.92, -8.6, 0x8d99a6),
+      box(0.28, 0.5, 0.28, 8.6, 2.5, -8.7, 0x1f2937),
+      box(0.5, 0.06, 0.5, 8.6, 2.78, -8.7, 0x38bdf8),
       prop('f_pottedPlant', 1.2, 6.2, -1.6),
     ],
   },
@@ -211,8 +217,8 @@ export const ROOMS: Partial<Record<VenueId, RoomDef>> = {
     items: [
       sign('NEON CLUB', '#1a0828', '#ff3fa4', 8),
       // bar: uzun tezgâh, arka raf ve şişeler
-      box(13, 1.05, 1.2, 0, 0.52, -8.6, 0x3a2a4e, true),
-      box(13.3, 0.07, 1.4, 0, 1.06, -8.6, 0x7a4a9a),
+      box(13, 1.05, 1.2, 0, 0.52, -8.6, 0x4a3560, true),
+      box(13.3, 0.07, 1.4, 0, 1.06, -8.6, 0x9a62c8),
       box(13, 0.06, 0.08, 0, 0.92, -7.95, 0x38e8ff),
       box(13, 2.2, 0.35, 0, 1.55, -11.3, 0x2a1c3c),
       box(13, 0.06, 0.5, 0, 2.66, -11.3, 0x38e8ff),

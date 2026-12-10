@@ -89,6 +89,7 @@ export function emitHud(g: Game, force = false) {
   // yeniden çizmesini de engeller.
   if (g.phoneOpen) {
     h.phone = { open: true, incidents: g.incidents ? g.incidents.views() : [], msgs: g.phoneMsgs, people: g.peopleNearby(), places: g.placesNearby() };
+    h.bank = { balance: g.bankBalance, value: g.bankValue(), days: g.bankDays() };
   } else if (h.phone.open) {
     h.phone = { ...EMPTY_PHONE, msgs: g.phoneMsgs };
   }

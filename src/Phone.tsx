@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { Game } from './game/Game';
 import type { HudState } from './game/types';
 
-type App = 'home' | 'map' | 'phone' | 'msg' | 'taxi' | 'jobs' | 'people' | 'set';
+type App = 'home' | 'map' | 'phone' | 'msg' | 'taxi' | 'jobs' | 'people' | 'bank' | 'set';
 const APPS: { id: Exclude<App, 'home'>; name: string; ic: string; bg: string }[] = [
   { id: 'map', name: 'Harita', ic: '🗺️', bg: 'linear-gradient(#6fb5ff,#2b6fe0)' },
   { id: 'phone', name: 'Telefon', ic: '📞', bg: 'linear-gradient(#5be07a,#1fb04a)' },
@@ -11,6 +11,7 @@ const APPS: { id: Exclude<App, 'home'>; name: string; ic: string; bg: string }[]
   { id: 'people', name: 'Rehber', ic: '👥', bg: 'linear-gradient(#8e7bff,#4b32b0)' },
   { id: 'taxi', name: 'Taksi', ic: '🚕', bg: 'linear-gradient(#ffd54a,#f0a500)' },
   { id: 'jobs', name: 'Görevler', ic: '🎯', bg: 'linear-gradient(#ff8a5b,#ee4a2a)' },
+  { id: 'bank', name: 'Banka', ic: '🏦', bg: 'linear-gradient(#5ad0a0,#1f8a5a)' },
   { id: 'set', name: 'Ayarlar', ic: '⚙️', bg: 'linear-gradient(#9aa0a8,#5d636b)' },
 ];
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
@@ -116,6 +117,19 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
           {app === 'jobs' && (
             <div className="space-y-2 pt-2"><div className="text-xl font-bold">Görevler</div>
               <div className="rounded-2xl bg-white/15 p-3"><div className="text-[12px] opacity-70">Aktif görev</div><div className="font-semibold">{h.mission || '—'}</div><div className="mt-1 text-[13px]">{h.objective || 'Serbest dolaşım'}</div>{h.progress && <div className="mt-1 text-[12px] opacity-70">{h.progress}</div>}</div>
+            </div>
+          )}
+          {app === 'bank' && (
+            <div className="space-y-3 pt-2"><div className="text-xl font-bold">Neon Bank</div>
+              <div className="rounded-2xl bg-white/15 p-3">
+                <div className="text-[12px] opacity-70">Kasada</div>
+                <div className="text-2xl font-bold">${(h.bank?.balance ?? 0).toLocaleString('tr-TR')}</div>
+                <div className="mt-1 text-[13px] opacity-80">Faiziyle: ${(h.bank?.value ?? 0).toLocaleString('tr-TR')} · {(h.bank?.days ?? 0).toFixed(1)} gün</div>
+                <div className="text-[12px] opacity-70">Günlük %5 faiz işler.</div>
+              </div>
+              <button className={sbtn + ' w-full bg-emerald-500 text-black'} onClick={() => game?.bankDeposit(h.money)}>Tüm paranı yatır (${h.money.toLocaleString('tr-TR')})</button>
+              <button className={sbtn + ' w-full bg-white/15'} onClick={() => game?.bankWithdraw()} disabled={(h.bank?.balance ?? 0) <= 0}>Faiziyle çek</button>
+              <div className="text-[12px] opacity-70">Nakit: ${h.money.toLocaleString('tr-TR')}</div>
             </div>
           )}
           {app === 'set' && (

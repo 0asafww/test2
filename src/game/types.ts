@@ -73,5 +73,6 @@ export interface HudState {
   map: boolean; gps: { dist: number; eta: number; wp: boolean } | null;
   phone: { open: boolean; incidents: { id: number; label: string; status: string; eta: number }[]; msgs: { from: string; text: string; t: string }[]; people: { name: string; label: string; dist: number; x: number; z: number }[]; places: { name: string; dist: number; x: number; z: number }[] };
   mini: { title: string; text: string; meter: number; lo: number; hi: number; score: number; shots: number } | null;
+  bank?: { balance: number; value: number; days: number };
   opts?: { autoGas: boolean; assist: boolean; tilt: boolean; dayRate: number; shake: boolean; sens: number }; binds?: Record<string, string>; vol?: { music: number; sfx: number; amb: number }; perf: string; gfx: { preset: string; auto: boolean; scale: number; shadows: number; bloom: boolean };
 }
