@@ -157,6 +157,14 @@ export class Venues {
     // ---- yeni mekanlar
     if (sid === 'hospital_reception' || sid === 'hospital_bed') { g.openShop('hospital'); return true; }
     if (sid === 'bank_teller' || sid === 'bank_atm') { g.openShop('bank'); return true; }
+    if (sid === 'bank_atm_rob') {
+      if (g.stars > 0) { g.toast('Zaten aranıyorsun'); return true; }
+      if (g.pl.weapon === 0) { g.toast('Soygun için silah gerek'); g.audio.empty(); return true; }
+      g.earn(800); g.addWanted(3); g.toast('ATM soygunu: +$800 · alarm!'); g.audio.cash();
+      // polis spawn
+      for (let i = 0; i < 3; i++) g.spawnPed('cop', g.player.x + (Math.random()-0.5)*4, g.player.z + (Math.random()-0.5)*4, { keep: true });
+      return true;
+    }
     if (sid === 'bank_vault') { g.toast(`Kasada $${g.bankBalance.toLocaleString('tr-TR')} var · ${g.bankDays().toFixed(1)} gündür işliyor`); return true; }
     if (sid === 'restaurant_order') {
       if (!g.charge(25, 'restaurant')) { g.toast('Yetersiz para!'); g.audio.empty(); return true; }
@@ -205,6 +213,7 @@ export class Venues {
     } else if (id === 'bank') {
       push('bank_teller', X, Z - 6.4, 'Gişe · para yatır / çek', '#3a9bff', '$', 2.0);
       push('bank_atm', X + 9.0, Z + 3.1, 'ATM', '#7dd3fc', '$');
+      push('bank_atm_rob', X + 9.0, Z + 5.1, 'ATM soygunu', '#ff3b3b', ' ');
       push('bank_vault', X, Z - 6.6, 'Kasayı kontrol et', '#93c5fd', '▣');
     } else if (id === 'restaurant') {
       push('restaurant_order', X - 2.0, Z - 6.0, 'Sipariş ver (+40 can)', '#ff6a4a', '●', 2.0);
