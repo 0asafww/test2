@@ -33,7 +33,8 @@ export class Venues {
     if (cur) {
       const ls = this.lights[cur] ?? [];
       const f = 0.93 + 0.07 * Math.sin(this.g.clockT * 9.0 + cur.length);
-      for (const l of ls) l.intensity = (cur === 'home' ? 2.6 : 3.4) * f;
+      const base = cur === 'home' ? 2.6 : cur === 'club' ? 14 : 3.4;
+      for (const l of ls) l.intensity = base * f;
     }
   }
   /** Odadaki görevli: resepsiyonist, veznedar, aşçı, kasiyer, berber, antrenör (idle animasyonlu). */
@@ -46,6 +47,7 @@ export class Venues {
       market: { file: 'w_Worker', at: [5, 6.8] },
       barber: { file: 'm_Casual', at: [-4, -4.4] },
       gym: { file: 'm_Casual2', at: [-6.4, -4.0] },
+      club: { file: 'm_Suit', at: [0, -7.0] },
     };
     const s = spec[id]; if (!s) return;
     try {
@@ -87,8 +89,8 @@ export class Venues {
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
       g.teleportPlayer(V.x, V.z + V.hz - 2.6, Math.PI);
-      this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
-      for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
+      this.current = id; g.world.indoor = true; g.scene.environmentIntensity = id === 'club' ? 0.6 : 0.38; g.world.updateEnv(true);
+      for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : id === 'club' ? 14 : 3.4;
       g.toast(V.title);
       requestAnimationFrame(() => { overlay.style.opacity = '0'; });
       setTimeout(() => overlay.remove(), 260);
@@ -126,7 +128,7 @@ export class Venues {
   /** E ile kullanılan noktalar. true = işlendi. */
   use(sid: string): boolean {
     const g = this.g;
-    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym', 'police'];
+    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym', 'police', 'club'];
     const vid = enterIds.find((v) => v === sid);
     if (vid) { this.enter(vid); return true; }
     if (sid.endsWith('_exit')) { if (this.current) this.exit(); return true; }
@@ -157,6 +159,16 @@ export class Venues {
       g.audio.cash(); g.toast('Ev yemeği (+20 can, 30 dk)'); return true;
     }
     // ---- yeni mekanlar
+    if (sid === 'club_bar') {
+      if (!g.charge(15, 'club-drink')) { g.toast('Yetersiz para!'); g.audio.empty(); return true; }
+      g.pl.hp = Math.min(100, g.pl.hp + 25); g.hour += 0.2; g.world.setHour(g.hour);
+      g.audio.cash(); g.toast('Barmenden bir kokteyl (+25 can) · -$15'); return true;
+    }
+    if (sid === 'club_dance') {
+      g.pl.hp = Math.min(100, g.pl.hp + 20); g.hour += 0.5; g.world.setHour(g.hour);
+      g.toast('Pistte dans ettin · +20 can, 30 dk geçti'); return true;
+    }
+    if (sid === 'club_dj') { g.toast('DJ parçayı değiştirdi. Bas biraz daha yükseldi.'); return true; }
     if (sid === 'hospital_reception' || sid === 'hospital_bed') { g.openShop('hospital'); return true; }
     if (sid === 'bank_teller' || sid === 'bank_atm') { g.openShop('bank'); return true; }
     if (sid === 'bank_atm_rob') {
@@ -233,6 +245,10 @@ export class Venues {
       push('gym_bench', X - 6.4, Z - 3.0, 'Ağırlık · kondisyon zırhı', '#ffcf6a', '✚', 2.0);
       push('gym_treadmill', X + 1.6, Z - 5.0, 'Koşu bandı · hız geliştir', '#c9a0ff', '▶', 2.0);
       push('gym_mirror', X + 8.4, Z - 0.2, 'Aynada formunu gör', '#c9a0ff', '✦');
+    } else if (id === 'club') {
+      push('club_bar', X, Z - 7.2, 'Bardan içki al (+25 can)', '#ff3fa4', '●', 2.2);
+      push('club_dance', X + 2.0, Z + 1.0, 'Pistte dans et (+20 can, 30 dk)', '#38e8ff', '♪', 2.4);
+      push('club_dj', X - 11.0, Z - 1.2, 'DJ’e parça iste', '#ffd23f', '♫', 2.0);
     }
   }
 
@@ -339,6 +355,20 @@ export class Venues {
         box(0.35, 0.05, 2.4, -hx + 0.35, 1.1, -2.1, std(0x2a2a30, 0.6));
         put('f_tableCoffee', 0.42, 1.2, 3.6); put('f_chairModernCushion', 0.85, 0, 3.6, Math.PI); put('f_chairModernCushion', 0.85, 2.4, 3.6, 0); put('f_radio', 0.28, 1.2, 3.6, 0, 0.42);
         put('f_pottedPlant', 1.3, 9.2, -7.2);
+      } else if (id === 'club') {
+        // renkli kulüp ışıkları, dans pistesi karoları ve pilli tavanda küre
+        for (const [lx, lz, c] of [[-5, 0, 0xff3fa4], [5, 0, 0x38e8ff], [1, 6, 0xffb340]] as [number, number, number][]) {
+          const l = new THREE.PointLight(c, 0, 28, 1.4); l.position.set(X + lx, H - 0.5, Z + lz); G.add(l); (this.lights[id] ||= []).push(l);
+          const pan = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.5), new THREE.MeshBasicMaterial({ color: c, toneMapped: false })); pan.position.set(X + lx, H - 0.05, Z + lz); G.add(pan);
+        }
+        const tiles = [0xff3fa4, 0x38e8ff, 0xffd23f, 0xa96bff];
+        for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) box(1.55, 0.03, 1.45, -1.2 + i * 1.6, 0.06, -1.4 + j * 1.5, new THREE.MeshBasicMaterial({ color: tiles[(i + j) % 4], toneMapped: false }));
+        const ball = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), new THREE.MeshStandardMaterial({ color: 0xbfc8d6, metalness: 0.9, roughness: 0.3 }));
+        ball.position.set(X + 2, H - 0.5, Z + 1); G.add(ball);
+        box(0.04, H - 0.5, 0.04, 2, (H - 0.5) / 2 + 0.55, 1, std(0x2a2a30, 0.6));
+        // bar rafındaki renkli şişeler
+        for (let k = 0; k < 18; k++) box(0.18, 0.42, 0.18, -6.0 + k * 0.7, 1.1 + (k % 2) * 0.5, -11.05, std([0x2f8a4a, 0xd83a6a, 0x3a7bd8, 0xe0c05a][k % 4], 0.25, 0.2));
+        put('f_pottedPlant', 1.4, 14.6, -10.4);
       } else if (id === 'gym') {
         for (let k = 0; k < 4; k++) box(0.22, 0.22, 1.9, -8.4 + k * 0.5, 0.11, 1.2, std(0x1c1f24, 0.5, 0.4));
         box(1.9, 0.9, 0.5, 8.4, 0.45, 6.6, std(0x2a2f36, 0.5, 0.3)); for (let k = 0; k < 3; k++) box(0.5, 0.55, 0.4, 7.7 + k * 0.6, 1.05, 6.6, std(0x3aa0c8, 0.3, 0.1));

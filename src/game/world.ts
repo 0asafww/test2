@@ -548,7 +548,7 @@ export class World {
       '6,4': { text: 'SİLAH & MÜHİMMAT', sc: '#ffa020', label: 'Silah Mağazası', icon: '⌖', tint: 0.7 },
       '5,2': { text: 'MODA BUTİK', sc: '#ff3fa4', label: 'Giyim Mağazası', icon: '♦', tint: 1.1 },
       '2,5': { text: "PAY'N'SPRAY", sc: '#50ff90', label: "Pay'n'Spray Garaj", icon: '⚙', tint: 0.75 },
-      '6,1': { text: 'NEON CLUB', sc: '#ff3fa4', label: '', icon: '', tint: 0.55 },
+      '6,1': { text: 'NEON CLUB', sc: '#ff3fa4', label: 'Neon Club · içeri gir', icon: '♪', tint: 0.55 },
       '3,5': { text: 'NEON BANK', sc: '#3a9bff', label: 'Banka · içeri gir', icon: '$', tint: 1.0 },
       '0,3': { text: 'RISTORANTE COSTA', sc: '#ff6a4a', label: 'Restoran · içeri gir', icon: '●', tint: 1.15 },
       '0,5': { text: 'NEON MARKET', sc: '#50ffb0', label: 'Market · içeri gir', icon: '▣', tint: 1.05 },
@@ -702,7 +702,7 @@ export class World {
       if (svc) {
         const p = places[0];
         signs.push({ x: (p.box.minX + p.box.maxX) / 2 - 0.6, z: p.box.maxZ + 0.14, y: 9, face: 2, text: svc.text, color: svc.sc, w: 14 });
-        if (svc.label) this.spots.push({ id: ({ '5,4': 'hospital', '2,3': 'police', '6,4': 'gun', '5,2': 'clothes', '2,5': 'garage', '4,5': 'arcade', '3,6': 'cafe', '3,5': 'bank', '0,3': 'restaurant', '0,5': 'market', '1,2': 'barber', '7,5': 'gym', '7,2': 'firestation' } as Record<string, string>)[key], x: bx, z: bz + H + 2, r: 3.4, label: svc.label, color: svc.sc, icon: svc.icon });
+        if (svc.label) this.spots.push({ id: ({ '5,4': 'hospital', '2,3': 'police', '6,4': 'gun', '5,2': 'clothes', '2,5': 'garage', '4,5': 'arcade', '3,6': 'cafe', '3,5': 'bank', '0,3': 'restaurant', '0,5': 'market', '1,2': 'barber', '7,5': 'gym', '7,2': 'firestation', '6,1': 'club' } as Record<string, string>)[key], x: bx, z: bz + H + 2, r: 3.4, label: svc.label, color: svc.sc, icon: svc.icon });
       }
     }
     // Bölge grupları: yakın detaylı, uzak düşük poligon (LOD kopyası yalnız bölge başına)

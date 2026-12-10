@@ -206,4 +206,40 @@ export const ROOMS: Partial<Record<VenueId, RoomDef>> = {
       prop('f_pottedPlant', 1.3, -9.4, 7.4),
     ],
   },
+  club: {
+    floor: ['#251c32', '#31253f'], wall: 0x3c2e4c,
+    items: [
+      sign('NEON CLUB', '#1a0828', '#ff3fa4', 8),
+      // bar: uzun tezgâh, arka raf ve şişeler
+      box(13, 1.05, 1.2, 0, 0.52, -8.6, 0x3a2a4e, true),
+      box(13.3, 0.07, 1.4, 0, 1.06, -8.6, 0x7a4a9a),
+      box(13, 0.06, 0.08, 0, 0.92, -7.95, 0x38e8ff),
+      box(13, 2.2, 0.35, 0, 1.55, -11.3, 0x2a1c3c),
+      box(13, 0.06, 0.5, 0, 2.66, -11.3, 0x38e8ff),
+      prop('f_computerScreen', 0.45, -3.0, -8.6, Math.PI, 1.09),
+      prop('f_computerScreen', 0.45, 3.0, -8.6, Math.PI, 1.09),
+      prop('f_chairModernCushion', 0.85, -4.2, -6.9, Math.PI),
+      prop('f_chairModernCushion', 0.85, -2.1, -6.9, Math.PI),
+      prop('f_chairModernCushion', 0.85, 2.1, -6.9, Math.PI),
+      prop('f_chairModernCushion', 0.85, 4.2, -6.9, Math.PI),
+      // DJ kabini ve hoparlörler
+      box(4.2, 1.2, 3.0, -12.4, 0.6, -2.0, 0x1b1024, true),
+      box(4.0, 0.08, 2.8, -12.4, 1.24, -2.0, 0x0f0a14),
+      box(2.4, 2.6, 1.0, -13.0, 1.3, 5.6, 0x11101a),
+      box(2.4, 2.6, 1.0, -13.0, 1.3, 9.2, 0x11101a),
+      box(2.4, 2.6, 1.0, 10.6, 1.3, 5.6, 0x11101a),
+      // dans pistesi: parlak kareler
+      box(8.0, 0.04, 6.0, 2.0, 0.03, 1.0, 0x2a1a44),
+      // oturma alanı
+      prop('f_SofaP', 0.95, 11.0, -1.0, -Math.PI / 2),
+      prop('f_tableCoffee', 0.4, 8.6, -1.0),
+      prop('f_SofaP', 0.95, 11.0, 2.0, -Math.PI / 2),
+      prop('f_tableCoffee', 0.4, 8.6, 2.0),
+      prop('f_SofaP', 0.95, -5.0, 9.6, Math.PI),
+      prop('f_tableCoffee', 0.4, -5.0, 7.4),
+      prop('f_lampRoundFloor', 1.6, 12.8, 6.0),
+      prop('f_pottedPlant', 1.4, 14.6, -10.4),
+      prop('f_pottedPlant', 1.4, -14.6, -10.4),
+    ],
+  },
 };

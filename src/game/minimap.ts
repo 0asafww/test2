@@ -12,7 +12,11 @@ export const REGIONS: [string, number, number][] = [['MERKEZ', 0, 0], ['SANAYİ'
 export const PLACE_LABEL: Record<string, string> = {
   gun: 'Silah Mağazası', clothes: 'Moda Butik', home: 'Evin', hospital: 'Devlet Hastanesi', bank: 'Neon Bank',
   restaurant: 'Ristorante Costa', market: 'Neon Market', barber: 'Berber Salih', gym: 'Iron Coast Gym',
-  cafe: 'Café Luna', arcade: 'Neon Arcade', police: 'Neon Karakol',
+  cafe: 'Café Luna', arcade: 'Neon Arcade', police: 'Neon Karakol', club: 'Neon Club',
+};
+export const VENUE_NAME: Record<string, string> = {
+  gun: 'SİLAH DÜKKÂNI', clothes: 'MODA BUTİK', home: 'EV', hospital: 'HASTANE', bank: 'NEON BANK',
+  restaurant: 'RESTORAN', market: 'MARKET', barber: 'BERBER', gym: 'SPOR SALONU', police: 'KARAKOL', club: 'NEON CLUB',
 };
 
 export function cellOf(gm: Game, x: number, z: number) { void gm; return Math.floor((x - ISLAND.minX + 200) / 50) + 100 * Math.floor((z - ISLAND.minZ + 200) / 50); }
@@ -210,7 +214,7 @@ export function drawRoomMap(gm: Game, g: CanvasRenderingContext2D, W: number, H:
   let room: { x: number; z: number; hx: number; hz: number; name: string } | null = null;
   if (Math.abs(px - INT.x) < INT.hx + 2 && Math.abs(pz - INT.z) < INT.hz + 2) room = { ...INT, name: 'ARCADE' };
   else if (Math.abs(px - CAFE.x) < CAFE.hx + 2 && Math.abs(pz - CAFE.z) < CAFE.hz + 2) room = { ...CAFE, name: 'CAFÉ LUNA' };
-  else for (const [k, v] of Object.entries(VENUES)) if (Math.abs(px - v.x) < v.hx + 2 && Math.abs(pz - v.z) < v.hz + 2) room = { x: v.x, z: v.z, hx: v.hx, hz: v.hz, name: k === 'gun' ? 'SİLAH DÜKKÂNI' : k === 'clothes' ? 'MODA BUTİK' : 'EV' };
+  else for (const [k, v] of Object.entries(VENUES)) if (Math.abs(px - v.x) < v.hx + 2 && Math.abs(pz - v.z) < v.hz + 2) room = { x: v.x, z: v.z, hx: v.hx, hz: v.hz, name: VENUE_NAME[k] ?? k.toUpperCase() };
   g.clearRect(0, 0, W, H); g.fillStyle = '#1b2230'; g.fillRect(0, 0, W, H);
   if (!room) return;
   const sc = Math.min((W - 24) / (room.hx * 2), (H - 30) / (room.hz * 2)), X = (x: number) => W / 2 + (x - room!.x) * sc, Z = (z: number) => H / 2 + 6 + (z - room!.z) * sc;
