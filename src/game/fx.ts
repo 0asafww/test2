@@ -60,15 +60,15 @@ export class Particles {
     }
   }
   explosion(x: number, y: number, z: number, scale = 1) {
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 14; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.random() * 6 * scale, up = Math.random() * 6 + 1;
       this.fireBall(x, y + 0.5, z, Math.cos(a) * r, up, Math.sin(a) * r, (2.5 + Math.random() * 2.5) * scale, 0.6 + Math.random() * 0.7);
     }
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 10; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.random() * 4 * scale;
       this.smokePuff(x, y + 1, z, Math.cos(a) * r, 2 + Math.random() * 5, Math.sin(a) * r, (3 + Math.random() * 3) * scale, 2.5 + Math.random() * 2.5, 0x2a2a2a, 0.65);
     }
-    this.spark(x, y + 1, z, 30);
+    this.spark(x, y + 1, z, 14);
   }
   update(dt: number) {
     for (const arr of [this.smoke, this.fire]) {

@@ -79,6 +79,8 @@ import { unlockAudio as plinkUnlock } from 'plinkfx';
 import { AnimalManager } from './animals';
 import { Ambience } from './ambience';
 import { FireManager } from './fires';
+import { Litter, type LitterItem } from './litter';
+import { BeachCrowd } from './beachcrowd';
 import { Cafe } from './cafe';
 import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, type SaveData, type SlotInfo } from './save';
@@ -337,6 +339,7 @@ export class Game {
     this.beachLife = new BoardwalkLife(this.scene);
     this.ambience = new Ambience(this);
     this.fx = new Particles(this.scene);
+    this.litter = new Litter(this.scene);
     this.tracers = new Tracers(this.scene);
     this.pursuit = new Pursuit(this);
 
@@ -839,7 +842,9 @@ export class Game {
       for (const p of menuPeds) stepPed(this, p, dt);
     }
     if (!this.paused) {
-      this.fx.update(dt * this.slow); this.tracers.update(dt);
+      this.fx.update(dt * this.slow); this.tracers.update(dt); this.litter.update(dt);
+      if (!this.crowd && this.mode === 'playing') this.crowd = new BeachCrowd(this);
+      this.crowd?.update(dt);
     }
     this.updateCamera(dt);
     this.updateLights(dt);
@@ -1025,6 +1030,12 @@ export class Game {
     pl.x += pl.vx * dt; pl.z += pl.vz * dt;
     const pt = { x: pl.x, z: pl.z }; const hit = { nx: 0, nz: 0, pen: 0 };
     if (resolveCircle(this.col, pt, 0.4, hit)) { pl.x = pt.x; pl.z = pt.z; }
+    // Yaya NPC'lerin içinden geçme: hafif itme (kare başına tek, ucuz döngü).
+    for (const p of this.peds) {
+      if (p.state === 'dead' || p.riding) continue;
+      const dx = pl.x - p.x, dz = pl.z - p.z, d = Math.hypot(dx, dz), rr = 0.72;
+      if (d > 0.001 && d < rr) { const f = (rr - d) / d; pl.x += dx * f * 0.6; pl.z += dz * f * 0.6; }
+    }
     for (const c of this.cars) {
       if (Math.abs(c.x - pl.x) > 5 || Math.abs(c.z - pl.z) > 5 || c.type === 'boat') continue;
       const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
@@ -1198,6 +1209,8 @@ export class Game {
     }
     if (best && (!sp || bd < 3.2)) { this.enterCar(best); return; }
     if (sp) { this.useSpot(sp); return; }
+    const lt = this.litterNear();
+    if (lt) { this.collectLitter(lt.item); return; }
     this.animals.petNearest();
   }
   private useSpot(sp: Spot) {
@@ -1735,7 +1748,8 @@ export class Game {
   private shootAtPlayer(from: THREE.Vector3, d: number, dmg: number, weapon: number) {
     const pl = this.pl;
     const moving = Math.hypot(pl.vx, pl.vz) > 2;
-    const acc = clamp(0.62 - d * 0.013, 0.1, 0.5) * (moving ? 0.8 : 1) * (this.inCar ? 0.6 : 1);
+    const spd = Math.hypot(pl.vx, pl.vz);
+    const acc = clamp(0.5 - d * 0.012, 0.06, 0.4) * (moving ? 0.8 : 1) * (spd > 6 ? 0.72 : 1) * (this.inCar ? 0.6 : 1);
     const hitIt = Math.random() < acc;
     const ty = pl.y + (this.inCar ? 1.0 : 1.2);
     const to = new THREE.Vector3(pl.x + (hitIt ? 0 : rand(-1.6, 1.6)), ty + (hitIt ? 0 : rand(-0.8, 0.8)), pl.z + (hitIt ? 0 : rand(-1.6, 1.6)));
@@ -2104,6 +2118,18 @@ export class Game {
     this.removePickup(p);
   }
 
+  litter!: Litter;
+  crowd: BeachCrowd | null = null;
+  litterNear() { return this.litter?.nearest(this.pl.x, this.pl.z, 1.9) ?? null; }
+  collectLitter(it: LitterItem) {
+    const v = this.litter.take(it);
+    if (!v) return;
+    this.earn(v, 'litter');
+    this.audio.pickup();
+    this.toast(`Çöp toplandı · +$${v}`);
+    if (Math.random() < 0.12) this.spawnPickup(Math.random() < 0.5 ? 'ammo' : 'health', it.x, it.z, 0);
+  }
+
   private updateSpawns(dt: number) {
     const pl = this.pl;
     // Gölge atanlar mesafeyle sınırlı: uzak araçlar gölge geçişinden çıkar (0.25 s'de bir).
@@ -2290,7 +2316,7 @@ export class Game {
       yaw = this.camYaw;
       pivot = _camPivot.set(car.x, car.y + (car.type === 'moto' ? 1.05 : 1.3), car.z);
       // motosiklette kamera daha yakın: motor hissi
-      dist = (car.type === 'moto' ? (this.camMode === 1 ? 4.2 : 5.4) : (this.camMode === 1 ? 5.6 : 7.6)) + Math.min(speed, 55) * 0.055 + clamp(accF * 0.09, -0.5, 0.9);
+      dist = (car.type === 'moto' ? (this.camMode === 1 ? 3.9 : 4.9) : (this.camMode === 1 ? 5.1 : 6.7)) + Math.min(speed, 55) * 0.05 + clamp(accF * 0.08, -0.4, 0.8);
       fov = 61 + Math.min(speed, 60) * 0.32 + clamp(accF * 0.25, -2, 4);
       if (this.camMode === 2) {
         pivot.set(car.x + Math.sin(car.yaw) * 0.4, car.y + 1.2, car.z + Math.cos(car.yaw) * 0.4); dist = 0.01; fov = 74 + Math.min(speed, 60) * 0.2;
@@ -2303,7 +2329,7 @@ export class Game {
         pivot.set(pl.x, pl.y + (this.swimming ? 1.42 : 1.62), pl.z);
         dist = 0.01; shoulder = 0; fov = pl.aiming ? 56 : 74;
       } else {
-        dist = pl.aiming ? 2.4 : 4.6; shoulder = (pl.aiming ? 0.85 : 0.55) * this.camSide;
+        dist = pl.aiming ? 2.15 : 3.9; shoulder = (pl.aiming ? 0.8 : 0.5) * this.camSide;
         fov = pl.aiming ? 48 : 62;
       }
     }

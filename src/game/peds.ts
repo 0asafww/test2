@@ -433,7 +433,8 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   const ox = p.x, oz = p.z;
   p.x += p.vx * dt; p.z += p.vz * dt;
   pt.x = p.x; pt.z = p.z;
-  if (resolveCircle(g.col, pt, 0.36, hit)) { p.x = pt.x; p.z = pt.z; }
+  // Şezlongta yatanlar şezlong koltuğunun içinde durur: onlar için itme yok.
+  if (p.state !== 'lie' && resolveCircle(g.col, pt, 0.36, hit)) { p.x = pt.x; p.z = pt.z; }
   // NPC-NPC çarpışması: birbirinin içinden geçmesin.
   for (const o of g.peds) {
     if (o === p || o.state === 'dead') continue;
@@ -472,6 +473,13 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     m.legL.rotation.x = 0.25 + kick * 0.45 * stroke; m.legR.rotation.x = 0.25 - kick * 0.45 * stroke;
     m.legL.rotation.z = 0.12; m.legR.rotation.z = -0.12;
     if (sp > 0.5 && Math.random() < 0.1) g.fx.smokePuff(p.x - Math.sin(p.yaw) * 0.6, WATER_Y + 0.06, p.z - Math.cos(p.yaw) * 0.6, 0, 0.5, 0, 0.35, 0.5, 0xeaf6ff, 0.4);
+  } else if (p.dance) {
+    // Parti/konser dansı: kollar yukarıda, kalça ve omuz salınımı, hafif zıplama.
+    const d = Math.sin(p.phase * 6.2), d2 = Math.sin(p.phase * 3.1 + 1.2);
+    m.armL.rotation.x = -2.25 + d * 0.7; m.armR.rotation.x = -2.25 - d * 0.7;
+    m.armL.rotation.z = 0.45; m.armR.rotation.z = -0.45;
+    m.legL.rotation.x = d * 0.28; m.legR.rotation.x = -d * 0.28;
+    rigY = Math.abs(d2) * 0.07; rigZ = d2 * 0.14; rigX = 0.05;
   } else if (p.state === 'lie') {
     // Şezlongta uzanma: sırtüstü, bir dirsek başın altında, bacaklar hafif bükük; yavaş nefes.
     const br = Math.sin(g.time * 1.6 + p.phase) * 0.02;

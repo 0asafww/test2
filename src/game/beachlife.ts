@@ -80,6 +80,8 @@ export function buildBeachProps(scene: THREE.Scene, col: Collider, rnd: () => nu
       for (const dz of [-1.7, 1.7]) {
         const x = row, zz = z + dz, ry = -Math.PI / 2;
         beds.push(mat4(x, 0.38, zz, ry));
+        // Şezlong artık katı: içinden geçilmiyor (alçak kutu).
+        col.addBox({ minX: x - 0.45, maxX: x + 1.05, minZ: zz - 1.0, maxZ: zz + 1.0, h: 0.55 });
         backs.push(mat4(x + 0.78, 0.42, zz, ry));
         frames.push(mat4(x, 0.2, zz, ry));
         for (const sx of [-0.3, 0.3]) for (const sz of [-0.62, 0.62]) legs.push(mat4(x + sx, 0.2, zz + sz, ry));

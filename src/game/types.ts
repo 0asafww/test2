@@ -45,6 +45,8 @@ export interface Ped {
   wpx: number; wpz: number; wpT: number; riding: boolean; follow: boolean; decided: boolean; barkT: number; origKind?: PedKind; dodgeT: number;
   /** adım sesi zamanlayıcısı (yakın NPC'ler duyulur) */
   stepT?: number;
+  /** Konser/parti kalabalığı: yerinde dans eder. */
+  dance?: boolean;
 }
 
 export interface Pickup {

@@ -61,22 +61,31 @@ export class TouchControls {
     const loop = () => { this.refresh(); this.raf = requestAnimationFrame(loop); }; loop();
   }
 
-  private layout = () => {
+  private layout = () => this.place(this.g.isInCar());
+  /** Butonları iki ayrı kümede (ateş/aksiyon ve araç) üst üste binmeden yerleştirir. */
+  private place(car: boolean) {
     const portrait = window.innerHeight > window.innerWidth;
-    const pos = (act: string, right: number, bottom: number) => { const b = this.btns[act]; b.style.right = right + 'px'; b.style.bottom = bottom + 'px'; };
+    const pos = (act: string, right: number, bottom: number) => { const b = this.btns[act]; if (b) { b.style.right = right + 'px'; b.style.bottom = bottom + 'px'; } };
     if (portrait) {
-      pos('fire', 14, 120); pos('act', 14, 24); pos('jump', 90, 30); pos('aim', 108, 130);
-      pos('sprint', 114, 200); pos('reload', 20, 214); pos('weapon', 178, 150); pos('horn', 178, 90);
-      pos('gas', 14, 40); pos('brake', 124, 40);
+      if (car) {
+        pos('gas', 16, 30); pos('brake', 128, 30); pos('act', 16, 146); pos('jump', 128, 146); pos('horn', 16, 246);
+      } else {
+        pos('fire', 16, 108); pos('act', 16, 20); pos('jump', 112, 24); pos('aim', 112, 122);
+        pos('sprint', 16, 204); pos('reload', 112, 210); pos('weapon', 206, 154); pos('horn', 206, 86);
+      }
+    } else if (car) {
+      pos('gas', 22, 34); pos('brake', 140, 34); pos('act', 22, 148); pos('jump', 140, 148); pos('horn', 258, 34);
     } else {
-      pos('fire', 20, 50); pos('act', 20, 146); pos('jump', 116, 20); pos('aim', 116, 94);
-      pos('sprint', 190, 120); pos('reload', 190, 60); pos('weapon', 190, 180); pos('horn', 190, 8);
-      pos('gas', 20, 30); pos('brake', 132, 30);
+      pos('fire', 24, 44); pos('act', 24, 146); pos('jump', 122, 26); pos('aim', 122, 104);
+      pos('sprint', 220, 26); pos('reload', 220, 104); pos('weapon', 318, 60); pos('horn', 318, 140);
     }
     const zl = this.root.querySelector('.zl') as HTMLDivElement, zr = this.root.querySelector('.zr') as HTMLDivElement;
+    const zs = this.root.querySelector('.zs') as HTMLDivElement, wh = this.root.querySelector('.wheel') as HTMLDivElement;
     zl.style.height = portrait ? '38%' : '58%'; zr.style.height = portrait ? '60%' : '100%'; zr.style.width = portrait ? '100%' : '52%';
-    zr.style.top = portrait ? '0' : '0';
-  };
+    // Araçta direksiyon alanı: sol yarı, tam yükseklik (gaz/fren sağ altta kalır).
+    zs.style.left = '0'; zs.style.bottom = '0'; zs.style.width = portrait ? '100%' : '55%'; zs.style.height = portrait ? '52%' : '72%';
+    wh.style.left = portrait ? '50%' : '26%';
+  }
 
   private setKey(code: string, down: boolean) {
     if (down) { if (!this.held.has(code)) { this.held.add(code); this.g.keys.add(code); } }
@@ -158,7 +167,7 @@ export class TouchControls {
     // araçtayken silah/nişan/yürü butonları anlamsız: gizle
     const car = this.g.isInCar();
     for (const k of ['aim', 'reload', 'weapon', 'fire']) this.btns[k].style.display = car ? 'none' : 'flex';
-    if (car !== this.wasCar) { this.wasCar = car; this.layout(); if (car) { const j = this.btns.jump; j.style.right = '150px'; j.style.bottom = '130px'; } }
+    if (car !== this.wasCar) { this.wasCar = car; this.place(car); }
     this.btns.horn.style.display = car ? 'flex' : 'none';
     const zl = this.root.querySelector('.zl') as HTMLElement, zs = this.root.querySelector('.zs') as HTMLElement, wh = this.root.querySelector('.wheel') as HTMLElement;
     const useWheel = car && !this.g.opts.tilt;

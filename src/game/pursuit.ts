@@ -47,6 +47,7 @@ export class Pursuit {
   private blockCool = 9;
   private blockCars: ReturnType<Game['spawnCar']>[] = [];
 
+  private warmed = false;
   constructor(private g: Game) {}
 
   private buildHeli() {
@@ -239,6 +240,9 @@ export class Pursuit {
   }
   update(dt: number) {
     const g = this.g, pl = g.pl;
+    // Helikopteri ilk karede kur: 3 yıldızda kurmak yeni ışık yüzünden tüm
+    // gölgelendiricileri derletiyor ve kareyi kilitliyordu.
+    if (!this.warmed && pl) { this.warmed = true; if (!this.heli) this.buildHeli(); }
     const wanted = g.stars;
     // Helikopter patlama animasyonu
     if (this.heliDead && this.heli) {

@@ -76,6 +76,7 @@ export function emitHud(g: Game, force = false) {
         if (Math.hypot(o.x - pl.x, o.z - pl.z) - o.halfLen * 0.5 < 4.6) { prompt = o.type === 'boat' ? '[F] Tekneye bin' : o.driver === 'none' ? '[F] Araca bin' : '[F] Aracı çal'; break; }
       }
       if (sp && (!prompt || Math.hypot(sp.x - pl.x, sp.z - pl.z) < 3)) prompt = `[F] ${sp.label}`;
+      if (!prompt) { const lt = g.litterNear(); if (lt) prompt = `[E] Çöp topla (+$${lt.item.value})`; }
     }
   }
   h.prompt = prompt;

@@ -12,4 +12,9 @@ import App from "./App";
 
 // StrictMode YOK: geliştirme kipinde etki iki kez koşar, aynı canvas'a iki
 // WebGLRenderer kurulur ve ilkinin dispose'ı bağlamı öldürür (siyah ekran).
+// Mobilde çift dokunma yakınlaştırmasını kapat: oyun alanında iki kez dokunmak zoom yapmasın.
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+document.documentElement.style.touchAction = 'manipulation';
+
 createRoot(document.getElementById("root")!).render(<App />);
