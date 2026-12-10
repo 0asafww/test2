@@ -68,7 +68,7 @@ export function applyGfx(g: Game) {
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
   // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·1.12) sis bitiminden önce kalmalı.
   // Aksi halde adaptif kalite viewK'yı düşürdüğünde binalar sisin dışında aniden kaybolur.
-  { const far = Math.max(300, gf.dist * 0.92) * g.viewK; g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * 1.12); }
+  { const far = Math.max(300, gf.dist * 0.92) * g.viewK; g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * 0.85); }
   const cf = Math.max(gf.dist * 1.15, 700);
   if (g.camera.far !== cf) { g.camera.far = cf; g.camera.updateProjectionMatrix(); }
   g.hud.gfx = { preset: gf.preset, auto: gf.auto, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom };

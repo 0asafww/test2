@@ -81,10 +81,18 @@ export class Venues {
     const g = this.g, V = VENUES[id];
     if (this.current && this.current !== id) this.forceExit();
     this.ret = { x: g.player.x, z: g.player.z };
-    g.teleportPlayer(V.x, V.z + V.hz - 2.6, Math.PI);
-    this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
-    for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
-    g.toast(V.title);
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => { overlay.style.opacity = '1'; });
+    setTimeout(() => {
+      g.teleportPlayer(V.x, V.z + V.hz - 2.6, Math.PI);
+      this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
+      for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
+      g.toast(V.title);
+      requestAnimationFrame(() => { overlay.style.opacity = '0'; });
+      setTimeout(() => overlay.remove(), 260);
+    }, 220);
   }
   /** Oyuncuyu mekânın içine yerleştirir (yeni oyun evde başlar). */
   spawnInside(id: VenueId) {

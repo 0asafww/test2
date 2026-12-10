@@ -34,9 +34,17 @@ export class Cafe {
   update(dt: number) { if (!this.inside) return; for (const m of this.sitters) m.anim?.update(dt); }
   enter() {
     const g = this.g; this.ret = { x: g.player.x, z: g.player.z };
-    g.teleportPlayer(CAFE.x, CAFE.z + CAFE.hz - 3, Math.PI);
-    this.inside = true; g.world.indoor = true; g.scene.environmentIntensity = 0.35; g.world.updateEnv(true); this.l1.intensity = 3.2; this.l2.intensity = 3.2;
-    g.toast('Café Luna — tezgâhtan bir şey al, masaya otur.');
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => { overlay.style.opacity = '1'; });
+    setTimeout(() => {
+      g.teleportPlayer(CAFE.x, CAFE.z + CAFE.hz - 3, Math.PI);
+      this.inside = true; g.world.indoor = true; g.scene.environmentIntensity = 0.35; g.world.updateEnv(true); this.l1.intensity = 3.2; this.l2.intensity = 3.2;
+      g.toast('Café Luna — tezgâhtan bir şey al, masaya otur.');
+      requestAnimationFrame(() => { overlay.style.opacity = '0'; });
+      setTimeout(() => overlay.remove(), 260);
+    }, 220);
   }
   /** Işınlama ile mekândan çıkıldı: iç mekan durumunu kapat (fade yok). */
   forceExit() {

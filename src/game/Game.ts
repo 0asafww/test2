@@ -8,7 +8,7 @@ import { AudioEngine } from './audio';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
   Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, lightState, shoreDist,
-  roadC, sideX, ISLAND, CITY_HALF, P, WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE,
+  roadC, sideX, ISLAND, CITY_HALF, P, WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE, SHORE,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
@@ -2432,9 +2432,12 @@ export class Game {
       near.push({ x: o.x, z: o.z, speed: Math.hypot(o.vx, o.vz), throttle: Math.max(0, o.throttle), yaw: o.yaw });
     }
     a.setTraffic(near);
-    const px = this.pl.x;
-    // deniz sesi gerçek kıyı uzaklığından (eskiden yalnız x'e bakıyordu: şehirde bile deniz sesi vardı)
-    const water = clamp(1 - shoreDist(px, this.pl.z) / 95, 0, 1);
+    const px = this.pl.x, pz = this.pl.z;
+    // deniz sesi yalnız kıyıya yakınken duyulsun: içerde (ada içinde) en yakın kıyı kenarına
+    // uzaklık, dışarda ise shoreDist kullanılır. Böylece şehir merkezinde deniz sesi çalmaz.
+    let coastD = shoreDist(px, pz);
+    if (coastD === 0) coastD = Math.max(0, Math.min(px - SHORE.minX, SHORE.maxX - px, pz - SHORE.minZ, SHORE.maxZ - pz));
+    const water = clamp(1 - coastD / 95, 0, 1);
     let nCars = 0, nPeds = 0;
     for (const o of this.cars) if (Math.abs(o.x - cam.position.x) < 60 && Math.abs(o.z - cam.position.z) < 60) nCars++;
     for (const p of this.peds) if (Math.abs(p.x - cam.position.x) < 30 && Math.abs(p.z - cam.position.z) < 30 && p.state !== 'dead') nPeds++;

@@ -44,9 +44,17 @@ export class Interior {
   enter() {
     const g = this.g;
     this.ret = { x: g.player.x, z: g.player.z };
-    g.teleportPlayer(INT.x, INT.z + INT.hz - 6.5, Math.PI);
-    this.inside = true; g.world.indoor = true; g.scene.environmentIntensity = 0.3; g.world.updateEnv(true); this.light1.intensity = 12; this.light2.intensity = 12;
-    g.toast('Neon Arcade — bowling, basketbol ve dart. Para kazanabilirsin.');
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => { overlay.style.opacity = '1'; });
+    setTimeout(() => {
+      g.teleportPlayer(INT.x, INT.z + INT.hz - 6.5, Math.PI);
+      this.inside = true; g.world.indoor = true; g.scene.environmentIntensity = 0.3; g.world.updateEnv(true); this.light1.intensity = 12; this.light2.intensity = 12;
+      g.toast('Neon Arcade — bowling, basketbol ve dart. Para kazanabilirsin.');
+      requestAnimationFrame(() => { overlay.style.opacity = '0'; });
+      setTimeout(() => overlay.remove(), 260);
+    }, 220);
   }
   /** Işınlama ile mekândan çıkıldı: iç mekan durumunu kapat (fade yok). */
   forceExit() {

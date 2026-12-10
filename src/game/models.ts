@@ -386,7 +386,7 @@ export function makeHuman(o: { shirt: number; pants: number; skin: number; hair:
   const guns = [new THREE.Group(), makeGun(1), makeGun(2), makeGun(3), makeGun(4)];
   for (let i = 1; i < guns.length; i++) {
     guns[i].rotation.x = Math.PI / 2;
-    guns[i].position.set(0, -0.6, 0.05);   // avuç içinde, namlu ileri
+    guns[i].position.set(0.02, -0.62, 0.12);   // avuç içinde, namlu ileri
     arms[1].add(guns[i]);
   }
   return { group, rig, legL: legs[0], legR: legs[1], armL: arms[0], armR: arms[1], guns };

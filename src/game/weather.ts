@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { softTexture } from './fx';
 import type { Game } from './Game';
 
-const N = 2200, BOX = 46;
+const N = 1200, BOX = 46;
 export class Weather {
   thunderT = 20; k = 0; target = 0; nextT = 240 + Math.random() * 300; baseFar = 1100;
   /** 0 açık, 1 yağmur, 2 kar */
@@ -61,8 +61,8 @@ export class Weather {
     if (this.k < 0.01) { this.lines.visible = false; this.flakes.visible = false; return; }
     if (!indoor) {
       // Hava sisi kalite mesafesinin altına çeker; ön ayar (g.gfx.dist) tavan olarak kalır.
-      fog.far = Math.min(g.gfx.dist, this.baseFar) * (1 - (snow ? 0.5 : 0.65) * this.k);
-      fog.near = Math.min(fog.near, 30);
+      fog.far = Math.min(g.gfx.dist, this.baseFar) * (1 - (snow ? 0.55 : 0.75) * this.k);
+      fog.near = Math.min(fog.near, 24);
       fog.color.lerp(this.fogCol.setHex(snow ? 0x93a3b5 : 0x5b6572), 0.6 * this.k);
     }
     // rüzgâr yavaşça değişir: yağmur eğik yağar, kar yana sürüklenir
