@@ -112,7 +112,9 @@ export class Venues {
     document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
-      const [sx, sz] = this.g.snapFree(this.ret.x, this.ret.z + 3);
+      let rx = this.ret.x, rz = this.ret.z;
+      if (id === 'police') { const ps = this.g.spotById('police'); if (ps) { rx = ps.x; rz = ps.z + 2; } }
+      const [sx, sz] = this.g.snapFree(rx, rz + 3);
       this.g.teleportPlayer(sx, sz, 0);
       this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
       for (const l of this.lights[id]) l.intensity = 0;

@@ -1058,7 +1058,7 @@ export class Game {
       // İç mekânda tavana takılma: tavanı geçip dışarısı (deniz) görünmesin.
       // Tüm iç mekanlar (venues, cafe, arcade) için geçerli; her birinin tavan yüksekliği farklı.
       let indoorCeil = Infinity;
-      if (this.venues?.inside) indoorCeil = Math.min(indoorCeil, 3.4);
+      if (this.venues?.inside) indoorCeil = Math.min(indoorCeil, this.venues.current === 'police' ? 7.0 : 3.4);
       if (this.cafe?.inside) indoorCeil = Math.min(indoorCeil, 3.6);
       if (this.interior?.inside) indoorCeil = Math.min(indoorCeil, 5.4);
       if (indoorCeil < Infinity && pl.y > indoorCeil) { pl.y = indoorCeil; pl.vy = Math.min(pl.vy, 0); }
@@ -1489,7 +1489,7 @@ export class Game {
     this.stars = 0; this.unseenT = 0;
     this.toast(`Para cezası: -$${fee}`); this.toast('Silahlara el konuldu · karakoldaki nöbetçiden $500 ile geri al');
     this.venues.jail();
-    if (this.mActive) this.failMission('Tutuklandın');
+    if (this.mActive) { this.failMission('Tutuklandın'); this.retryT = 0; }
     this.endSide('Tutuklandın');
   }
   private enterCar(c: Car) {
