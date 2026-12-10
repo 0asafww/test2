@@ -63,7 +63,7 @@ const GradeShader = {
     }`,
 };
 
-const CAR_COLORS = [0xd01830, 0x1a6fd8, 0xf2f2f2, 0x161616, 0xf0b020, 0x20a870, 0xa040d0, 0xe8e8ec, 0xff6a2a, 0x6a7a8a, 0xff4fa0, 0x2ad0d8];
+const CAR_COLORS = [0xd01830, 0x1a6fd8, 0xf2f2f2, 0xf0b020, 0x20a870, 0xa040d0, 0xe8e8ec, 0xff6a2a, 0x6a7a8a, 0xff4fa0, 0x2ad0d8];
 // Kamera sıcak yolunda yeniden kullanılan vektörler (dönüşte GC baskısını azaltır)
 const _camF = new THREE.Vector3(), _camR = new THREE.Vector3(), _camDv = new THREE.Vector3(), _camLook = new THREE.Vector3(), _camPivot = new THREE.Vector3(), _camDesired = new THREE.Vector3();
 const HAIRC = [0x1a1209, 0x6b4423, 0xd9b26a, 0xb8b8c0, 0x8a2be2, 0xd24a2a];
