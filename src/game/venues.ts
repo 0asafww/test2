@@ -28,6 +28,15 @@ export class Venues {
   update(dt: number) {
     if (this.current === 'clothes') for (const m of this.mannequins) m.anim?.update(dt);
     for (const s of this.staff) if (s.id === this.current) s.m.anim?.update(dt);
+    for (const d of this.dancers) {
+      const on = this.current === 'club';
+      d.m.group.visible = on;
+      if (!on) continue;
+      const t = this.g.time * d.sp + d.ph;
+      d.m.group.position.set(d.x + Math.sin(t * 1.7) * 0.22, 0.04 + Math.abs(Math.sin(t * 3.1)) * 0.06, d.z + Math.cos(t * 1.3) * 0.22);
+      d.m.group.rotation.y = Math.sin(t) * 0.7;
+      d.m.anim?.update(dt);
+    }
     // İç mekan aydınlatması hafifçe nefes alır (floresan hissi); yalnız bulunduğun odada.
     const cur = this.current;
     if (cur) {
@@ -39,6 +48,22 @@ export class Venues {
   }
   /** Odadaki görevli: resepsiyonist, veznedar, aşçı, kasiyer, berber, antrenör (idle animasyonlu). */
   private staff: { id: VenueId; m: HumanModel }[] = [];
+  /** Kulüp pistindeki dansçılar (yalnız kulüpteyken görünür ve oynar). */
+  private dancers: { m: HumanModel; x: number; z: number; ph: number; sp: number }[] = [];
+  private spawnDancers(X: number, Z: number) {
+    const spots: [number, number, number][] = [[-1.6, 0.2, 0], [0.4, 1.6, 1], [2.6, -0.4, 2], [4.6, 1.2, 3], [1.2, 3.4, 4], [3.4, 3.0, 5]];
+    spots.forEach(([dx, dz, i], k) => {
+      try {
+        const m = makeHumanQ(k % 2 ? 'w_Casual' : 'w_Punk', { skin: k % 3 === 0 ? 0x7a4a2a : 0xd9a066, hair: k % 2 ? 0x2a1c12 : 0x111111 });
+        m.group.position.set(X + dx, 0.04, Z + dz);
+        m.group.rotation.y = Math.atan2(-dx, -dz) + Math.PI;
+        m.anim?.play('idle', 1); m.anim?.update(0.1);
+        m.group.visible = false;
+        this.group.add(m.group);
+        this.dancers.push({ m, x: X + dx, z: Z + dz, ph: k * 1.3 + i * 0.2, sp: 0.85 + (k % 3) * 0.12 });
+      } catch { /* model yoksa pist boş kalır */ }
+    });
+  }
   private spawnStaff(id: VenueId, X: number, Z: number) {
     const spec: Partial<Record<VenueId, { file: string; at: [number, number] }>> = {
       hospital: { file: 'w_Suit', at: [0, -6.4] },
@@ -383,6 +408,7 @@ export class Venues {
       }
       this.addSpots(id, X, Z);
       this.spawnStaff(id, X, Z);
+      if (id === 'club') this.spawnDancers(X, Z);
       exitSpot(id + '_exit');
       return;
     }

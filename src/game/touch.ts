@@ -54,7 +54,7 @@ export class TouchControls {
     const mk = (label: string, act: string, cls = '') => {
       const b = document.createElement('div'); b.className = 'btn ' + cls; b.textContent = label; b.dataset.a = act; r.appendChild(b); this.btns[act] = b; return b;
     };
-    mk('ATEŞ', 'fire', 'big'); mk('NİŞAN', 'aim'); mk('ZIPLA', 'jump'); mk('E', 'act'); mk('ŞARJ', 'reload', 'sm'); mk('SİLAH', 'weapon', 'sm'); mk('KORNA', 'horn', 'sm'); mk('KOŞ', 'sprint', 'sm'); mk('GAZ', 'gas', 'gas'); mk('FREN', 'brake', 'brk');
+    mk('ATEŞ', 'fire', 'big'); mk('NİŞAN', 'aim'); mk('ZIPLA', 'jump'); mk('E', 'act'); mk('ŞARJ', 'reload', 'sm'); mk('SİLAH', 'weapon', 'sm'); mk('BIÇAK', 'knife', 'sm'); mk('KORNA', 'horn', 'sm'); mk('KOŞ', 'sprint', 'sm'); mk('GAZ', 'gas', 'gas'); mk('FREN', 'brake', 'brk');
     this.layout();
     window.addEventListener('resize', this.layout); window.addEventListener('orientationchange', this.layout);
     this.bind();
@@ -71,13 +71,13 @@ export class TouchControls {
         pos('gas', 16, 30); pos('brake', 128, 30); pos('act', 16, 146); pos('jump', 128, 146); pos('horn', 16, 246);
       } else {
         pos('fire', 16, 108); pos('act', 16, 20); pos('jump', 112, 24); pos('aim', 112, 122);
-        pos('sprint', 16, 204); pos('reload', 112, 210); pos('weapon', 206, 154); pos('horn', 206, 86);
+        pos('sprint', 16, 204); pos('reload', 112, 210); pos('weapon', 206, 154); pos('knife', 206, 216); pos('horn', 206, 86);
       }
     } else if (car) {
       pos('gas', 22, 34); pos('brake', 140, 34); pos('act', 22, 148); pos('jump', 140, 148); pos('horn', 258, 34);
     } else {
       pos('fire', 24, 44); pos('act', 24, 146); pos('jump', 122, 26); pos('aim', 122, 104);
-      pos('sprint', 220, 26); pos('reload', 220, 104); pos('weapon', 318, 60); pos('horn', 318, 140);
+      pos('sprint', 220, 26); pos('reload', 220, 104); pos('weapon', 318, 60); pos('knife', 318, 214); pos('horn', 318, 140);
     }
     const zl = this.root.querySelector('.zl') as HTMLDivElement, zr = this.root.querySelector('.zr') as HTMLDivElement;
     const zs = this.root.querySelector('.zs') as HTMLDivElement, wh = this.root.querySelector('.wheel') as HTMLDivElement;
@@ -151,6 +151,7 @@ export class TouchControls {
       case 'act': if (down) { if (g.dialog.active) g.skipDialog(); else g.handleKeyDown('KeyE'); } break;
       case 'reload': if (down) g.handleKeyDown('KeyR'); break;
       case 'weapon': if (down) g.nextWeapon(); break;
+      case 'knife': if (down) g.knife(); break;
       case 'cam': if (down) g.handleKeyDown('KeyV'); break;
       case 'radio': if (down) g.handleKeyDown('KeyQ'); break;
       case 'phone': if (down) g.handleKeyDown('ArrowUp'); break;
@@ -166,7 +167,7 @@ export class TouchControls {
     if (this.btns.aim) this.btns.aim.classList.toggle('on', this.aimOn);
     // araçtayken silah/nişan/yürü butonları anlamsız: gizle
     const car = this.g.isInCar();
-    for (const k of ['aim', 'reload', 'weapon', 'fire']) this.btns[k].style.display = car ? 'none' : 'flex';
+    for (const k of ['aim', 'reload', 'weapon', 'knife', 'fire']) this.btns[k].style.display = car ? 'none' : 'flex';
     if (car !== this.wasCar) { this.wasCar = car; this.place(car); }
     this.btns.horn.style.display = car ? 'flex' : 'none';
     const zl = this.root.querySelector('.zl') as HTMLElement, zs = this.root.querySelector('.zs') as HTMLElement, wh = this.root.querySelector('.wheel') as HTMLElement;

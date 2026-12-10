@@ -64,7 +64,6 @@ export class BeachCrowd {
     const key = h < 4 ? 0 : h < 8 ? 1 : h < 19 ? 2 : h < 22 ? 3 : 4;
     if (!force && key === this.hourKey) return;
     this.hourKey = key;
-    const day = key === 2 || key === 1 || key === 3;
     const party = key === 0 || key === 4;
     this.setBathers(key === 2 ? 0.5 : key === 3 ? 0.22 : key === 1 ? 0.3 : 0);
     this.setParty(party);

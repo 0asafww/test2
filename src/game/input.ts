@@ -63,6 +63,7 @@ export function handleKeyDown(g: Game, code: string) {
   if (g.frozen) return;
   if (code === 'KeyF' || code === 'KeyE') g.interact();
   if (code === 'KeyR') g.reload();
+  if (code === 'KeyX') g.knife();
   if (code === 'KeyQ') { const n = g.audio.nextStation(); g.toast('📻 ' + n); }
   if (code === 'KeyV') { g.camMode = (g.camMode + 1) % 4; g.toast(['Kamera: omuz', 'Kamera: yakın', 'Kamera: kokpit', 'Kamera: birinci şahıs'][g.camMode]); }
   if (code === 'KeyC') { g.camSide = -g.camSide; g.toast(g.camSide > 0 ? 'Kamera: sağ omuz' : 'Kamera: sol omuz'); }

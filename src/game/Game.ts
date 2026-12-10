@@ -1153,6 +1153,7 @@ export class Game {
         m.armR.rotation.x = pl.punchT > 0 ? -Math.PI / 2 : sw * 0.9; m.armR.rotation.z = 0;
       }
       pl.punchT = Math.max(0, pl.punchT - dt);
+      this.knifeCd = Math.max(0, this.knifeCd - dt);
     }
     m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw;
     if (m.anim && !pl.dead) {
@@ -2120,6 +2121,38 @@ export class Game {
 
   litter!: Litter;
   crowd: BeachCrowd | null = null;
+  knifeCd = 0;
+  /** Bıçak: yakındaki hedefe saplar; arkadan gelirse sırtına girer ve ağır yaralar. */
+  knife() {
+    if (this.pl.dead || this.inCar || this.frozen || this.knifeCd > 0) return;
+    this.knifeCd = 0.6;
+    const pl = this.pl, fx = Math.sin(pl.yaw), fz = Math.cos(pl.yaw);
+    let best: Ped | null = null, bd = 2.4;
+    for (const p of this.peds) {
+      if (p.state === 'dead' || p.kind === 'ally' || p.kind === 'hostage' || p.kind === 'doc') continue;
+      const dx = p.x - pl.x, dz = p.z - pl.z, d = Math.hypot(dx, dz);
+      if (d < bd && (dx * fx + dz * fz) / (d || 1) > 0.35) { bd = d; best = p; }
+    }
+    if (!best) return;
+    const p = best;
+    const dx = p.x - pl.x, dz = p.z - pl.z, d = Math.hypot(dx, dz) || 1;
+    const from = new THREE.Vector3(dx / d, 0, dz / d);
+    // Oyuncu hedefin arkasındaysa: hedefin baktığı yön ile oyuncuya vektör zıt yönde.
+    const behind = (Math.sin(p.yaw) * dx + Math.cos(p.yaw) * dz) / d > 0.25;
+    if (behind) {
+      this.fx.spark(p.x, p.y + 1.3, p.z, 9, new THREE.Color(1.8, 0.1, 0.1));
+      this.audio.bodyHit(1, { x: p.x, y: 1.2, z: p.z });
+      this.damagePed(p, 140, from, true);
+      if (p.state !== 'dead') { p.state = 'flee'; p.fear = 8; p.speedMul = 0.4; p.thx = pl.x; p.thz = pl.z; }
+      this.toast('Sırttan bıçak! Hedef kaçmaya çalışıyor.');
+    } else {
+      this.fx.spark(p.x, p.y + 1.2, p.z, 4, new THREE.Color(1.8, 0.1, 0.1));
+      this.audio.bodyHit(0.7, { x: p.x, y: 1.2, z: p.z });
+      this.damagePed(p, 55, from, true);
+    }
+    this.shake = Math.max(this.shake, 0.18);
+  }
+
   litterNear() { return this.litter?.nearest(this.pl.x, this.pl.z, 1.9) ?? null; }
   collectLitter(it: LitterItem) {
     const v = this.litter.take(it);
