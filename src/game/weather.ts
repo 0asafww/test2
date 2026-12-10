@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { softTexture } from './fx';
 import type { Game } from './Game';
+import { waterDepth } from './physics';
 
 const N = 1200, BOX = 46;
 export class Weather {
@@ -54,16 +55,19 @@ export class Weather {
     }
     this.k += Math.sign(this.target - this.k) * Math.min(Math.abs(this.target - this.k), dt / 12);
     const indoor = !!(g.interior?.inside || g.cafe?.inside || g.venues?.inside);
-    g.audio?.setRain?.(snow ? 0 : this.k, indoor);
-    g.world.wet = snow ? 0 : this.k;
+    // Şezlong kanalı gibi su kenarlarında yağmur/sis azalsın (yanlış yerde görünmesin).
+    const nearWater = waterDepth(g.player.x, g.player.z) > 0.4;
+    const locFactor = nearWater ? 0.35 : 1;
+    g.audio?.setRain?.(snow ? 0 : this.k * locFactor, indoor);
+    g.world.wet = snow ? 0 : this.k * locFactor;
     if (!snow && this.k > 0.6 && !indoor) { this.thunderT -= dt; if (this.thunderT <= 0) { this.thunderT = 25 + Math.random() * 50; g.audio.fx2(Math.random() < 0.5 ? 'thunder-far' : 'thunder-crack', { volume: 0.6 }); } }
     (this.snowPlane.material as THREE.MeshBasicMaterial).opacity = 0.62 * this.k;
     if (this.k < 0.01) { this.lines.visible = false; this.flakes.visible = false; return; }
     if (!indoor) {
       // Hava sisi kalite mesafesinin altına çeker; ön ayar (g.gfx.dist) tavan olarak kalır.
-      fog.far = Math.min(g.gfx.dist, this.baseFar) * (1 - (snow ? 0.55 : 0.75) * this.k);
+      fog.far = Math.min(g.gfx.dist, this.baseFar) * (1 - (snow ? 0.55 : 0.75) * this.k * locFactor);
       fog.near = Math.min(fog.near, 24);
-      fog.color.lerp(this.fogCol.setHex(snow ? 0x93a3b5 : 0x5b6572), 0.6 * this.k);
+      fog.color.lerp(this.fogCol.setHex(snow ? 0x93a3b5 : 0x5b6572), 0.6 * this.k * locFactor);
     }
     // rüzgâr yavaşça değişir: yağmur eğik yağar, kar yana sürüklenir
     const t = g.clockT;
@@ -90,7 +94,7 @@ export class Weather {
     }
     this.flakes.visible = false;
     this.lines.visible = !indoor;
-    (this.lines.material as THREE.LineBasicMaterial).opacity = 0.5 * this.k;
+    (this.lines.material as THREE.LineBasicMaterial).opacity = 0.5 * this.k * locFactor;
     for (let i = 0; i < N; i++) {
       const sx = this.seed[i * 3], sy = this.seed[i * 3 + 1], sz = this.seed[i * 3 + 2];
       const spd = 24 + sy * 12, len = 0.45 + sy * 0.9;      // damla boyu ve hızı değişir
