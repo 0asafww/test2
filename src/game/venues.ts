@@ -102,7 +102,8 @@ export class Venues {
     document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
-      this.g.teleportPlayer(this.ret.x, this.ret.z + 3, 0);
+      const [sx, sz] = this.g.snapFree(this.ret.x, this.ret.z + 3);
+      this.g.teleportPlayer(sx, sz, 0);
       this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
       for (const l of this.lights[id]) l.intensity = 0;
       requestAnimationFrame(() => { overlay.style.opacity = '0'; });

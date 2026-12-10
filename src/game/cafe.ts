@@ -39,8 +39,19 @@ export class Cafe {
     g.toast('Café Luna — tezgâhtan bir şey al, masaya otur.');
   }
   exit() {
-    this.g.teleportPlayer(this.ret.x, this.ret.z + 3, 0);
-    this.inside = false; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true); this.l1.intensity = 0; this.l2.intensity = 0;
+    const g = this.g;
+    // Çıkışta kısa kararma/açılma efekti (diğer mekanlarla aynı).
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
+    document.body.appendChild(overlay);
+    requestAnimationFrame(() => { overlay.style.opacity = '1'; });
+    setTimeout(() => {
+      const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3);
+      g.teleportPlayer(sx, sz, 0);
+      this.inside = false; g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true); this.l1.intensity = 0; this.l2.intensity = 0;
+      requestAnimationFrame(() => { overlay.style.opacity = '0'; });
+      setTimeout(() => overlay.remove(), 260);
+    }, 220);
   }
   /** E ile kullanılan iç noktalar. true = bu sınıf işledi. */
   use(id: string): boolean {

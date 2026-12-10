@@ -1053,8 +1053,13 @@ export class Game {
         if (this.prevVy < -5) this.landDip = Math.min(0.18, (-this.prevVy - 5) * 0.013);
         pl.y = gh; pl.vy = 0;
       }
-      // İç mekânda tavana/duvara takılma: tavanı geçip dışarısı (deniz) görünmesin.
-      if (this.venues.inside && pl.y > 3.4) { pl.y = 3.4; pl.vy = Math.min(pl.vy, 0); }
+      // İç mekânda tavana takılma: tavanı geçip dışarısı (deniz) görünmesin.
+      // Tüm iç mekanlar (venues, cafe, arcade) için geçerli; her birinin tavan yüksekliği farklı.
+      let indoorCeil = Infinity;
+      if (this.venues?.inside) indoorCeil = Math.min(indoorCeil, 3.4);
+      if (this.cafe?.inside) indoorCeil = Math.min(indoorCeil, 3.6);
+      if (this.interior?.inside) indoorCeil = Math.min(indoorCeil, 5.4);
+      if (indoorCeil < Infinity && pl.y > indoorCeil) { pl.y = indoorCeil; pl.vy = Math.min(pl.vy, 0); }
       this.landDip = damp(this.landDip, 0, 7, dt);
     }
     // yön
@@ -2284,6 +2289,12 @@ export class Game {
         fov = pl.aiming ? 48 : 62;
       }
     }
+    // İç mekânda kamera tavanın üstüne çıkmasın (dışarısı/deniz görünmesin).
+    let indoorCeilCam = Infinity;
+    if (this.venues?.inside) indoorCeilCam = Math.min(indoorCeilCam, 3.6);
+    if (this.cafe?.inside) indoorCeilCam = Math.min(indoorCeilCam, 3.8);
+    if (this.interior?.inside) indoorCeilCam = Math.min(indoorCeilCam, 5.6);
+    if (indoorCeilCam < Infinity) pivot.y = Math.min(pivot.y, indoorCeilCam - 0.3);
     const F = _camF.set(Math.sin(yaw) * Math.cos(cp), Math.sin(cp), Math.cos(yaw) * Math.cos(cp));
     const R = _camR.set(-Math.cos(yaw), 0, Math.sin(yaw));
     const desired = _camDesired.copy(pivot).addScaledVector(F, -dist).addScaledVector(R, shoulder);
@@ -2296,6 +2307,7 @@ export class Game {
       if (tHit < len + 0.4) desired.copy(pivot).addScaledVector(dv, Math.max(1.0, tHit - 0.4));
     }
     desired.y = Math.max(desired.y, 0.5 + groundHeight(desired.x, desired.z), WATER_Y + 0.55);
+    if (indoorCeilCam < Infinity) desired.y = Math.min(desired.y, indoorCeilCam - 0.2);
     if (this.introT > 0) {
       const k = clamp(1 - this.introT / 1.6, 0, 1), e = k * k * (3 - 2 * k);
       desired.set(this.pl.x + 55 * (1 - e), desired.y + 26 * (1 - e), this.pl.z + 55 * (1 - e));

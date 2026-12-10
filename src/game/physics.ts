@@ -163,6 +163,7 @@ export function inBounds(x: number, z: number) {
   return shoreDist(x, z) < 110;
 }
 export function areaName(x: number, z: number) {
+  if (inInteriorDistrict(x, z)) return 'İç Mekan';
   if (isCoastalDistrict(x, z)) return 'Coastal Heights';
   if (shoreDist(x, z) > 12) return 'Açık Deniz';
   if (x < -335) return x < -420 ? 'Okyanus İskelesi' : 'Gün Batımı Plajı';
