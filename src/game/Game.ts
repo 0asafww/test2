@@ -850,7 +850,7 @@ export class Game {
     this.grade.uniforms.hurt.value = this.hurt;
     this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
     this.bloom.strength = 0.26 + this.world.night * 0.2;
-    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); }     if (inside) { f.near = 900; f.far = 5000; } else { f.near = 60; }
+    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); }     if (inside) { f.near = 80; f.far = 120; } else { f.near = 60; }
     }
     const tRender0 = probeOn ? performance.now() : 0;
     try {
