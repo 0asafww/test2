@@ -1053,6 +1053,8 @@ export class Game {
         if (this.prevVy < -5) this.landDip = Math.min(0.18, (-this.prevVy - 5) * 0.013);
         pl.y = gh; pl.vy = 0;
       }
+      // İç mekânda tavana/duvara takılma: tavanı geçip dışarısı (deniz) görünmesin.
+      if (this.venues.inside && pl.y > 3.4) { pl.y = 3.4; pl.vy = Math.min(pl.vy, 0); }
       this.landDip = damp(this.landDip, 0, 7, dt);
     }
     // yön

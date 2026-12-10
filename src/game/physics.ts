@@ -141,7 +141,7 @@ export const VENUES: Record<VenueId, { x: number; z: number; hx: number; hz: num
 const VENUE_LIST = Object.values(VENUES);
 export const inInterior = (x: number, z: number) => VENUE_LIST.some((v) => Math.abs(x - v.x) < v.hx + 2 && Math.abs(z - v.z) < v.hz + 2) || (Math.abs(x - INT.x) < INT.hx + 2 && Math.abs(z - INT.z) < INT.hz + 2) || (Math.abs(x - CAFE.x) < CAFE.hx + 2 && Math.abs(z - CAFE.z) < CAFE.hz + 2);
 /** İç mekan bölgesi (venue'lerin bulunduğu ayrı district): deniz/derin arazi görünmesin. */
-export const inInteriorDistrict = (x: number, z: number) => x > 2050 && x < 2550 && z > 1950 && z < 2550;
+export const inInteriorDistrict = (x: number, z: number) => x > 1900 && x < 2650 && z > 1900 && z < 2650;
 export function groundHeight(x: number, z: number) {
   if (inInterior(x, z)) return 0;
   if (inInteriorDistrict(x, z)) return 0;
