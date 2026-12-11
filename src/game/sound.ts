@@ -650,6 +650,7 @@ export class SoundEngine {
   // ---- solunum + kalp atışı (prosedürel sürekli katmanlar; koşu yorgunluğu / düşük can) ----
   private breathGain!: GainNode; private breathLP!: BiquadFilterNode; private breathNoise: AudioBufferSourceNode | null = null;
   private breathT = 0; private breathLvl = 0;
+  setHeart(level: number) { if (this.started) this.heartLvl = this.muted ? 0 : level; }
   setBreath(level: number) {
     if (!this.started) return;
     if (!this.breathNoise) {   // ilk çağrıda kur: nefes = bant geçirenli nefes gürültüsü
@@ -663,15 +664,20 @@ export class SoundEngine {
   }
   /** Kalp atışı: hp düştükçe hızlanan çift vuruş. updateAmbient içinde beslenir. */
   private heartLvl = 0; private heartNext = 0;
-  setHeart(level: number) { if (this.started) this.heartLvl = this.muted ? 0 : level; }
 
-  /** Solunum zarfı (iç nefes/verme döngüsü) ve kalp zamanlayıcısı; updateAmbient çağırır. */
+  /** Solunum zarfı (iç nefes/verme döngüsü) ve kalp zamanlayıcısı; updateAmbient çağırır.
+   *  10 Hz'e KISITLI: her karede setTargetAtTime çağırmak AudioParam otomasyon olaylarını
+   *  biriktirip ses iş parçacığını yoruyordu (kullanıcı: "sesler bile FPS düşürüyor"). */
+  private bodyT = 0;
   private bodyTick(dt: number) {
     if (!this.started) return;
+    this.bodyT -= dt;
+    if (this.bodyT > 0) return;
+    this.bodyT = 0.1;
     const t = this.ctx.currentTime;
     // nefes: 1.7 sn'lik döngü, iç -> ver; yorgunluk arttıkça hızlanır ve sertleşir
     if (this.breathNoise) {
-      this.breathT += dt * (1 + this.breathLvl * 0.9);
+      this.breathT += 0.1 * (1 + this.breathLvl * 0.9);
       const ph = this.breathT % 1.7, half = ph < 0.85 ? 0 : 1;
       const env = half ? Math.sin((ph - 0.85) / 0.85 * Math.PI) : Math.sin(ph / 0.85 * Math.PI);
       const vol = this.breathLvl * env * (half ? 0.1 : 0.07);

@@ -360,8 +360,15 @@ export class Game {
       this.scene.add(s, s.target); this.headSpots.push(s);
     }
 
-    // oyuncu
-    const model = glbReady() ? makeHumanQ(OUTFITS[0].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
+    // oyuncu — HATAYA DAYANIKLI: GLB model bozuk/eksikse prosedürel yedeğe düş
+    // (yoksa yapıcı çöküyor ya da görünmez karakter kalıyor).
+    let model: ReturnType<typeof makeHuman>;
+    try {
+      model = glbReady() ? makeHumanQ(OUTFITS[0].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
+    } catch (e) {
+      console.warn('[player] GLB model yüklenemedi, prosedürel yedek', e);
+      model = makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
+    }
     this.scene.add(model.group);
     this.pl = {
       x: LOC.start[0], y: 0, z: LOC.start[1], vx: 0, vz: 0, vy: 0, yaw: -Math.PI / 2, hp: 100, armor: 0, dead: false, deadT: 0, phase: 0,
@@ -402,7 +409,7 @@ export class Game {
         meshes++;
         if (m.isSkinnedMesh) skinned++;
       });
-      return { meshes, skinned, npc: this.peds.length, cars: this.cars.length, updP95: this.updP95, scene: this.scene.children.length };
+      return { meshes, skinned, npc: this.peds.length, cars: this.cars.length, updP95: this.updP95, scene: this.scene.children.length, ply: this.pl.model.group.visible ? 'OK' : 'GIZLI', cam: this.camMode, px: Math.round(this.pl.x), pz: Math.round(this.pl.z) };
     };
     this.last = performance.now() / 1000;
     this.hud.mode = 'menu';
@@ -1129,7 +1136,13 @@ export class Game {
       this.splashT -= dt;
       if (this.splashT <= 0) { this.splashT = 0.22; this.fx.smokePuff(pl.x, WATER_Y + 0.05, pl.z, 0, 0.4, 0, 0.55, 0.7, 0xe8f4ff, 0.5); }
     }
-    this.animatePlayer(dt, sp);
+    // Karakter NEDEN OLURSA OLSUN kaybolmasın: animatePlayer içinde bir hata olsa bile
+    // model doğru konumda ve görünür force'lanır (asla kaybolmayan karakter sözü).
+    try { this.animatePlayer(dt, sp); } catch (e) {
+      console.error('[player] animatePlayer hatası', e);
+      const m = pl.model;
+      m.group.visible = true; m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw;
+    }
   }
 
   private animatePlayer(dt: number, sp: number) {
@@ -1223,10 +1236,17 @@ export class Game {
     if (m.anim && !pl.dead) {
       const a = m.anim, w = pl.weapon;
       const armedPose = w !== 0 && (pl.aiming || pl.fireT < 1.2) && !this.swimming;
-      if (this.swimming) a.play('walk', 1.5); else if (sp > 5.2) a.play('run', clamp(sp / 5.2, 0.8, 1.5)); else if (sp > 0.3) a.play('walk', clamp(sp / 1.6, 0.6, 2)); else a.play('idle', 1);
-      a.pose = armedPose ? 'aim' : 'none'; a.pitch = this.camPitch * 0.9;
-      a.air = !this.swimming && pl.y > groundHeight(pl.x, pl.z) + 0.2;
-      a.update(dt);
+      try {
+        if (this.swimming) a.play('walk', 1.5); else if (sp > 5.2) a.play('run', clamp(sp / 5.2, 0.8, 1.5)); else if (sp > 0.3) a.play('walk', clamp(sp / 1.6, 0.6, 2)); else a.play('idle', 1);
+        a.pose = armedPose ? 'aim' : 'none'; a.pitch = this.camPitch * 0.9;
+        a.air = !this.swimming && pl.y > groundHeight(pl.x, pl.z) + 0.2;
+        a.update(dt);
+      } catch (e) {
+        // GLB iskelet animasyonu bozuksa KALICI olarak kapat: karakter pozda donuk kalır
+        // ama ASLA kaybolmaz (konsol: neden görünsün).
+        console.error('[player] iskelet animasyonu bozuk, prosedürel poza geçildi', e);
+        m.anim = undefined;
+      }
     }
   }
 
