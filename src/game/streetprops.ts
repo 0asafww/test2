@@ -105,10 +105,10 @@ export const propMaterial = new THREE.MeshStandardMaterial({ vertexColors: true,
 
 export interface PropPlace { k: PropKind; x: number; z: number; ry: number; s?: number; y?: number }
 /** Bir bloğun tüm mobilyasını tek mesh olarak birleştirir. */
-export function mergeProps(list: PropPlace[]): THREE.Mesh | null {
+export function mergeProps(list: PropPlace[], cast = true): THREE.Mesh | null {
   if (!list.length) return null;
   const gs = list.map((p) => { const g = propGeo(p.k).clone(); const m = mat(p.x, p.y ?? 0, p.z, p.ry); if (p.s) m.scale(new THREE.Vector3(p.s, p.s, p.s)); g.applyMatrix4(m); return g; });
   const geo = mergeGeometries(gs, false); if (!geo) return null;
-  const me = new THREE.Mesh(geo, propMaterial); me.castShadow = true; me.receiveShadow = true; me.matrixAutoUpdate = false;
+  const me = new THREE.Mesh(geo, propMaterial); me.castShadow = cast; me.receiveShadow = true; me.matrixAutoUpdate = false;
   return me;
 }

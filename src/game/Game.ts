@@ -437,7 +437,6 @@ export class Game {
     const r = this.renderer;
     const light = this.isTouch;
     const budget = light ? 1500 : 6000;
-    const t0 = performance.now();
     this.renderer.info.autoReset = false;
     try {
       onProgress?.(0.1);
@@ -451,13 +450,16 @@ export class Game {
       this.world.allVisibleForCompile(true);
       const compile = r.compileAsync(this.scene, this.camera).catch(() => undefined);
       await Promise.race([compile, new Promise((res) => setTimeout(res, budget))]);
-      if (performance.now() - t0 < budget * 0.6) {
-        onProgress?.(0.55);
-        // Gölge (derinlik) programları ayrı varyanttır: bir kez tam kare çizerek derle.
-        this.renderer.shadowMap.needsUpdate = true;
-        try { r.render(this.scene, this.camera); } catch { /* */ }
-        if (performance.now() - t0 < budget) { onProgress?.(0.8); this.world.initTextures(r); }
-      }
+      // Async derleme bütçesi dolduysa kalan programları şimdi tamamla. Aksi halde
+      // oyuncu şehre ilk baktığında (özellikle hızlı sürüşte) derleme kareyi kilitliyordu.
+      try { r.compile(this.scene, this.camera); } catch { /* */ }
+      onProgress?.(0.55);
+      // Gölge (derinlik) programları ayrı varyanttır: bir kez tam kare çizerek derle.
+      this.renderer.shadowMap.needsUpdate = true;
+      try { r.render(this.scene, this.camera); } catch { /* */ }
+      // Dokuları her durumda GPU'ya yükle: ilk görünümde texSubImage2D takılmasın.
+      onProgress?.(0.8);
+      this.world.initTextures(r);
       onProgress?.(1);
     } finally {
       this.world.allVisibleForCompile(false);

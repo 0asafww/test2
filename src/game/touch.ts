@@ -20,7 +20,7 @@ const CSS = `
  color:#fff;font-weight:700;font-size:13px;letter-spacing:.04em;background:rgba(20,10,40,.5);border:2px solid rgba(255,255,255,.45);box-shadow:0 0 14px rgba(255,60,160,.25)}
 #tc .btn.on{background:rgba(255,60,160,.6);border-color:#fff}
 #tc .btn.big{--b:86px;background:rgba(255,40,100,.45)}
-#tc .btn.sm{--b:42px;font-size:10px}
+#tc .btn.sm{--b:46px;font-size:10px}
 #tc .top{position:absolute;pointer-events:auto;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:5px}
 #tc .top .btn{position:static}
 #tc .zs{left:0;bottom:0;width:52%;height:62%;display:none}
@@ -65,7 +65,8 @@ export class TouchControls {
   /** Butonları iki ayrı kümede (ateş/aksiyon ve araç) üst üste binmeden yerleştirir. */
   private place(car: boolean) {
     const portrait = window.innerHeight > window.innerWidth;
-    const pos = (act: string, right: number, bottom: number) => { const b = this.btns[act]; if (b) { b.style.right = right + 'px'; b.style.bottom = bottom + 'px'; } };
+    // Çentik ve ev çubuğu payı: butonlar iPhone kenarına yapışmasın.
+    const pos = (act: string, right: number, bottom: number) => { const b = this.btns[act]; if (b) { b.style.right = `calc(${right}px + env(safe-area-inset-right))`; b.style.bottom = `calc(${bottom}px + env(safe-area-inset-bottom))`; } };
     if (portrait) {
       if (car) {
         pos('gas', 16, 30); pos('brake', 128, 30); pos('act', 16, 146); pos('jump', 128, 146); pos('horn', 16, 246);

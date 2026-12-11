@@ -720,8 +720,24 @@ export class World {
       this.scene.add(hg, lg);
     }
     if (this.floorMats.length) this.kitInstances('Floor_4x4', this.floorMats);
-    if (this.propAll.length) { const sp = mergeProps(this.propAll); if (sp) this.scene.add(sp); }
+    // Sokak eşyasını 90 m'lik parçalara böl: görünmeyen parçalar frustum'a takılıp
+    // çizilmez. Tek dev mesh bütün şehrin üçgenlerini her karede çiziyordu.
+    if (this.propAll.length) {
+      const tiles = new Map<string, PropPlace[]>();
+      for (const q of this.propAll) {
+        const k = `${Math.floor(q.x / 90)},${Math.floor(q.z / 90)}`;
+        const l = tiles.get(k); if (l) l.push(q); else tiles.set(k, [q]);
+      }
+      for (const list of tiles.values()) { const sp = mergeProps(list, false); if (sp) this.scene.add(sp); }
+    }
     this.propAll.length = 0; this.floorMats.length = 0;
+    // Şehir tabanı: kaldırım/blok aralarında kalan ince boşluklardan deniz görünmesin.
+    {
+      const base = new THREE.Mesh(new THREE.PlaneGeometry(680, 680).rotateX(-Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 1 }));
+      base.position.set(0, -0.07, 0); base.receiveShadow = true; base.matrixAutoUpdate = false;
+      base.updateMatrix(); this.scene.add(base);
+    }
     // blok zeminleri tek InstancedMesh (Floor_4x4)
 
     // Sahil moteli (güvenli ev): Building_Small_1, cephe doğuya
@@ -1089,7 +1105,7 @@ export class World {
     for (const im of [poles, heads, pools]) im.computeBoundingSphere();
 
     // Palmiyeler: Kenney tree_palm (CC0) GLB, instanced; GLB yoksa prosedürel yedek
-    const glbPalms = glbReady() ? instProp('k_tree_palm', 9, this.palms.map(([x, z, s]) => [x, 0, z, rnd() * 6.28, s] as [number, number, number, number, number])) : null;
+          const glbPalms = glbReady() ? instProp('k_tree_palm', 9, this.palms.map(([x, z, s]) => [x, 0, z, rnd() * 6.28, s] as [number, number, number, number, number]), false) : null;
     if (glbPalms) { this.scene.add(glbPalms); this.palms.forEach(([x, z]) => this.col.addCirc({ x, z, r: 0.45, h: 12 })); }
     else {
     const trunkG = new THREE.CylinderGeometry(0.16, 0.3, 9, 7).translate(0, 4.5, 0);
@@ -1111,7 +1127,8 @@ export class World {
     const n = this.palms.length;
     const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshStandardMaterial({ color: 0x7a5632, roughness: 0.95 }), n);
     const fronds = new THREE.InstancedMesh(frondG, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, side: THREE.DoubleSide }), n);
-    trunks.castShadow = true; fronds.castShadow = true;
+    // Palmiye gölgesi menzili şehrin tamamını kapsıyordu; gövde/yonca gölgesi kapatıldı.
+    trunks.castShadow = false; fronds.castShadow = false;
     const cc = new THREE.Color();
     this.palms.forEach(([x, z, s], i) => {
       dummy.position.set(x, 0, z); dummy.rotation.set((rnd() - 0.5) * 0.12, rnd() * 6.28, (rnd() - 0.5) * 0.12); dummy.scale.setScalar(s); dummy.updateMatrix();
@@ -1461,7 +1478,7 @@ export class World {
       for (const ch of this.cityChunks) {
         if (!ch || !ch.hiG || !ch.lodG) continue;
         const d = Math.hypot(ch.x - cam.position.x, ch.z - cam.position.z);
-        const near = d < this.viewFar * 0.18 + (ch.hiG.visible ? hys : 0);
+        const near = d < this.viewFar * 0.15 + (ch.hiG.visible ? hys : 0);
         const far = !near && d < this.viewFar * 1.12 + (ch.lodG.visible ? hys : 0);
         if (near !== ch.hiG.visible) ch.hiG.visible = near;
         if (far !== ch.lodG.visible) ch.lodG.visible = far;
