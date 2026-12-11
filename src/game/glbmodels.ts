@@ -337,7 +337,7 @@ function applyMerged(parts: THREE.SkinnedMesh[], m: SkinMerge, root: THREE.Objec
 
 export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
   if (!PACK || !PACK.q[file]) throw new Error('Model yok: ' + file);
-  const root = SkeletonUtils.clone(PACK.q[file].scene) as THREE.Group;
+  const root = SkeletonUtils.clone(PACK.q[file]!.scene) as THREE.Group;
   root.updateMatrixWorld(true);
   const bones: Record<string, THREE.Object3D> = {};
   root.traverse((n) => { const nm = n.name; if (QO.includes(nm)) bones[nm] = n; });
@@ -526,9 +526,12 @@ function makeQCar(type: CarType, color: number): CarModel | null {
   const files = Q_CARS[type]; if (!PACK || !files) return null;
   const file = files[Math.floor(Math.random() * files.length)];
   const spec = CAR_SPECS[type];
-  const root = PACK.q[file].scene.clone(true);
+  // TELEFON: o dosya indirilemediyse (yükleme tek dosyayı sessizce atlayabiliyor)
+  // korumasız `q[file].scene` erişimi açılışı çökertiyordu — prosedürel araca düş.
+  const src = PACK.q[file]; if (!src) return null;
+  const root = src.scene.clone(true);
   // Tekerleri önce ayır (kökten çıkar): birleştirme planı yalnız gövde mesh'lerini görür.
-  const bb = cachedBox('car:' + file, PACK.q[file].scene), size = bb.getSize(_v3);
+  const bb = cachedBox('car:' + file, src.scene), size = bb.getSize(_v3);
   const sc = spec.len / size.z;
   const group = new THREE.Group(), body = new THREE.Group(), holder = new THREE.Group();
   holder.scale.setScalar(sc); holder.add(root); body.add(holder); group.add(body);

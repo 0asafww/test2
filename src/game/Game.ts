@@ -636,19 +636,26 @@ export class Game {
     };
     const SKINS = [0xf0c8a4, 0xd9a37e, 0xb97a50, 0x8a5a3a, 0x5e3a24, 0xe8b894], HAIRS = [0x15110e, 0x2a1c12, 0x4a3020, 0x8a6a3a, 0xc9a14a, 0x7a2a1a, 0x777777];
     const TINTS = [0xffffff, 0xffffff, 0xffd8d8, 0xd8e4ff, 0xdcffdc, 0xffeab8, 0xc8c8d8];
-    let model: HumanModel;
     const qo = { skin: pick(SKINS), hair: pick(HAIRS), tint: pick(TINTS), scale: rand(0.91, 0.98) };
-    if (glbReady()) {
-      if (kind === 'ally' || kind === 'hostage' || kind === 'doc') model = makeHumanQ(kind === 'doc' ? 'w_Suit' : kind === 'ally' ? 'w_Casual' : 'w_Formal', { skin: kind === 'ally' ? 0xe0b08c : 0xd9a37e, hair: kind === 'ally' ? 0x3a1a10 : 0x2a1c12, tint: kind === 'doc' ? 0xf4f4f4 : undefined, scale: 0.96 });
-      else if (kind === 'cop') model = this.stars >= 4
-        ? makeHumanQ('m_Swat', { skin: qo.skin, hair: qo.hair, tint: 0x33405c, scale: 0.98 })
-        : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
-      else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
-      else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
-      else if (female) model = makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
-      else if (kind === 'sunbather' || kind === 'swimmer') model = makeHumanQ('m_Beach', qo);
-      else model = makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
-    } else model = makeHuman({ ...opts, female });
+    let model: HumanModel;
+    // HATAYA DAYANIKLI: telefonda tek GLB dosyası indirilemediyse makeHumanQ fırlatır —
+    // prosedürel yedeğe düş (NPC spawn'ı açılışı/kareyi çökertmesin).
+    try {
+      if (glbReady()) {
+        if (kind === 'ally' || kind === 'hostage' || kind === 'doc') model = makeHumanQ(kind === 'doc' ? 'w_Suit' : kind === 'ally' ? 'w_Casual' : 'w_Formal', { skin: kind === 'ally' ? 0xe0b08c : 0xd9a37e, hair: kind === 'ally' ? 0x3a1a10 : 0x2a1c12, tint: kind === 'doc' ? 0xf4f4f4 : undefined, scale: 0.96 });
+        else if (kind === 'cop') model = this.stars >= 4
+          ? makeHumanQ('m_Swat', { skin: qo.skin, hair: qo.hair, tint: 0x33405c, scale: 0.98 })
+          : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
+        else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
+        else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
+        else if (female) model = makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
+        else if (kind === 'sunbather' || kind === 'swimmer') model = makeHumanQ('m_Beach', qo);
+        else model = makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
+      } else model = makeHuman({ ...opts, female });
+    } catch (e) {
+      console.warn('[ped] GLB model eksik, prosedürel yedek', kind, e);
+      model = makeHuman({ ...opts, female });
+    }
     if (kind === 'boss' && !model.anim) model.group.scale.setScalar(1.06);
     // GLB gövdeye yüz/kıyafet çeşitliliği: şapka, gözlük, sırt çantası.
     if (glbReady() && model.anim) {

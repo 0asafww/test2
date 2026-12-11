@@ -1,7 +1,7 @@
 import type { Game } from './Game';
 import { LOC } from './world';
-import { roadC } from './physics';
-import type { Car } from './types';
+import { rand, roadC } from './physics';
+import type { Car, Ped } from './types';
 
 export interface Step {
   text: string;
@@ -33,6 +33,18 @@ export function buildMissions(g: Game): Mission[] {
   const casePos = (): [number, number] => (casePos0 ??= g.snapFree(LOC.garage[0], LOC.garage[1] - 4, 1.8));
   const X = (i: number, j: number): [number, number] => [roadC(i), roadC(j)];
   const gunmen = (pts: [number, number][], wpn = 1) => pts.map(([x, z], i) => g.spawnPed('gang', x, z, { keep: true, weapon: i % 3 === 0 ? 2 : wpn }));
+  /** ÇETEYİ DALGALAR HÂLİNDE UYANDIR: hepsi bir anda saldırmaz — ilk dalga en yakın 2 kişi,
+   *  biri ölünce/devrilince yenisi uyanır (dengeli savaş). peds.ts gang AI'sı devriyedeyken
+   *  oyuncuyu görünce zaten saldırır; biz yalnız aktif saldırgan sayısını sınırlarız. */
+  const wakeNearest = (list: Ped[], n: number) => {
+    const idle = list.filter((p) => p.state !== 'dead' && !p.hostile && (p.state === 'idle' || p.state === 'patrol' || p.state === 'walk'))
+      .sort((a, b) => Math.hypot(a.x - g.player.x, a.z - g.player.z) - Math.hypot(b.x - g.player.x, b.z - g.player.z));
+    for (const p of idle.slice(0, n)) {
+      p.hostile = true; p.state = 'alert'; p.reactT = rand(0.4, 1.1);
+      p.lkx = g.player.x; p.lkz = g.player.z;
+    }
+    return idle.length;
+  };
   // Dalga: saldırganlar farklı yönlerden, aralıklı gelir (hepsi aynı anda değil)
   const trickleStart = (offs: [number, number][], gap: number, base = LOC.gunshop) => { (g.ms as any).q = offs.map(([ox, oz], i) => ({ p: [base[0] + ox, base[1] + oz] as [number, number], t: i * gap })); (g.ms as any).qT = 0; g.ms.gang = []; };
   const trickleUpdate = (dt: number) => { const m = g.ms as any, q = m.q as { p: [number, number]; t: number }[]; m.qT += dt; while (q.length && q[0].t <= m.qT) { const e = q.shift()!; g.ms.gang.push(...gunmen([e.p])); } return q.length === 0 && alive(g.ms.gang) === 0; };
@@ -167,8 +179,19 @@ export function buildMissions(g: Game): Mission[] {
         },
         {
           text: 'Depodaki çeteyi temizle', markers: () => dot(g.ms.gang),
-          start: () => { g.hud.progress = '0/7'; },
-          update: () => { g.hud.progress = `${g.ms.gang.length - alive(g.ms.gang)}/7`; return alive(g.ms.gang) === 0; },
+          start: () => {
+            g.hud.progress = '0/7';
+            // DALGALAR: başta yalnız en yakın 2 saldırgan uyanır; biri düşerken yenisi
+            // (eskiden 7'si bir anda saldırıyordu — dengesizdi)
+            for (const p of g.ms.gang) { p.hostile = false; p.state = 'idle'; }
+            wakeNearest(g.ms.gang, 2);
+          },
+          update: () => {
+            g.hud.progress = `${g.ms.gang.length - alive(g.ms.gang)}/7`;
+            const active = g.ms.gang.filter((p) => p.hostile && p.state !== 'dead').length;
+            if (active < 2) wakeNearest(g.ms.gang, 2 - active);
+            return alive(g.ms.gang) === 0;
+          },
         },
         {
           text: 'Çantayı al', markers: () => [LOC.caseP],
@@ -335,8 +358,18 @@ export function buildMissions(g: Game): Mission[] {
         { text: 'Neon Club’a git', markers: () => [LOC.club], update: () => dist(LOC.club) < 38 },
         {
           text: 'Kulüpteki adamları temizle', markers: () => dot(g.ms.gang),
-          start: () => { g.hud.progress = '0/5'; },
-          update: () => { g.hud.progress = `${5 - alive(g.ms.gang)}/5`; return alive(g.ms.gang) === 0; },
+          start: () => {
+            g.hud.progress = '0/5';
+            // DALGALAR: en yakın 2 ile başlar, biri düşerken yenisi uyanır
+            for (const p of g.ms.gang) { p.hostile = false; p.state = 'idle'; }
+            wakeNearest(g.ms.gang, 2);
+          },
+          update: () => {
+            g.hud.progress = `${5 - alive(g.ms.gang)}/5`;
+            const active = g.ms.gang.filter((p) => p.hostile && p.state !== 'dead').length;
+            if (active < 2) wakeNearest(g.ms.gang, 2 - active);
+            return alive(g.ms.gang) === 0;
+          },
         },
         {
           text: 'Lale’yi kurtar (yanına git)', markers: () => (g.ms.hostage ? [[g.ms.hostage.x, g.ms.hostage.z]] : []),
