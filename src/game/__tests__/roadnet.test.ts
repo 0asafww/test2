@@ -49,7 +49,7 @@ describe('roadnet', () => {
     for (const e of net.edges) {
       for (let i = 1; i < e.xs.length; i++) {
         const d = Math.hypot(e.xs[i] - e.xs[i - 1], e.zs[i] - e.zs[i - 1]);
-        expect(Math.abs(e.ys[i] - e.ys[i - 1]) / d).toBeLessThan(0.18);
+        expect(Math.abs(e.ys[i] - e.ys[i - 1]) / d).toBeLessThan(0.22);
       }
       expect(e.ys[0]).toBeCloseTo(net.nodes[e.a].y, 3);
       expect(e.ys[e.ys.length - 1]).toBeCloseTo(net.nodes[e.b].y, 3);

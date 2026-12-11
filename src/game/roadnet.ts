@@ -327,6 +327,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
       wetA[i] = map.isWater(pts[i].x, pts[i].z);
       hh[i] = map.heightAt(pts[i].x, pts[i].z);
       if (wetA[i]) {
+        if (map.waterLevelAt(pts[i].x, pts[i].z) > 10) return false;
         wet++; run++;
         maxRun = Math.max(maxRun, run);
         if (hh[i] < -1.5) return false;
@@ -451,7 +452,10 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
         const step = Math.hypot(di, dj) * GC;
         const g = Math.abs(nh - ch) / step;
         let cost = step * (1 + (g > 0.055 ? (g - 0.055) * 34 : 0));
-        if (map.isWater(wx, wz)) cost = step * 9;
+        if (map.isWater(wx, wz)) {
+          if (map.waterLevelAt(wx, wz) > 10) continue;
+          cost = step * 9;
+        }
         else if (map.isWater(wx + 16, wz) || map.isWater(wx - 16, wz) || map.isWater(wx, wz + 16) || map.isWater(wx, wz - 16)) cost += step * 1.2;
         else if (map.slopeAt(wx, wz) > 0.45) cost += step * 6;
         const nid = nj * GN + ni;
@@ -685,8 +689,22 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
   }
 
   for (const nd of net.nodes) nd.y = map.heightAt(nd.x, nd.z);
-  for (let it = 0; it < 120; it++) {
+  const lowerBound = new Float64Array(net.nodes.length).fill(-1e9);
+  for (const e of net.edges) {
+    const n = e.xs.length;
+    const cum = new Float64Array(n);
+    for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(e.xs[i] - e.xs[i - 1], e.zs[i] - e.zs[i - 1]);
+    const total = cum[n - 1];
+    for (let i = 1; i < n - 1; i++) {
+      if (e.deck[i] !== DECK.Bridge) continue;
+      const f = map.waterLevelAt(e.xs[i], e.zs[i]) + 1.6;
+      lowerBound[e.a] = Math.max(lowerBound[e.a], f - GRADE * 0.8 * cum[i]);
+      lowerBound[e.b] = Math.max(lowerBound[e.b], f - GRADE * 0.8 * (total - cum[i]));
+    }
+  }
+  for (let it = 0; it < 160; it++) {
     let moved = 0;
+    for (const nd of net.nodes) if (nd.y < lowerBound[nd.id]) { nd.y = lowerBound[nd.id]; moved++; }
     for (const e of net.edges) {
       const na = net.nodes[e.a], nb = net.nodes[e.b];
       const lim = GRADE * 0.85 * e.len;
@@ -711,7 +729,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
       e.ys[i] += d0 * (1 - t) + d1 * t;
     }
     const floor = new Float64Array(n).fill(-1e9);
-    for (let i = 0; i < n; i++) if (e.deck[i] === DECK.Bridge) floor[i] = map.waterLevelAt(e.xs[i], e.zs[i]) + 2.4;
+    for (let i = 0; i < n; i++) if (e.deck[i] === DECK.Bridge) floor[i] = map.waterLevelAt(e.xs[i], e.zs[i]) + 1.6;
     for (let k = 0; k < 10; k++) {
       for (let i = 1; i < n - 1; i++) {
         const lim = GRADE * (cum[i] - cum[i - 1]);
