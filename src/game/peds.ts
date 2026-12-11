@@ -439,6 +439,7 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   for (const o of g.peds) {
     if (o === p || o.state === 'dead') continue;
     const ddx = p.x - o.x, ddz = p.z - o.z;
+    if (Math.abs(ddx) > 0.8 || Math.abs(ddz) > 0.8) continue;
     const dd = Math.hypot(ddx, ddz);
     if (dd > 0.001 && dd < 0.72) {
       const push = (0.72 - dd) * 0.5;

@@ -873,10 +873,10 @@ export class Game {
     }
     if (probeOn) { const tEnd = performance.now(); probe.record(dt, tRender0 - tFrame0, tEnd - tRender0, this.renderer, doShadow); }
     this.hudT += dt;
-    if (this.hudT > 0.09) { this.hudT = 0; this.emitHud(); }
+    if (this.hudT > 0.12) { this.hudT = 0; this.emitHud(); }
     this.updateGps(dt);
     this.mmT += dt;
-    if (this.mode === 'playing' && this.mmT > 0.12) { this.mmT = 0; this.drawMinimap(); }
+    if (this.mode === 'playing' && this.mmT > 0.15) { this.mmT = 0; this.drawMinimap(); }
   }
   private mmT = 0;
   private wasInside = false;
@@ -985,7 +985,8 @@ export class Game {
     for (let i = 0; i < this.cars.length; i++) for (let j = i + 1; j < this.cars.length; j++) carVsCar(this, this.cars[i], this.cars[j]);
     probe.end('carVsCar');
     this.carInteractions(dt);
-    this.carSolids();
+    this.carSolidTick = (this.carSolidTick + 1) % 2;
+    if (this.carSolidTick === 0) this.carSolids();
     // kopya: NPC rutini (peds.ts) bir pedi listeden çıkarabilir; canlı diziyi değiştirmek sıradakini atlatırdı
     probe.begin('peds');
     const pedList = this.pedScratch;
@@ -1015,7 +1016,7 @@ export class Game {
 
   // ---------------------------------------------------------------- oyuncu (yaya)
   private pursuit: Pursuit;
-  private coyote = 0; private jumpBuf = 0; private landDip = 0; private stamina = 1; private carTick = 0; private pedTick = 0;
+  private coyote = 0; private jumpBuf = 0; private landDip = 0; private stamina = 1; private carTick = 0; private pedTick = 0; private policeResetDone = false; private carSolidTick = 0;
   private updatePlayerFoot(dt: number) {
     const pl = this.pl, k = this.keys;
     const frozen = this.frozen || pl.dead;
@@ -1971,6 +1972,7 @@ export class Game {
   private updatePolice(dt: number) {
     const pl = this.pl;
     const cops = this.cars.filter((c) => c.police && !c.dead && c.driver === 'cop');
+    this.policeResetDone = false;
     if (this.stars > 0 && !pl.dead) {
       const desired = [0, 1, 2, 3, 4, 6][this.stars];
       this.copSpawnT -= dt;
@@ -2023,13 +2025,14 @@ export class Game {
         this.unseenT = 0; this.stars--;
         if (this.stars <= 0) { this.stars = 0; this.toast('Polisten kurtuldun!'); }
       }
-    } else if (this.stars === 0) {
+    } else if (this.stars === 0 && !this.policeResetDone) {
       for (const c of cops) { c.driver = 'ai'; c.mode = 'traffic'; const na = nearestNode(c.x), nb = nearestNode(c.z); c.prevA = na; c.prevB = nb; c.nodeA = na; c.nodeB = nb; pickNext(c); }
       for (const p of this.peds) {
         if (p.kind === 'cop' && p.state !== 'dead' && p.hostile) {
           p.hostile = false; p.state = 'walk'; p.tu = nearestSide(p.x); p.tv = nearestSide(p.z); p.pu = p.tu; p.pv = p.tv; pickPedNext(p);
         }
       }
+      this.policeResetDone = true;
     }
   }
 
@@ -2218,7 +2221,7 @@ export class Game {
     // Pedlerin gölgesi peds.ts'te (40 m) yönetiliyor; burada tekrar edilmez.
     this.shadowCullT -= dt;
     if (this.shadowCullT <= 0) {
-      this.shadowCullT = 0.25;
+      this.shadowCullT = 0.4;
       for (const c of this.cars) setShadow(c.model.group, !c.dead && Math.hypot(c.x - pl.x, c.z - pl.z) < 70);
     }
     this.spawnT -= dt; this.pedSpawnT -= dt;

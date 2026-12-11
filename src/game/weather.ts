@@ -5,7 +5,7 @@ import { softTexture } from './fx';
 import type { Game } from './Game';
 import { waterDepth } from './physics';
 
-const N = 900, BOX = 46;
+const N = 750, BOX = 46;
 export class Weather {
   thunderT = 20; k = 0; target = 0; nextT = 240 + Math.random() * 300; baseFar = 1100;
   /** 0 açık, 1 yağmur, 2 kar */
