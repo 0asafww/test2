@@ -49,12 +49,16 @@ jobs:
       - name: Probe
         run: node qa/perf.cjs http://127.0.0.1:4173 qa/latest.json
 
+      # Mobil arayüz: dokunmatik emülasyonu, HUD kutu çakışmaları, telefon kartı.
+      - name: Probe (mobile UI)
+        run: node qa/mobile.cjs http://127.0.0.1:4173 qa/mobile.json
+
       - name: Commit results
         run: |
           set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add qa/latest.json qa/shots || true
+          git add qa/latest.json qa/mobile.json qa/shots || true
           if git diff --cached --quiet; then
             echo "no changes"
           else

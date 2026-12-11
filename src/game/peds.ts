@@ -1,7 +1,9 @@
 import type { Game } from './Game';
-import type { Ped } from './types';
+import type { Car, Ped } from './types';
 import { sideX, clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
+import { rayCar } from './vehicles';
 import { setShadow } from './glbmodels';
+import { gaitHuman } from './models';
 
 const hit = { nx: 0, nz: 0, pen: 0 };
 const pt = { x: 0, z: 0 };
@@ -9,6 +11,19 @@ const NB4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const NN = 18;
 let DT = 1 / 60;
 const mv = { x: 0, z: 0, s: 0 };
+
+/** Araç görüş hattını keser mi? col sistemi araçları içermez: polis/çete aracın
+ *  İÇİNDEN ateş edemez/göremez olmalı (mermi araçtan geçmesin). Oyuncunun KENDİ
+ *  aracı hariç: oyuncu araçtaysa ateş araca gider (Game.castRay halleder). */
+function carBlocked(g: Game, ax: number, az: number, bx: number, bz: number, skip?: Car) {
+  const dx = bx - ax, dz = bz - az, len = Math.hypot(dx, dz) || 1, ux = dx / len, uz = dz / len;
+  for (const c of g.cars) {
+    if (c === skip || c.type === 'boat') continue;
+    if (Math.abs(c.x - (ax + bx) / 2) > len / 2 + 7 || Math.abs(c.z - (az + bz) / 2) > len / 2 + 7) continue;
+    if (rayCar(c, ax, 1.3, az, ux, 0, uz) < len - 1) return true;
+  }
+  return false;
+}
 
 export function nearestSide(v: number) {
   let best = 0, bd = 1e9;
@@ -223,12 +238,13 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   else if (p.kind === 'gang' || p.kind === 'boss' || (p.kind === 'cop' && p.hostile)) {
     const isCop = p.kind === 'cop';
     const lethal = !isCop || g.stars >= 3;
-    // görüş
+    // görüş (duvar/ARAÇ dahil: aracın içinden görüş yok)
     p.losT -= dt;
     if (p.losT <= 0) {
       p.losT = 0.28;
       const seeR = isCop ? 80 : p.kind === 'boss' ? 70 : (g.inCar ? 52 : 40);
-      p.los = dp < seeR && !lineBlocked(g.col, p.x, p.z, pl.x, pl.z, 1.5);
+      p.los = dp < seeR && !lineBlocked(g.col, p.x, p.z, pl.x, pl.z, 1.5)
+        && !carBlocked(g, p.x, p.z, pl.x, pl.z, g.inCar ?? undefined);
     }
     const facing = Math.abs(angleDiff(p.yaw, Math.atan2(dxp, dzp))) < 1.9 || dp < 10 || p.state === 'attack' || p.state === 'cover';
     const seen = p.los && facing && !pl.dead;
@@ -249,8 +265,9 @@ export function stepPed(g: Game, p: Ped, dt: number) {
       faceTarget = Math.atan2(p.lkx - p.x, p.lkz - p.z);
       p.reactT -= dt;
       if (p.reactT <= 0) {
-        p.state = 'attack'; p.stateT = 0; p.hasCover = false; p.coverT = 0; p.peekT = 0; p.burst = 0;
-        p.role = p.role || Math.floor(Math.random() * 3);
+        p.state = 'attack'; p.stateT = 0; p.hasCover = false; p.coverT = 0; p.peekT = 0; p.burst = 0; p.stance = undefined;
+        // rol: polis siperli savaşmayı sever; çete daha çok açıkta durur
+        p.role = p.role || (isCop ? [1, 1, 0, 2][Math.floor(Math.random() * 4)] : [0, 0, 1, 2][Math.floor(Math.random() * 4)]);
       }
     } else if (p.state === 'search') {
       p.reactT -= dt;
@@ -273,12 +290,13 @@ export function stepPed(g: Game, p: Ped, dt: number) {
       goTo(g, p, p.x - dxp * 3, p.z - dzp * 3, 5.5, false);
       p.stateT += dt; if (p.stateT > 6) { p.state = 'search'; p.stateT = 0; p.reactT = 0; p.lkx = pl.x; p.lkz = pl.z; }
     } else if (p.state === 'attack' || p.state === 'cover') {
-      // ağır yaralı: teslim ol veya kaç
+      // ağır yaralı: çete yalnız kalmadıkça pes etmez
       if (!p.decided && p.hp < p.maxHp * 0.28 && p.kind === 'gang') {
         p.decided = true;
+        const alone = !g.peds.some((o) => o !== p && o.kind === 'gang' && o.hostile && o.state !== 'dead' && Math.hypot(o.x - p.x, o.z - p.z) < 14);
         const r = Math.random();
-        if (r < 0.35) { p.state = 'surrender'; p.hostile = false; bark(g, p, 'Vurma! Pes ediyorum!'); }
-        else if (r < 0.7) { p.state = 'flee'; p.stateT = 0; bark(g, p, 'Yeter! Ben çekiliyorum!'); }
+        if (alone && r < 0.45) { p.state = 'surrender'; p.hostile = false; bark(g, p, 'Vurma! Pes ediyorum!'); }
+        else if (r < 0.75) { p.state = 'flee'; p.stateT = 0; bark(g, p, 'Yeter! Ben çekiliyorum!'); }
       }
       if (p.state === 'attack' || p.state === 'cover') {
         if (isCop && !lethal) { p.state = 'arrest'; }
@@ -287,8 +305,8 @@ export function stepPed(g: Game, p: Ped, dt: number) {
           if (p.los) faceTarget = Math.atan2(dxp, dzp); else faceTarget = Math.atan2(p.lkx - p.x, p.lkz - p.z);
           const range = p.weapon === 2 ? 55 : 45;
           p.coverT -= dt; p.peekT -= dt; p.shootCd -= dt;
-          // siper bul
-          if (p.role === 1 && !p.hasCover && p.coverT <= 0) {
+          // siper bul: önce duvar/sokak eşyası, yoksa ARAÇ (arabın arkasından sıkma)
+          if (!p.hasCover && p.coverT <= 0) {
             p.coverT = 3.5;
             let bestD = 1e9;
             for (let i = 0; i < 9; i++) {
@@ -301,39 +319,60 @@ export function stepPed(g: Game, p: Ped, dt: number) {
               if (!lineBlocked(g.col, cx, cz, pl.x, pl.z, 1.2)) continue;
               if (r < bestD) { bestD = r; p.coverX = cx; p.coverZ = cz; p.hasCover = true; }
             }
-            if (!p.hasCover) p.role = 0;
+            if (!p.hasCover) {
+              // araç siperi: oyuncuya göre arka tarafı, oyuncuyu örten bir araç
+              for (const c of g.cars) {
+                if (c === g.inCar || c.type === 'boat' || c.dead) continue;
+                if (Math.hypot(c.x - p.x, c.z - p.z) > 22) continue;
+                const ux = c.x - pl.x, uz = c.z - pl.z, ul = Math.hypot(ux, uz) || 1;
+                const cx = c.x + (ux / ul) * (c.halfLen + 1.0), cz = c.z + (uz / ul) * (c.halfLen + 1.0);
+                if (!inBounds(cx, cz) || waterDepth(cx, cz) > 0.2 || blockedAt(g, cx, cz)) continue;
+                if (Math.hypot(pl.x - cx, pl.z - cz) < 6) continue;
+                if (!carBlocked(g, cx, cz, pl.x, pl.z, g.inCar ?? undefined)) continue;
+                const dc = Math.hypot(cx - p.x, cz - p.z);
+                if (dc < bestD) { bestD = dc; p.coverX = cx; p.coverZ = cz; p.hasCover = true; }
+              }
+            }
+            if (!p.hasCover) p.role = 0;   // siper yok: açık alanda duruşta savaş
           }
           let wantMove = true;
           if (p.hasCover && p.role === 1) {
             const dc = Math.hypot(p.coverX - p.x, p.coverZ - p.z);
             if (p.state === 'cover' && p.peekT <= 0) { p.state = 'attack'; p.peekT = rand(1.4, 2.6); p.burst = 0; }
-            if (p.state === 'attack' && p.peekT > 0 && dc < 1.4) { /* açıkta ateş */ }
+            if (p.state === 'attack' && p.peekT > 0 && dc < 1.4) { /* siperin yanına çıkıp ateş et */ }
             if (p.state === 'attack' && p.peekT <= 0) { p.state = 'cover'; p.peekT = rand(1.2, 2.6); }
             if (dc > 1.2 && (p.state === 'cover' || p.peekT <= 0)) { goTo(g, p, p.coverX, p.coverZ, 5.2); wantMove = false; }
             else if (p.state === 'cover') { wantMove = false; aiming = false; }
             if (p.state === 'attack' && dc < 1.4) { goTo(g, p, p.coverX + Math.sin(p.phase) * 1.2, p.coverZ, 1.2); wantMove = false; }
           }
           if (wantMove) {
-            const keep = p.role === 0 ? (isCop ? 11 : 13) : 18;
+            // SABİT KAL VE ATEŞ: görüş + tercih mesafesindaysa koşma/strafe yok — durur,
+            // arada EĞİLip ateş eder (eğil-sık). Mesafe açılınca koşar, yaklaşırsa geri çekilir.
+            const pref = p.weapon === 2 ? 15 : isCop ? 11 : 12;
             if (p.role === 2) { // yandan dolan
               const px = -dzp / dp, pz = dxp / dp, side = p.strafe;
               const fx = pl.x + px * 16 * side, fz = pl.z + pz * 16 * side;
               if (Math.hypot(fx - p.x, fz - p.z) > 3 && dp > 10) goTo(g, p, fx, fz, 4.8, !p.los);
               else { mv.x = (-dzp / dp) * p.strafe; mv.z = (dxp / dp) * p.strafe; mv.s = 2.0; }
-            } else if (!p.los || dp > keep + 7) goTo(g, p, p.los ? pl.x : p.lkx, p.los ? pl.z : p.lkz, isCop ? 5.0 : 4.5, true);
-            else if (dp < keep - 5) { mv.x = -dxp / dp; mv.z = -dzp / dp; mv.s = 2.6; }
-            else { p.strafeT -= dt; if (p.strafeT <= 0) { p.strafeT = rand(1, 2.5); p.strafe = Math.random() < 0.5 ? -1 : 1; } mv.x = (-dzp / dp) * p.strafe; mv.z = (dxp / dp) * p.strafe; mv.s = 2.0; }
+            } else if (!p.los || dp > pref + 9) goTo(g, p, p.los ? pl.x : p.lkx, p.los ? pl.z : p.lkz, isCop ? 5.0 : 4.5, true);
+            else if (dp < pref - 5) { mv.x = -dxp / dp; mv.z = -dzp / dp; mv.s = 2.6; }
+            else {
+              p.stanceT = (p.stanceT ?? 0) - dt;
+              if (p.stanceT <= 0) { p.stance = p.stance === 'crouch' ? 'stand' : (Math.random() < 0.38 ? 'crouch' : 'stand'); p.stanceT = rand(1.6, 3.6); }
+              mv.x = 0; mv.z = 0; mv.s = 0;
+            }
           }
-          // ateş
+          // ateş: eğilmiş atış biraz daha yavaş ama isabetli hissi
+          const crouched = p.stance === 'crouch';
           const canFire = p.los && dp < range && !g.frozen && !pl.dead && (p.state === 'attack') && lethal;
           if (canFire) {
             if (p.weapon === 2) {
-              if (p.burst > 0 && p.shootCd <= 0) { p.shootCd = 0.11; p.burst--; g.enemyShoot(p, dp); if (p.burst === 0) p.shootCd = rand(0.9, 1.7); }
+              if (p.burst > 0 && p.shootCd <= 0) { p.shootCd = crouched ? 0.13 : 0.11; p.burst--; g.enemyShoot(p, dp); if (p.burst === 0) p.shootCd = rand(0.9, 1.7); }
               else if (p.burst === 0 && p.shootCd <= 0) p.burst = 3 + Math.floor(Math.random() * 4);
-            } else if (p.shootCd <= 0) { p.shootCd = p.kind === 'boss' ? rand(0.5, 0.9) : rand(0.8, 1.5); g.enemyShoot(p, dp); }
+            } else if (p.shootCd <= 0) { p.shootCd = (p.kind === 'boss' ? rand(0.5, 0.9) : rand(0.8, 1.5)) * (crouched ? 1.15 : 1); g.enemyShoot(p, dp); }
           }
           // kayıp: ara
-          if (!p.los) { p.stateT += dt; if (p.stateT > 3.5) { p.state = 'search'; p.stateT = 0; p.reactT = 0; } }
+          if (!p.los) { p.stateT += dt; if (p.stateT > 3.5) { p.state = 'search'; p.stateT = 0; p.reactT = 0; p.stance = undefined; } }
           else p.stateT = 0;
           if (!p.los && dp > 120 && !p.keep) p.state = 'idle';
         }
@@ -463,6 +502,8 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   m.legL.rotation.x = sw; m.legR.rotation.x = -sw;
   m.armL.rotation.z = 0; m.armR.rotation.z = 0;
   m.guns.forEach((gn) => (gn.visible = false));
+  // Prosedürel model: gerçek yürüyüş döngüsü (diz/bilek/dirsek; GLB'de iskelet animasyonu var)
+  if (!m.anim) gaitHuman(m, p.phase * (3 + sp * 1.5), sp, sp > 4.6);
   if (swimming || p.kind === 'swimmer') {
     // Kurbağalama: gövde suya yatık, kollar birlikte açılıp toplanır, bacaklar yavaş çırpar;
     // gövde hafif yalpalar ve baş su üstünde kalır (eski düz "yürüme" pozu yerine).
@@ -511,13 +552,13 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   } else if (aiming) {
     m.armR.rotation.x = -Math.PI / 2 - p.aimPitch; m.armL.rotation.x = -Math.PI / 2.4; m.armL.rotation.z = 0.25;
     m.guns.forEach((gn, i) => (gn.visible = i === p.weapon));
-  } else {
+  } else if (m.anim) {
     m.armL.rotation.x = -sw * 0.9; m.armR.rotation.x = sw * 0.9;
     if ((p.kind === 'gang' || p.kind === 'boss' || (p.kind === 'cop' && p.state === 'arrest')) && p.state !== 'idle') m.guns.forEach((gn, i) => (gn.visible = i === p.weapon && p.kind !== 'cop'));
   }
-  m.rig.position.y = rigY + (p.state === 'flee' ? Math.abs(Math.sin(p.phase * 10)) * 0.05 : 0);
+  m.rig.position.y = (m.anim ? rigY : m.rig.position.y + rigY) + (p.state === 'flee' ? Math.abs(Math.sin(p.phase * 10)) * 0.05 : 0);
   m.rig.position.z = rigZ;
-  m.rig.rotation.x = rigX + (p.state === 'flee' && !swimming ? 0.18 : 0);
+  m.rig.rotation.x = (m.anim ? rigX : m.rig.rotation.x + rigX) + (p.state === 'flee' && !swimming ? 0.18 : 0);
   m.group.position.set(p.x, p.y, p.z); m.group.rotation.y = p.yaw;
   if (m.anim) {
     const an = m.anim;
@@ -544,9 +585,24 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   // mesafe LOD: 150 m ötede hiç çizilmez, 40 m ötede gölge atmaz (gölge geçişi üçte bire iner)
   const cdx = p.x - g.camera.position.x, cdz = p.z - g.camera.position.z;
   const cd2 = cdx * cdx + cdz * cdz;
-  // Çömelme: siperdeyken modeli alçalt (basit crouch hissi).
-  const crouch = p.state === 'cover' ? 0.72 : 1;
+  // Çömelme: siperdeyken VE eğil-duruşundayken model alçalır (crouch hissi).
+  const crouch = p.state === 'cover' || p.stance === 'crouch' ? 0.72 : 1;
   p.model.group.scale.y = (p.model.group.scale.y || 1) + (crouch - (p.model.group.scale.y || 1)) * Math.min(1, dt * 6);
-  p.model.group.visible = cd2 < 22500;
+  // Akıllı görünürlük: mesafe (kaliteye göre) + frustum konisi (kamera arkasındaki ped çizilmez —
+  // eskiden 150 m çemberin tamamı görünürdü; dönünce yarı yarıya fazla entity çiziliyordu)
+  const dcam = Math.sqrt(cd2) || 1;
+  const camDot = (cdx * g.camDir.x + cdz * g.camDir.z) / dcam;
+  const pedFar = Math.min(150, 85 + g.gfx.dist * 0.08);
+  p.model.group.visible = cd2 < 400 || (cd2 < pedFar * pedFar && camDot > 0.3);
   setShadow(p.model.group, cd2 < 1600);
+  // Aksesuar (şapka/gözlük/çanta) 50 m ötesinde gizlenir: ped başına ~3 çizim çağrısı kazanç
+  p.gearT = (p.gearT ?? 0) - dt;
+  if (p.gearT <= 0) {
+    p.gearT = 0.5;
+    const on = cd2 < 2500;
+    if (p.gearOn !== on) {
+      p.gearOn = on;
+      m.group.traverse((o) => { if (o.userData.gear) o.visible = on; });
+    }
+  }
 }

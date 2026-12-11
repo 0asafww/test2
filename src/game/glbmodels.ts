@@ -42,15 +42,17 @@ async function parse(url: string, loader: GLTFLoader): Promise<GLTF> {
     return await loader.parseAsync(buf, '');
   } finally { clearTimeout(to); }
 }
-/** Bellek: 512 pikselden büyük doku görseli tuvale küçültülür. GPU'da doku belleği
- *  dörtte bire iner (2048² → 512² = 16× az); model görünümü neredeyse aynı kalır.
- *  Kaynak ImageBitmap kapatılır, böylece tarayıcı belleği de serbest kalır. */
+/** Doku kalitesi bütçesi: bu boyuttan büyük dokular tuvale küçültülür (GPU belleği 4-16× azalır).
+ *  Ayar: gfx 'tex' (256/512/1024); oyuncu açılıştan önce kaydettiği değeri buradan okur. */
+export const TEX = { max: 512 };
 const MAX_TEX = 512;
+void MAX_TEX;
 function shrinkTex(t: THREE.Texture) {
   const img = t.image as (CanvasImageSource & { width?: number; height?: number }) | null;
   const w = img?.width ?? 0, h = img?.height ?? 0;
-  if (!img || !w || !h || (w <= MAX_TEX && h <= MAX_TEX)) return;
-  const k = Math.min(MAX_TEX / w, MAX_TEX / h);
+  const cap = TEX.max;
+  if (!img || !w || !h || (w <= cap && h <= cap)) return;
+  const k = Math.min(cap / w, cap / h);
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
   const g = c.getContext('2d'); if (!g) return;
@@ -61,6 +63,11 @@ function shrinkTex(t: THREE.Texture) {
 
 export async function loadGlbAssets(onProgress?: (done: number, total: number) => void): Promise<void> {
   if (PACK) return;
+  // Doku kalitesi ayarı yüklemeden ÖNCE okunur: shrinkTex yüklem sırasında çalışır.
+  try {
+    const s = JSON.parse(localStorage.getItem('neoncoast_gfx_v1') || 'null');
+    if (s && (s.tex === 256 || s.tex === 512 || s.tex === 1024)) TEX.max = s.tex;
+  } catch { /* */ }
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const total = 2 + Object.keys(Q_URLS).length;
   let done = 0; const tick = () => { done++; onProgress?.(done, total); };
@@ -381,11 +388,12 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
       const lean = (clip === 'run' ? 0.2 : 0.05) * blend, tw = (clip === 'run' ? 0.3 : 0.15) * blend * sn * sgnL;
       tq('Hips', Rq(0, -tw * 0.5, 0)); tq('Abdomen', Rq(lean, tw * 0.5, 0)); tq('Torso', Rq(lean * 1.1, tw * 0.9, 0)); tq('Chest', Rq(lean * 1.2, tw, 0));
       tgt['Head'] = _headQ.copy(restM['Head']).premultiply(Rq(lean * 0.4, 0, 0));
-      // bacaklar
+      // bacaklar: kalça → diz (duruş fazında hafif bükülme + salınımda tam bükülme) → bilek (topuk/parmak)
       for (const side of ['L', 'R'] as const) {
         const sg = side === 'L' ? 1 : -1, s1 = sn * sg, c1 = cs * sg;
-        const th = -a * s1, k = kmax * Math.max(0, c1);
-        tq('UpperLeg' + side, Rq(th, 0, 0)); tq('LowerLeg' + side, Rq(th + k, 0, 0)); tq('Foot' + side, Rq((th > 0 ? Math.min(th, 0.8) * 0.9 : th * 0.25) * blend + k * 0.12, 0, 0));
+        const th = -a * s1, k = kmax * Math.max(0, c1) + 0.11 * blend * (1 - Math.min(1, Math.abs(s1)));
+        tq('UpperLeg' + side, Rq(th, 0, 0)); tq('LowerLeg' + side, Rq(th + k, 0, 0));
+        tq('Foot' + side, Rq((th > 0 ? Math.min(th, 0.8) * 0.9 : th * 0.25) * blend + k * 0.12 + 0.22 * Math.max(0, -s1) * blend, 0, 0));
       }
       if (anim.pose === 'cower' || anim.pose === 'sit') for (const side of ['L', 'R'] as const) { tq('UpperLeg' + side, Rq(-1.45, 0, 0)); tq('LowerLeg' + side, Rq(-1.45 + 1.55, 0, 0)); tq('Foot' + side, Rq(0, 0, 0)); }
       // kollar
@@ -433,7 +441,9 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
         root.updateMatrixWorld(true);
         hand.getWorldPosition(handV); root.worldToLocal(handV);
         pivot.position.copy(handV);
-        if (anim.pose === 'aim') pivot.quaternion.copy(Rq(-anim.pitch, 0, 0)); else pivot.quaternion.copy(Rq(1.15, 0, 0));
+        // Eskiden pivots sabit 66° aşağı eğikti → silah havada süzülüyor, elde değil gibi
+        // görünüyordu. Artık "kolçak" duruşu: hafif aşağı bakan namlu; nişanda kamerayla aynı açı.
+        if (anim.pose === 'aim') pivot.quaternion.copy(Rq(-anim.pitch, 0, 0)); else pivot.quaternion.copy(Rq(0.3, 0, 0));
       }
     },
   };
@@ -454,11 +464,15 @@ function polishPaint(m: THREE.MeshPhysicalMaterial) {
   };
 }
 
-/** Araba gövdesindeki statik mesh'leri materyale göre tek mesh'te birleştirir.
+/** Araba gövdesindeki statik mesh'leri ORİJİNAL materyale göre tek mesh'te birleştirir.
  *  Geometri DOSYA başına önbellekte: her trafik aracı için yeniden üretilmez (sızıntı yok).
- *  Tekerler (dönen/yön veren) ve şeffaf camlar ayrı kalır; iskelet yok, risk düşük. */
-const carBodyCache = new Map<string, { geo: THREE.BufferGeometry; mat: THREE.Material }[]>();
-function mergeCarBody(root: THREE.Object3D, key: string): void {
+ *  HAYALET ARABA HATASI: eski önbellek, ilk arabanın KENDİNE AİT boya/far materyalini de
+ *  saklıyordu. İlk araç silinince removeCar o materyalleri serbest bırakıyor; sonraki aynı
+ *  dosyadan araç, serbest bırakılmış materyalle birleştirilmiş gövdeyi yeniden ekliyordu →
+ *  gövdesi kaybolan/çift çizilen (yalnız tekerleri görünen) arabalar. Artık önbellek yalnız
+ *  geometri + orijinal materyal adını tutar; her araç kendi boya/far materyalini atar. */
+const carBodyCache = new Map<string, { geo: THREE.BufferGeometry; mat: THREE.Material; name: string }[]>();
+function planCarBody(root: THREE.Object3D, key: string): { geo: THREE.BufferGeometry; mat: THREE.Material; name: string }[] {
   let cached = carBodyCache.get(key);
   if (!cached) {
     cached = [];
@@ -494,19 +508,11 @@ function mergeCarBody(root: THREE.Object3D, key: string): void {
       }
       const merged = mergeGeometries(geos, false);
       for (const geo of geos) if (geo !== merged) geo.dispose();
-      if (merged) cached.push({ geo: merged, mat: g.mat });
+      if (merged) cached.push({ geo: merged, mat: g.mat, name: g.mat.name });
     }
     carBodyCache.set(key, cached);
   }
-  // bu klonun gövde parçalarını kaldır, önbellekteki geometriyle tekrar ekle
-  const byUuid = new Set(cached.map((c) => c.mat.uuid));
-  for (const o of [...root.children]) {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) continue;
-    const mat = m.material as THREE.Material;
-    if (!Array.isArray(m.material) && mat && byUuid.has(mat.uuid)) root.remove(m);
-  }
-  for (const c of cached) { const mesh = new THREE.Mesh(c.geo, c.mat); mesh.castShadow = true; mesh.receiveShadow = true; root.add(mesh); }
+  return cached;
 }
 
 // ------------------------------------------------------------------ Quaternius araçları
@@ -516,6 +522,7 @@ function makeQCar(type: CarType, color: number): CarModel | null {
   const file = files[Math.floor(Math.random() * files.length)];
   const spec = CAR_SPECS[type];
   const root = PACK.q[file].scene.clone(true);
+  // Tekerleri önce ayır (kökten çıkar): birleştirme planı yalnız gövde mesh'lerini görür.
   const bb = cachedBox('car:' + file, PACK.q[file].scene), size = bb.getSize(_v3);
   const sc = spec.len / size.z;
   const group = new THREE.Group(), body = new THREE.Group(), holder = new THREE.Group();
@@ -525,24 +532,7 @@ function makeQCar(type: CarType, color: number): CarModel | null {
   const recolor = type !== 'taxi' && type !== 'police';
   const spins: THREE.Object3D[] = [], steers: THREE.Object3D[] = [];
   const wheels: THREE.Object3D[] = [];
-  root.traverse((n) => {
-    if (/wheel/i.test(n.name) && n.parent === root) wheels.push(n);
-    const m = n as THREE.Mesh; if (!m.isMesh) return;
-    m.castShadow = true;
-    const swap = (mat: THREE.Material) => {
-      if (mat.name === 'Paint') {
-        if (!bodyMat) { const sm = mat as THREE.MeshStandardMaterial; bodyMat = new THREE.MeshPhysicalMaterial({ color: recolor ? color : sm.color, metalness: 0.7, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 }); }
-        return bodyMat;
-      }
-      if (mat.name === 'LampHead') return head;
-      if (mat.name === 'LampTail') return tail;
-      const sm = mat as THREE.MeshStandardMaterial; if (sm.isMeshStandardMaterial) { sm.metalness = Math.min(sm.metalness, 0.35); }
-      return mat;
-    };
-    m.material = Array.isArray(m.material) ? m.material.map(swap) : swap(m.material);
-  });
-  if (!bodyMat) bodyMat = new THREE.MeshPhysicalMaterial({ color });
-  polishPaint(bodyMat);
+  root.traverse((n) => { if (/wheel/i.test(n.name) && n.parent === root) wheels.push(n); });
   for (const w of wheels) {
     const front = /front/i.test(w.name);
     const spin = new THREE.Group(), steer = new THREE.Group();
@@ -550,7 +540,45 @@ function makeQCar(type: CarType, color: number): CarModel | null {
     root.remove(w); spin.add(w); steer.add(spin); root.add(steer);
     spins.push(spin); if (front) steers.push(steer);
   }
-  mergeCarBody(root, file);   // gövde parçaları tek mesh'e (tekerler ayrı); geometri dosya başına önbellekte
+  // Gövde planı: orijinal (paylaşılan) materyale göre gruplanmış tek geometri.
+  const plan = planCarBody(root, file);
+  // Birleştirilen orijinal mesh'leri çıkar (geometri önbellekte).
+  const mergedUuids = new Set(plan.map((p) => p.mat.uuid));
+  for (const o of [...root.children]) {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) continue;
+    const mat = m.material as THREE.Material;
+    if (!Array.isArray(m.material) && mat && mergedUuids.has(mat.uuid)) root.remove(m);
+  }
+  const paintFor = (src: THREE.Material) => {
+    if (!bodyMat) {
+      const sm = src as THREE.MeshStandardMaterial;
+      bodyMat = new THREE.MeshPhysicalMaterial({ color: recolor ? color : sm.color, metalness: 0.7, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.08 });
+    }
+    return bodyMat;
+  };
+  const swap = (mat: THREE.Material) => {
+    if (mat.name === 'Paint') return paintFor(mat);
+    if (mat.name === 'LampHead') return head;
+    if (mat.name === 'LampTail') return tail;
+    const sm = mat as THREE.MeshStandardMaterial; if (sm.isMeshStandardMaterial) { sm.metalness = Math.min(sm.metalness, 0.35); }
+    return mat;
+  };
+  // Kalan (birleştirilmemiş) mesh'lere materyal değişimi — birleştirilmiş gövdeler EKLENMEDEN ÖNCE:
+  // aksi halde traverse yeni gövdelerin boyasına da dokunup metalness'i kısar.
+  root.traverse((n) => {
+    const m = n as THREE.Mesh; if (!m.isMesh) return;
+    m.castShadow = true;
+    m.material = Array.isArray(m.material) ? m.material.map(swap) : swap(m.material);
+  });
+  // Birleştirilmiş gövdeler: boya/far materyalleri ARACA AİT (hasar/boya değişimi çalışsın),
+  // diğerleri GLB'nin paylaşılan orijinal materyali.
+  for (const p of plan) {
+    const mesh = new THREE.Mesh(p.geo, p.name === 'Paint' ? paintFor(p.mat) : p.name === 'LampHead' ? head : p.name === 'LampTail' ? tail : p.mat);
+    mesh.castShadow = true; mesh.receiveShadow = true; root.add(mesh);
+  }
+  if (!bodyMat) bodyMat = new THREE.MeshPhysicalMaterial({ color });
+  polishPaint(bodyMat);
   const H = size.y * sc, L = spec.len;
   const beams: THREE.Mesh[] = [];
   for (const sx of [-1, 1]) { const bm = new THREE.Mesh(beamGeo, beamMat); bm.position.set(sx * 0.6, H * 0.4, L / 2 - 0.1); bm.rotation.x = 0.07; bm.visible = false; body.add(bm); beams.push(bm); }
@@ -634,7 +662,9 @@ const gearMat = (c: number, rough = 0.72) => {
 export function addNpcGear(model: HumanModel, o: NpcGear) {
   const rig = model.rig;
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
-    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = false; m.receiveShadow = false; rig.add(m);
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = false; m.receiveShadow = false;
+    m.userData.gear = true;   // uzaktaki NPC'de gizlenir (draw call tasarrufu)
+    rig.add(m);
   };
   if (o.hat && o.hat !== 'none') {
     const col = o.hat === 'police' ? 0x16233c : o.hat === 'beanie' ? 0x2a2f3a : 0x9c2f3a;

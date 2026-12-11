@@ -44,11 +44,11 @@ function aiDrive(g: Game, c: Car, dt: number) {
     const d = Math.hypot(tg.x - c.x, tg.z - c.z);
     if (c.thinkT <= 0) { c.thinkT = 0.35; c.clear = d < 110 && !lineBlocked(g.col, c.x, c.z, tg.x, tg.z, 0.8); }
     if (c.clear) {
-      tx = tg.x + tvel.x * 0.5; tz = tg.z + tvel.z * 0.5; vt = disp ? 26 : 30 + g.stars * 3;
+      tx = tg.x + tvel.x * 0.5; tz = tg.z + tvel.z * 0.5; vt = disp ? 22 : 25 + g.stars * 2;
       if (disp) vt = Math.min(vt, Math.max(0, 1.2 + (d - 12) * 0.9));
       else if (d < 14 && !g.inCar) vt = 8;
     } else {
-      vt = 24;
+      vt = 20;
       if (disp) {
         // Ortak yol grafiği (A*): hedefe en kısa kavşak dizisini izle
         const path = ROADS.path(ROADS.nearest(c.x, c.z), ROADS.nearest(tg.x, tg.z));
@@ -74,8 +74,9 @@ function aiDrive(g: Game, c: Car, dt: number) {
       dx = Math.sign(nx2 - px2); dz = Math.sign(nz2 - pz2);
       tx = nx2 + -dz * 4.5; tz = nz2 + dx * 4.5;
     }
-    vt = c.type === 'van' ? 10 : 13;
-    if (c.fleeing) vt = 36;
+    // Şehir içi hız limiti: trafik 40+ km/h ile uçmasın (kavşakta daha da yavaşlar)
+    vt = c.type === 'van' ? 8 : 9.5;
+    if (c.fleeing) vt = 26;
     else {
       // trafik ışığı
       const cnx = roadC(c.nodeA), cnz = roadC(c.nodeB), cpx = roadC(c.prevA), cpz = roadC(c.prevB);
@@ -107,8 +108,8 @@ function aiDrive(g: Game, c: Car, dt: number) {
   };
   for (const o of g.cars) if (o !== c && !(chasing && c.clear && o.driver === 'player')) chk(o.x, o.z, 2.4);
   if (!chasing || !c.clear || disp) {
-    for (const p of g.peds) if (p.state !== 'dead') chk(p.x, p.z, 1.6);
-    if (!g.inCar) chk(g.player.x, g.player.z, 1.6);
+    for (const p of g.peds) if (p.state !== 'dead') chk(p.x, p.z, 2.1);
+    if (!g.inCar) chk(g.player.x, g.player.z, 1.9);
   }
   let thr = clamp((vt - vF) * 0.5, -1, 1), brake = 0;
   if (block && !(chasing && c.clear && g.stars >= 2 && look > 12)) { thr = 0; brake = 1; c.blocked += dt; } else c.blocked = Math.max(0, c.blocked - dt);
@@ -179,7 +180,7 @@ function stepBoat(g: Game, c: Car, dt: number) {
     c.smokeT -= dt;
     if (c.smokeT <= 0) { c.smokeT = c.dead ? 0.07 : 0.16; g.fx.smokePuff(c.x - fx2 * 2.5, c.y + 1.2, c.z - fz2 * 2.5, 0, 1.8, 0, c.dead ? 1.8 : 1.1, 2, c.dead ? 0x1c1c1c : 0x8a8a8a, c.dead ? 0.7 : 0.5); if (c.dead && !c.exploded) g.fx.fireBall(c.x, c.y + 1.0, c.z, 0, 1.6, 0, 1.0, 0.5); }
   }
-  if (c.dead && !c.exploded) { c.burn += dt; if (c.burn > 3.2) g.explode(c.x, c.y + 0.8, c.z, 11, 170, c.lastHit > 0 ? 'player' : 'world', c); }
+  if (c.dead && !c.exploded) { c.burn += dt; if (c.burn > 3.2) g.explode(c.x, c.y + 0.8, c.z, 9.5, 120, c.lastHit > 0 ? 'player' : 'world', c); }
   if (c.exploded) { c.sink = (c.sink ?? 0) + dt; m.group.position.y -= Math.min(2.5, c.sink * 0.6); }
 }
 
@@ -200,26 +201,56 @@ export function stepCar(g: Game, c: Car, dt: number) {
     else vF += thr * c.accel * 0.55 * Math.max(0, 1 - sp / (c.maxSpeed * 0.28)) * dt;
   }
   const toZero = (v: number, a: number) => (v > 0 ? Math.max(0, v - a) : Math.min(0, v + a));
-  // Fren: sert direksiyonda tekerlek kilitlenmesin (ABS hissi) — fren gücü bir miktar düşer.
-  const brakeF = brake * 22 * (1 - Math.min(0.35, Math.abs(c.steerCur) * Math.max(0, sp - 10) * 0.05));
+  // Fren: motosiklette ön fren ağırlıklı ve daha güçlü; sert direksiyonda ABS hissi (güç düşer).
+  const brakeF = (c.type === 'moto' ? 30 : 22) * brake * (1 - Math.min(0.35, Math.abs(c.steerCur) * Math.max(0, sp - 10) * 0.05));
   if (brake > 0) vF = toZero(vF, brakeF * dt);
-  if (hand) vF = toZero(vF, 5 * dt);
-  if (Math.abs(thr) < 0.01) vF = toZero(vF, 1.6 * dt);
+  if (hand) vF = toZero(vF, (c.type === 'moto' ? 3.5 : 5) * dt);            // el freni = arka teker (zayıf)
+  if (Math.abs(thr) < 0.01) vF = toZero(vF, (c.type === 'moto' ? 2.6 : 1.6) * dt);   // motor freni: motosiklet çabuk yavaşlar
   // Hava direnci hızın karesiyle artar; yüksek hızda gaz kesince araç kendi kendine yavaşlar.
   vF -= Math.sign(vF) * Math.min(Math.abs(vF), 0.0016 * vF * vF) * dt;
   vF *= Math.exp(-0.03 * dt);
   // Islak asfalt tutuşu düşürür: yağmurda araç daha kolay kayar.
   const wet = g.weather ? g.weather.k : 0;
-  const grip = Math.max(1.2, (hand ? 1.1 : 7.9 - wet * 2.4) - Math.abs(c.steerCur) * sp * (0.12 + wet * 0.04));
-  vR *= Math.exp(-grip * dt);
-  c.skid = clamp((Math.abs(vR) - 2.5) / 5, 0, 1) * (sp > 4 ? 1 : 0);
+  let skid = 0;
+  if (c.type === 'moto') {
+    // ---- MOTOSİKLET: gerçek sürüş dinamiği ----
+    // 1) Viraj = yatma: motosiklet virajı tekerleği çevirerek değil eğilerek döner.
+    //    Yatış açısı = atan(yanal ivme / g); tutuş sınırı ≈ 1.1 g (yol lastiği), yağmurda düşer.
+    // 2) Düşük hızda denge: gidon işler, yüksek hızda gidon açısı küçülür
+    //    (hız arttıkça aynı yön değişimi için daha az gidon, daha çok yatış gerekir).
+    // 3) Fren: ön fren ağırlıklı; sert fren + direksiyon = ön teker kayması.
+    // 4) Motor freni: gaza basmayınca motosiklet arabadan çabuk yavaşlar.
+    const mu = 1.12 - wet * 0.5;
+    const maxS = 0.9 / (1 + sp * 0.115);
+    c.steerCur = damp(c.steerCur, c.steer * maxS, 12, dt);
+    let yt = sp < 0.25 ? 0 : (-c.steerCur * vF) / 1.42;   // dingil mesafesi ≈ 1.42 m
+    const aLat = Math.abs(yt * vF), aMax = mu * 9.81;
+    if (aLat > aMax) {
+      // Tutuş bitti: motosiklet düzelmeye çalışır (understeer) ve viraj dışına savrulur.
+      yt *= aMax / aLat;
+      vR += Math.sign(yt) * Math.min(6, (aLat - aMax) * 0.5);
+      skid = clamp((aLat - aMax) / 3, 0, 1);
+    }
+    if (brake > 0.5 && sp > 14 && Math.abs(c.steerCur) > 0.25) skid = Math.max(skid, 0.5);
+    c.yawRate = damp(c.yawRate, yt, 13, dt);
+    vR *= Math.exp(-6 * dt);   // lastik tutuşu geri kazanır: kayma kalıcı olmaz
+    // Viraja yatış (gövdeye uygulanır; sağa dönüşte sağa yatar — kamera/oyuncu bu değeri alır).
+    c.roll = damp(c.roll, Math.atan2(-c.yawRate * vF, 9.81), 9, dt);
+    c.skid = skid;
+  } else {
+    const grip = Math.max(1.2, (hand ? 1.1 : 7.9 - wet * 2.4) - Math.abs(c.steerCur) * sp * (0.12 + wet * 0.04));
+    vR *= Math.exp(-grip * dt);
+    c.skid = clamp((Math.abs(vR) - 2.5) / 5, 0, 1) * (sp > 4 ? 1 : 0);
+  }
   c.vx = fx * vF + rx * vR; c.vz = fz * vF + rz * vR;
-  // direksiyon
-  const maxS = 0.62 / (1 + sp * 0.075);
-  c.steerCur = damp(c.steerCur, c.steer * maxS, 9, dt);
-  let yt = sp < 0.3 ? 0 : (-c.steerCur * vF) / 2.7;
-  if (hand && sp > 3) yt *= 1.45;
-  c.yawRate = damp(c.yawRate, yt, hand ? 5 : 9, dt);
+  // direksiyon (araba)
+  if (c.type !== 'moto') {
+    const maxS = 0.62 / (1 + sp * 0.075);
+    c.steerCur = damp(c.steerCur, c.steer * maxS, 9, dt);
+    let yt = sp < 0.3 ? 0 : (-c.steerCur * vF) / 2.7;
+    if (hand && sp > 3) yt *= 1.45;
+    c.yawRate = damp(c.yawRate, yt, hand ? 5 : 9, dt);
+  }
   c.yaw += c.yawRate * dt;
   c.x += c.vx * dt; c.z += c.vz * dt;
   // dikey
@@ -281,7 +312,13 @@ export function stepCar(g: Game, c: Car, dt: number) {
   (m.tail.color as THREE.Color).copy(c.dead ? TAIL_OFF : brake > 0.2 || reversing || (c.driver === 'player' && g.keys.has('Space')) ? TAIL_ON : lights ? TAIL_DIM : TAIL_OFF);
   const near = Math.hypot(c.x - g.camera.position.x, c.z - g.camera.position.z) < 110;
   setShadow(m.group, near);
-  m.group.visible = Math.hypot(c.x - g.camera.position.x, c.z - g.camera.position.z) < 320;
+  // Akıllı görünürlük: mesafe (kaliteye göre) + frustum konisi — kamera arkasındaki uzak araç çizilmez
+  {
+    const dcx = c.x - g.camera.position.x, dcz = c.z - g.camera.position.z, dc = Math.hypot(dcx, dcz) || 1;
+    const dot = (dcx * g.camDir.x + dcz * g.camDir.z) / dc;
+    const carFar = Math.min(320, 170 + g.gfx.dist * 0.17);
+    m.group.visible = dc < 40 || (dc < carFar && dot > 0.26);
+  }
   for (const b of m.beams) b.visible = lights && near;
   if (m.glow) (m.glow.material as THREE.MeshBasicMaterial).opacity = (c.dead ? 0 : 0.1 + 0.4 * night) * (occupied ? 1 : 0.5);
   if (m.bar) {
@@ -300,7 +337,7 @@ export function stepCar(g: Game, c: Car, dt: number) {
   }
   if (c.dead && !c.exploded) {
     c.burn += dt;
-    if (c.burn > 3.2) g.explode(c.x, c.y + 0.8, c.z, 11, 170, c.lastHit > 0 ? 'player' : 'world', c);
+    if (c.burn > 3.2) g.explode(c.x, c.y + 0.8, c.z, 9.5, 120, c.lastHit > 0 ? 'player' : 'world', c);
   }
 }
 

@@ -85,6 +85,11 @@ export class SoundEngine {
   private engGain!: GainNode;
   private engFilter!: BiquadFilterNode;
 
+  // motosiklet motoru — sentez: yüksek devir, hafif detune'lu çift silindir + egzoz gürültüsü
+  private motoGain!: GainNode;
+  private motoA!: OscillatorNode; private motoB!: OscillatorNode; private motoC!: OscillatorNode;
+  private motoLP!: BiquadFilterNode; private motoNLP!: BiquadFilterNode;
+
   // radyo
   private seqTimer: number | undefined;
   private nextTime = 0;
@@ -151,6 +156,23 @@ export class SoundEngine {
     this.engFilter = ctx.createBiquadFilter(); this.engFilter.type = 'lowpass'; this.engFilter.frequency.value = 400;
     this.engGain = ctx.createGain(); this.engGain.gain.value = 0;
     this.engFilter.connect(this.engGain); this.engGain.connect(this.sfxBus);
+
+    // motosiklet motoru: sentez (kayıt bankasında motosiklet motoru yok).
+    // Saw (silindir ateşleme) + yarım perde kare (döner kütle) + egzoz bant-gürültüsü.
+    this.motoGain = ctx.createGain(); this.motoGain.gain.value = 0; this.motoGain.connect(this.sfxBus);
+    this.motoA = ctx.createOscillator(); this.motoA.type = 'sawtooth'; this.motoA.frequency.value = 46;
+    this.motoB = ctx.createOscillator(); this.motoB.type = 'square'; this.motoB.frequency.value = 23;
+    this.motoC = ctx.createOscillator(); this.motoC.type = 'sawtooth'; this.motoC.frequency.value = 91;
+    const mg = ctx.createGain(); mg.gain.value = 0.3;
+    const mbg = ctx.createGain(); mbg.gain.value = 0.18;
+    this.motoA.connect(mg); this.motoC.connect(mg); this.motoB.connect(mbg); mbg.connect(mg);
+    this.motoLP = ctx.createBiquadFilter(); this.motoLP.type = 'lowpass'; this.motoLP.frequency.value = 900;
+    mg.connect(this.motoLP); this.motoLP.connect(this.motoGain);
+    const nz = ctx.createBufferSource(); nz.buffer = this.noiseBuf; nz.loop = true;
+    this.motoNLP = ctx.createBiquadFilter(); this.motoNLP.type = 'bandpass'; this.motoNLP.Q.value = 1.6; this.motoNLP.frequency.value = 700;
+    const ng = ctx.createGain(); ng.gain.value = 0.14;
+    nz.connect(this.motoNLP); this.motoNLP.connect(ng); ng.connect(this.motoGain);
+    this.motoA.start(); this.motoB.start(); this.motoC.start(); nz.start();
 
     // ambiyans katmanları: kayıt döngüleri için yalnız kazanç düğümleri
     this.waveGain = this.ambGain(0);
@@ -315,6 +337,7 @@ export class SoundEngine {
     this.honk(false);
     this.setSkid(0);
     this.setSiren(0);
+    this.breathLvl = 0; this.heartLvl = 0;
     this.setTraffic([]);
   }
 
@@ -574,28 +597,97 @@ export class SoundEngine {
     }
     this.hornGain.gain.setTargetAtTime(this.muted ? 0 : 0.12, this.ctx.currentTime, 0.015);
   }
+  /** Bisiklet zili: çift çınlama (konumlu, ucuz). */
+  bell(at?: At) {
+    const o = this.open('ui', at, 0.5, 7, 'bell', 10); if (!o) return;
+    o.ctx.tone({ type: 'sine', f0: 2100, dur: 0.1, vol: 0.4 });
+    o.ctx.tone({ type: 'sine', f0: 2650, dur: 0.28, vol: 0.3, delay: 0.16 });
+  }
+  /** Scooter kornası: kayıt varsa kayıttan, yoksa sentez. */
+  scooterHorn(at?: At) {
+    if (this.sfx('horn', 'car', at, 0.55, 9, 10)) return;
+    const o = this.open('car', at, 0.5, 9, 'shorn', 10); if (!o) return;
+    o.ctx.tone({ type: 'square', f0: 392, dur: 0.35, vol: 0.22 });
+    o.ctx.tone({ type: 'square', f0: 494, dur: 0.35, vol: 0.16 });
+  }
   radioSwitch() { const o = this.open('ui', undefined, 0.5, 8, 'radio'); if (o) o.ctx.burst({ dur: 0.35, type: 'bandpass', f0: 1500, f1: 3000, q: 2, vol: 0.25 }); }
 
   // ---------------------------------------------------------------- sürekli sesler
   private lastGear = 0;
   private shiftT = 0;
-  setEngine(speed: number, throttle: number, on: boolean, vol = 1) {
+  setEngine(speed: number, throttle: number, on: boolean, vol = 1, kind: 'car' | 'moto' = 'car') {
     if (!this.started) return;
     const t = this.ctx.currentTime;
-    if (!on) { this.engGain.gain.setTargetAtTime(0, t, 0.1); return; }
-    const gears = [0, 9, 17, 26, 36, 50, 80];
+    if (!on) { this.engGain.gain.setTargetAtTime(0, t, 0.1); this.motoGain.gain.setTargetAtTime(0, t, 0.1); return; }
+    // Motosiklet: daha yüksek devirle tıkanar (vites aralığı dar, RPM hızlı dolup boşalır)
+    const gears = kind === 'moto' ? [0, 11, 20, 30, 42, 56, 80] : [0, 9, 17, 26, 36, 50, 80];
     let g = 0;
     while (g < 5 && speed > gears[g + 1]) g++;
-    if (g !== this.lastGear) { this.shiftT = 0.22; this.lastGear = g; }
+    if (g !== this.lastGear) { this.shiftT = kind === 'moto' ? 0.14 : 0.22; this.lastGear = g; }
     this.shiftT = Math.max(0, this.shiftT - 0.016);
     const rpm = clamp01((speed - gears[g]) / (gears[g + 1] - gears[g]) * 0.8 + 0.2 + throttle * 0.05) * (this.shiftT > 0 ? 0.72 : 1);
     if (this.shiftT > 0) throttle *= 0.2;
+    if (kind === 'moto') {
+      // sentez: temel frekans devirle artar (46 → ~250 Hz), vites atışında düşer
+      const f = 46 + rpm * 210 + throttle * 26;
+      this.motoA.frequency.setTargetAtTime(f, t, 0.05);
+      this.motoB.frequency.setTargetAtTime(f * 0.5, t, 0.05);
+      this.motoC.frequency.setTargetAtTime(f * 1.98, t, 0.05);
+      this.motoLP.frequency.setTargetAtTime(900 + rpm * 2600 + throttle * 900, t, 0.08);
+      this.motoNLP.frequency.setTargetAtTime(500 + rpm * 2200, t, 0.08);
+      this.motoGain.gain.setTargetAtTime(this.muted ? 0 : (0.07 + throttle * 0.07 + rpm * 0.05) * vol, t, 0.06);
+      this.engGain.gain.setTargetAtTime(0, t, 0.1);
+      return;
+    }
+    this.motoGain.gain.setTargetAtTime(0, t, 0.1);
     // Kayıt döngüsünün perdesi motor devrine bağlı (osilatör yok).
     this.engSrc?.playbackRate.setTargetAtTime(0.62 + rpm * 0.95 + throttle * 0.18, t, 0.06);
     this.engFilter.frequency.setTargetAtTime(320 + rpm * 900 + throttle * 800, t, 0.08);
     this.engGain.gain.setTargetAtTime((0.06 + throttle * 0.06 + rpm * 0.04) * vol, t, 0.08);
   }
   setSkid(level: number) { if (this.started) this.skidGain.gain.setTargetAtTime(this.muted ? 0 : level * 0.45, this.ctx.currentTime, 0.04); }
+
+  // ---- solunum + kalp atışı (prosedürel sürekli katmanlar; koşu yorgunluğu / düşük can) ----
+  private breathGain!: GainNode; private breathLP!: BiquadFilterNode; private breathNoise: AudioBufferSourceNode | null = null;
+  private breathT = 0; private breathLvl = 0;
+  setBreath(level: number) {
+    if (!this.started) return;
+    if (!this.breathNoise) {   // ilk çağrıda kur: nefes = bant geçirenli nefes gürültüsü
+      const nz = this.ctx.createBufferSource(); nz.buffer = this.noiseBuf; nz.loop = true;
+      this.breathLP = this.ctx.createBiquadFilter(); this.breathLP.type = 'bandpass'; this.breathLP.frequency.value = 700; this.breathLP.Q.value = 0.9;
+      this.breathGain = this.ctx.createGain(); this.breathGain.gain.value = 0;
+      nz.connect(this.breathLP); this.breathLP.connect(this.breathGain); this.breathGain.connect(this.sfxBus);
+      nz.start(); this.breathNoise = nz;
+    }
+    this.breathLvl = this.muted ? 0 : level;
+  }
+  /** Kalp atışı: hp düştükçe hızlanan çift vuruş. updateAmbient içinde beslenir. */
+  private heartLvl = 0; private heartNext = 0;
+  setHeart(level: number) { if (this.started) this.heartLvl = this.muted ? 0 : level; }
+
+  /** Solunum zarfı (iç nefes/verme döngüsü) ve kalp zamanlayıcısı; updateAmbient çağırır. */
+  private bodyTick(dt: number) {
+    if (!this.started) return;
+    const t = this.ctx.currentTime;
+    // nefes: 1.7 sn'lik döngü, iç -> ver; yorgunluk arttıkça hızlanır ve sertleşir
+    if (this.breathNoise) {
+      this.breathT += dt * (1 + this.breathLvl * 0.9);
+      const ph = this.breathT % 1.7, half = ph < 0.85 ? 0 : 1;
+      const env = half ? Math.sin((ph - 0.85) / 0.85 * Math.PI) : Math.sin(ph / 0.85 * Math.PI);
+      const vol = this.breathLvl * env * (half ? 0.1 : 0.07);
+      this.breathGain.gain.setTargetAtTime(vol, t, 0.06);
+      this.breathLP.frequency.setTargetAtTime(half ? 520 : 780, t, 0.1);
+    }
+    // kalp: çift vuruş (tık-tık), tempo 60..110 bpm
+    if (this.heartLvl > 0 && t >= this.heartNext) {
+      const bpm = 62 + this.heartLvl * 55;
+      this.heartNext = t + 60 / bpm;
+      const o = this.open('ui', undefined, 0.5 * this.heartLvl, 7, 'heart'); if (o) {
+        o.ctx.tone({ type: 'sine', f0: 58, f1: 40, dur: 0.09, vol: 0.5 * this.heartLvl });
+        o.ctx.tone({ type: 'sine', f0: 52, f1: 36, dur: 0.11, vol: 0.38 * this.heartLvl, delay: 0.16 });
+      }
+    }
+  }
   setSiren(level: number, at?: At) {
     if (!this.started) return;
     const t = this.ctx.currentTime;
@@ -607,8 +699,8 @@ export class SoundEngine {
     this.musicBus.gain.setTargetAtTime(this.station > 0 && this.inCarRadio ? 0.55 * this.vol.music * duck : 0, t, 0.25);
     this.ambBus.gain.setTargetAtTime(duck, t, 0.3);
   }
-  /** En yakın 3 aracın motoru: trafik uğultusu gerçek araçlardan gelir. */
-  setTraffic(list: { x: number; z: number; speed: number; throttle: number; yaw: number }[]) {
+  /** En yakın 3 aracın motoru: trafik uğultusu gerçek araçlardan gelir. Motosiklet tiz çalar. */
+  setTraffic(list: { x: number; z: number; speed: number; throttle: number; yaw: number; moto?: boolean }[]) {
     if (!this.started) return;
     const t = this.ctx.currentTime;
     for (let i = 0; i < this.traffic.length; i++) {
@@ -616,9 +708,10 @@ export class SoundEngine {
       if (!c) { v.g.gain.setTargetAtTime(0, t, 0.15); continue; }
       const d = Math.hypot(c.x - this.pos.x, c.z - this.pos.z);
       const k = clamp01(1 - d / 90);
-      v.src?.playbackRate.setTargetAtTime(0.7 + Math.abs(c.speed) * 0.028 + c.throttle * 0.22, t, 0.08);
-      v.lp.frequency.setTargetAtTime(500 + Math.abs(c.speed) * 18, t, 0.1);
-      v.g.gain.setTargetAtTime(this.muted ? 0 : (0.02 + 0.07 * c.throttle) * k, t, 0.1);
+      const mo = !!c.moto;
+      v.src?.playbackRate.setTargetAtTime((0.7 + Math.abs(c.speed) * 0.028 + c.throttle * 0.22) * (mo ? 1.55 : 1), t, 0.08);
+      v.lp.frequency.setTargetAtTime((500 + Math.abs(c.speed) * 18) * (mo ? 1.9 : 1), t, 0.1);
+      v.g.gain.setTargetAtTime(this.muted ? 0 : (0.02 + 0.07 * c.throttle) * k * (mo ? 0.8 : 1), t, 0.1);
       this.setPan(v.pan, { x: c.x, y: 1, z: c.z });
     }
   }
@@ -642,6 +735,7 @@ export class SoundEngine {
     this.windGain.gain.setTargetAtTime(0.05 + o.speed * 0.01 + o.water * 0.12, t, 0.3);
     this.cricketGain.gain.setTargetAtTime(o.night * 0.24 * (1 - o.speed / 40), t, 0.6);
     // Kuş/martı tek-atım sesleri Ambience (cooldown'lu) tarafından çalınır; burada ikinci bir zamanlayıcı yok.
+    this.bodyTick(dt);
     this.debugTick(dt);
   }
 

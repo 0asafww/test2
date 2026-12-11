@@ -128,6 +128,8 @@ export class World {
   indoor = false;
   private roadGroups: { g: THREE.Object3D; x: number; z: number; r: number; on?: boolean }[] = [];
   private loMats = new Map<string, THREE.Material>();
+  private signMeshes: THREE.Mesh[] = [];
+  private cullT = 0;
   viewNear = 150; viewFar = 300;
   private lamps: { x: number; z: number; ang: number }[] = [];
   /** Çarpınca devrilen sokak lambaları ve trafik ışıkları (örnek indeksi + çarpışma dairesi). */
@@ -371,12 +373,14 @@ export class World {
   /** Uzak LOD: bir bloktaki tüm bina kopyalarını materyal başına tek statik mesh olarak birleştirir (tint = vertex rengi). */
   private kitMerged(names: string[], mats: THREE.Matrix4[][], colors: THREE.Color[][], parent: THREE.Object3D, receiveOnly = false) {
     const by = new Map<string, { mat: THREE.Material; geos: THREE.BufferGeometry[] }>();
+    const WHITE = new THREE.Color(1, 1, 1);
     names.forEach((nm, n) => {
       for (const part of kit(nm)) {
         let e = by.get(part.mat.uuid); if (!e) { e = { mat: part.mat, geos: [] }; by.set(part.mat.uuid, e); }
         mats[n].forEach((m, i) => {
           const g = part.geo.clone(); g.applyMatrix4(m);
-          const c = colors[n][i], cnt = g.attributes.position.count, arr = new Float32Array(cnt * 3);
+          // Savunma: renk dizisi matrislerden kısaysa beyaz kullan (açılış çökmesin)
+          const c = colors[n]?.[i] ?? WHITE, cnt = g.attributes.position.count, arr = new Float32Array(cnt * 3);
           for (let v = 0; v < cnt; v++) { arr[v * 3] = c.r; arr[v * 3 + 1] = c.g; arr[v * 3 + 2] = c.b; }
           g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
           for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv', 'color'].includes(k)) g.deleteAttribute(k);
@@ -395,24 +399,30 @@ export class World {
     }
   }
 
-  /** Yol ağı: kavşak (24.667 m) + 6 m'lik düz parçalar; ızgara paketin ölçüsüne göre. Kaynak: Street_4WayIntersection, Street_4Lane. */
+  /** Yol ağı: kavşak (24.667 m) + 6 m'lik düz parçalar; ızgara paketin ölçüsüne göre. Kaynak: Street_4WayIntersection, Street_4Lane.
+   *  PERFORMANS: eskiden hücre başına ayrı grup vardı — ~7 çizim × 81 hücre ≈ 570 çizim çağrısı
+   *  CPU bütçesini yiyordu (iOS'ta çağrı başına maliyet yüksek). Yol üçgen sayısı düşük olduğu
+   *  için TÜM şehrin yolları materyal başına TEK mesh'te birleşir (~8 çizim, culling kapalı). */
   private buildRoadsKit() {
     const hi = CITY_INT / 2;
     const m4 = (x: number, z: number, ry: number) => new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(1, 1, 1));
     const segs = Math.round((P - CITY_INT) / 6);
     const one = [new THREE.Color(1, 1, 1)];
-    // Her kavşak + ondan doğuya/güneye giden yol parçaları tek hücrede birleştirilir (materyal başına 1 çizim).
+    const inter: THREE.Matrix4[] = [], lane: THREE.Matrix4[] = [];
     for (let a = 0; a <= NB; a++) for (let b = 0; b <= NB; b++) {
-      const inter = [m4(roadC(a), roadC(b), 0)];
-      const lane: THREE.Matrix4[] = [];
+      inter.push(m4(roadC(a), roadC(b), 0));
       if (a < NB) for (let t = 0; t < segs; t++) lane.push(m4(roadC(a) + hi + 3 + t * 6, roadC(b), 0));
       if (b < NB) for (let t = 0; t < segs; t++) lane.push(m4(roadC(a), roadC(b) + hi + 3 + t * 6, Math.PI / 2));
-      const grp = new THREE.Group();
-      const cols = (n: number) => Array.from({ length: n }, () => one[0]);
-      this.kitMerged(['Street_4WayIntersection', 'Street_4Lane'], [inter, lane], [cols(1), cols(lane.length)], grp, true);
-      this.scene.add(grp);
-      this.roadGroups.push({ g: grp, x: roadC(a) + (a < NB ? P / 2 : 0), z: roadC(b) + (b < NB ? P / 2 : 0), r: P * 0.75 });
     }
+    const grp = new THREE.Group();
+    // RENK DİZİSİ BOYUTU MATRİS DİZİSİYLE EŞLEŞMELİ: eskiden hücre başına 1 matris/1 renkti;
+    // şimdi TÜM şehrin yolları tek çağrıda — 81 kavşak / yüzlerce şerit matrisi, hepsine beyaz renk.
+    const cols = (n: number) => Array.from({ length: n }, () => one[0]);
+    this.kitMerged(['Street_4WayIntersection', 'Street_4Lane'], [inter, lane], [cols(inter.length), cols(lane.length)], grp, true);
+    for (const m of grp.children) (m as THREE.Mesh).frustumCulled = false;
+    this.scene.add(grp);
+    // Hep görünür tek grup: yağmur ıslaklığı toplaması ve görünürlük döngüsü için listede kalır.
+    this.roadGroups.push({ g: grp, x: 0, z: 0, r: 0 });
   }
 
   /** Kuzey bulvarında kısa bir tünel: iki portal, beton duvar/tavan, üstünde çim tepesi
@@ -768,6 +778,7 @@ export class World {
       const me = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
       me.position.set(s.x, s.y, s.z);
       me.rotation.y = s.face === 0 ? Math.PI / 2 : s.face === 1 ? -Math.PI / 2 : s.face === 2 ? 0 : Math.PI;
+      this.signMeshes.push(me);
       this.scene.add(me);
     }
   }
@@ -1213,15 +1224,40 @@ export class World {
   // ---------- Plaj, iskele, tekneler ----------
   private buildBeach() {
     const rnd = this.rnd;
+    // Tahta doku: şeritler yol BOYUNCA uzanır (genişlik ayrımı u ekseni), ek yerleri
+    // her şeritte rastgele kaydırılır → gerçek tahta yol okunur, sürekli şerit değil.
     const plank = canvasTex(128, 128, (g) => {
       g.fillStyle = '#8a6a48'; g.fillRect(0, 0, 128, 128);
-      for (let i = 0; i < 8; i++) { g.fillStyle = `rgba(0,0,0,${0.15 + Math.random() * 0.15})`; g.fillRect(0, i * 16, 128, 2); }
-      noise(g, 128, 128, 800, 0.15);
-    }, [3, 165]);
+      const planks = 6, pw = 128 / planks;
+      for (let i = 0; i < planks; i++) {
+        const t = 0.86 + Math.random() * 0.2;
+        g.fillStyle = `rgb(${Math.min(255, 138 * t) | 0},${Math.min(255, 106 * t) | 0},${Math.min(255, 72 * t) | 0})`;
+        g.fillRect(i * pw + 1, 0, pw - 2, 128);
+        // ek yeri (but joint): şerit içinde rastgele konumda, komşu şeritten kaydırmalı
+        const jy = Math.floor(Math.random() * 128);
+        g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(i * pw + 1, jy, pw - 2, 2);
+        // damar çizgileri
+        for (let k = 0; k < 5; k++) { g.fillStyle = `rgba(0,0,0,${0.05 + Math.random() * 0.08})`; g.fillRect(i * pw + 1, Math.random() * 128, 1, 20 + Math.random() * 60); }
+      }
+      g.fillStyle = 'rgba(0,0,0,0.5)';
+      for (let i = 0; i <= planks; i++) g.fillRect(i * pw - 1, 0, 2, 128);
+      noise(g, 128, 128, 700, 0.14);
+    }, [2, 150]);
     // Tahta yürüyüş yolu kumsalda kalır; en batıdaki yol koridoruyla (−347,7) çakışmaz,
     // böylece arabalar tahta yolun üstünden geçmez.
     const bw = new THREE.Mesh(new THREE.BoxGeometry(12, 0.3, 660), new THREE.MeshStandardMaterial({ map: plank, roughness: 0.9 }));
     bw.position.set(-356, 0.1, 0); bw.receiveShadow = true; this.scene.add(bw);
+    // kenar kapama + korkuluk dikmeleri: düz tahta şerit yerine gerçek bir iskele kenarı
+    const trimM = new THREE.MeshStandardMaterial({ color: 0x6b4a2c, roughness: 0.95 });
+    const bwPostM = new THREE.MeshStandardMaterial({ color: 0x7a5230, roughness: 0.95 });
+    for (const sx of [-1, 1]) {
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 660), trimM);
+      trim.position.set(-356 + sx * 6.05, 0.22, 0); trim.receiveShadow = true; this.scene.add(trim);
+      const postG = new THREE.CylinderGeometry(0.07, 0.07, 0.62, 6);
+      for (let z = -324; z <= 324; z += 27) {
+        const p = new THREE.Mesh(postG, bwPostM); p.position.set(-356 + sx * 6.0, 0.55, z); p.castShadow = true; this.scene.add(p);
+      }
+    }
     // iskele
     const pierTex = plank.clone(); pierTex.repeat.set(30, 1); pierTex.needsUpdate = true;
     const pier = new THREE.Mesh(new THREE.BoxGeometry(62, 0.3, 7), new THREE.MeshStandardMaterial({ map: pierTex, roughness: 0.9 }));
@@ -1284,18 +1320,30 @@ export class World {
       tw.position.set(-372, 0, z); this.scene.add(tw);
       this.col.addBox({ minX: -373.6, maxX: -370.4, minZ: z - 1.6, maxZ: z + 1.6, h: 5 });
     }
-    // yatlar
+    // yatlar: V-kaburga hull + süperstrüktür + cam bandı + korkuluk + radar direği
     const hullM = new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.25, metalness: 0.2 });
     const glassM = new THREE.MeshStandardMaterial({ color: 0x0b1620, roughness: 0.05, metalness: 0.9 });
+    const rubM = new THREE.MeshStandardMaterial({ color: 0x23262c, roughness: 0.6 });
+    const deckM = new THREE.MeshStandardMaterial({ color: 0xcbb489, roughness: 0.85 });
+    const railM = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, metalness: 0.9, roughness: 0.25 });
     [[-470, -240, 0.2], [-500, 60, 2.9], [-455, 220, 0.1], [-540, -20, 3.4], [-480, -330, 5.1]].forEach(([x, z, r], i) => {
       const g = new THREE.Group();
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(5, 1.6, 15), hullM);
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(5, 1.3, 15), hullM);
       const bow = new THREE.Mesh(new THREE.ConeGeometry(3.5, 5, 4).rotateX(Math.PI / 2).rotateY(Math.PI / 4), hullM); bow.position.set(0, 0, 9.4); bow.scale.set(0.72, 0.46, 1);
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(4, 1.5, 7), hullM); deck.position.set(0, 1.5, -1);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(4.05, 0.5, 5.5), glassM); win.position.set(0, 1.7, -0.7);
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: new THREE.Color(i % 2 ? 2.4 : 0.4, 0.5, i % 2 ? 0.5 : 2.4), toneMapped: false }));
-      lamp.position.set(0, 3.6, -1);
-      g.add(hull, bow, deck, win, lamp);
+      const keel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.3, 16), hullM); keel.position.y = -0.7;
+      const rub = new THREE.Mesh(new THREE.BoxGeometry(5.14, 0.16, 15.4), rubM); rub.position.y = 0.1;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.16, 12.5), deckM); deck.position.set(0, 0.72, -0.6);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.5, 6), hullM); cab.position.set(0, 1.5, -1.6); cab.castShadow = true;
+      const win = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.55, 5.6), glassM); win.position.set(0, 1.85, -1.4);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.14, 6.4), hullM); roof.position.set(0, 2.3, -1.6);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 1.1, 6), railM); mast.position.set(0, 2.9, -2.6);
+      const mastL = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), new THREE.MeshBasicMaterial({ color: new THREE.Color(i % 2 ? 2.4 : 0.4, 0.5, i % 2 ? 0.5 : 2.4), toneMapped: false })); mastL.position.set(0, 3.5, -2.6);
+      const railG = new THREE.CylinderGeometry(0.02, 0.02, 0.38, 5);
+      for (const sx of [-1, 1]) {
+        for (let zz = -6; zz <= 6.6; zz += 2.2) { const p = new THREE.Mesh(railG, railM); p.position.set(sx * 2.0, 0.95, zz); g.add(p); }
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 13.5), railM); bar.position.set(sx * 2.0, 1.13, 0.2); g.add(bar);
+      }
+      g.add(hull, bow, keel, rub, deck, cab, win, roof, mast, mastL);
       g.position.set(x, 0.2, z); g.rotation.y = r;
       this.scene.add(g); this.boats.push({ g, y: 0.2, ph: i * 1.7 });
     });
@@ -1492,6 +1540,12 @@ export class World {
   update(dt: number, time: number, cam: THREE.Camera, target: THREE.Vector3) {
     this.updateDebris(dt);
     this.applyWet();
+    // Tabela culling: 50 adet ayrı düzleme sahip tabelalar uzaktan gizlenir (0.5 sn'de bir)
+    this.cullT -= dt;
+    if (this.cullT <= 0) {
+      this.cullT = 0.5;
+      for (const s of this.signMeshes) s.visible = Math.hypot(s.position.x - cam.position.x, s.position.z - cam.position.z) < 260;
+    }
     { const su = this.skyMat.uniforms; su.uTime.value += dt; su.uCover.value = 0.38 + 0.6 * this.wet; su.uOver.value = this.wet; }
     if (!this.indoor) { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
     this.sky.position.copy(cam.position);

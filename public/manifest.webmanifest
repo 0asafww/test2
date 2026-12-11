@@ -1,0 +1,16 @@
+{
+  "name": "NEON COAST — Açık Dünya Aksiyon",
+  "short_name": "Neon Coast",
+  "description": "Tarayıcıda çalışan açık dünya aksiyon oyunu: şehir, araçlar, görevler, telefon.",
+  "lang": "tr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#07030f",
+  "theme_color": "#0a0418",
+  "icons": [
+    { "src": "/favicon.png", "sizes": "any", "type": "image/png", "purpose": "any" },
+    { "src": "/apple-touch-icon.png", "sizes": "any", "type": "image/png", "purpose": "any" }
+  ]
+}

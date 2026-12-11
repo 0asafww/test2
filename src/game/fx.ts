@@ -59,6 +59,22 @@ export class Particles {
       this.fi = (this.fi + 1) % this.fire.length;
     }
   }
+  /** Yönlü kıvılcım: namlu ağzı alevi + öne saçılan kor parçacıkları (ataş hissi). */
+  muzzleFlash(x: number, y: number, z: number, dx: number, dy: number, dz: number) {
+    const l = Math.hypot(dx, dy, dz) || 1, ux = dx / l, uy = dy / l, uz = dz / l;
+    // namlu ağzında kısa parlak alev
+    this.spawn(this.fire, this.fi, x + ux * 0.15, y + uy * 0.15, z + uz * 0.15, ux * 2, uy * 2, uz * 2, 0.05, 0.32, 0.05, 0xffd890, 1, 0, 0.9);
+    this.fi = (this.fi + 1) % this.fire.length;
+    // öne saçılan korlar + hafif duman
+    for (let i = 0; i < 4; i++) {
+      const sx = ux + (Math.random() - 0.5) * 0.5, sy = uy + (Math.random() - 0.5) * 0.5, sz = uz + (Math.random() - 0.5) * 0.5;
+      const sl = Math.hypot(sx, sy, sz) || 1;
+      this.spawn(this.fire, this.fi, x, y, z, sx / sl * (7 + Math.random() * 5), sy / sl * 5 + 1, sz / sl * (7 + Math.random() * 5), 0.09 + Math.random() * 0.07, 0.1, 0.02, 0xffc060, 1, 9, 0.4);
+      this.fi = (this.fi + 1) % this.fire.length;
+    }
+    this.spawn(this.smoke, this.si, x + ux * 0.3, y + uy * 0.3, z + uz * 0.3, ux * 1.4, 0.7, uz * 1.4, 0.5, 0.12, 0.4, 0x777777, 0.4, -0.4, 0.9);
+    this.si = (this.si + 1) % this.smoke.length;
+  }
   explosion(x: number, y: number, z: number, scale = 1) {
     for (let i = 0; i < 14; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.random() * 6 * scale, up = Math.random() * 6 + 1;
@@ -91,30 +107,47 @@ export class Particles {
 }
 
 export class Tracers {
-  private items: { m: THREE.Mesh; life: number }[] = [];
+  /** Mermi izi: uçan KISA parlak çizgi (mermi izi). Eskiden namludan hedefe tam boy
+   *  çubuk çiziliyordu — "mermi çubuk" görünümünün nedeni buydu. */
+  private items: { m: THREE.Mesh; life: number; dur: number; from: THREE.Vector3; to: THREE.Vector3; len: number }[] = [];
   private i = 0;
+  private a = new THREE.Vector3(); private b = new THREE.Vector3();
   constructor(scene: THREE.Scene) {
-    const geo = new THREE.BoxGeometry(0.035, 0.035, 1);
-    for (let k = 0; k < 40; k++) {
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.2, 0.9), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const geo = new THREE.BoxGeometry(0.022, 0.022, 1);
+    for (let k = 0; k < 48; k++) {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.8, 1.2), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
       m.visible = false; scene.add(m);
-      this.items.push({ m, life: 0 });
+      this.items.push({ m, life: 0, dur: 0.1, from: new THREE.Vector3(), to: new THREE.Vector3(), len: 1 });
     }
   }
   add(from: THREE.Vector3, to: THREE.Vector3, color?: THREE.Color) {
     const it = this.items[this.i]; this.i = (this.i + 1) % this.items.length;
-    const len = from.distanceTo(to);
-    it.m.position.copy(from).lerp(to, 0.5);
-    it.m.scale.set(1, 1, len);
-    it.m.lookAt(to);
-    (it.m.material as THREE.MeshBasicMaterial).color.copy(color || new THREE.Color(3, 2.2, 0.9));
-    it.m.visible = true; it.life = 0.07;
+    it.from.copy(from); it.to.copy(to);
+    it.len = Math.max(0.5, from.distanceTo(to));
+    it.dur = Math.min(0.28, Math.max(0.06, it.len / 320));   // mermi ~320 m/s hissi
+    it.life = it.dur;
+    (it.m.material as THREE.MeshBasicMaterial).color.copy(color || new THREE.Color(4, 2.8, 1.2));
+    it.m.visible = true;
+    this.place(it, 0);
+  }
+  /** Çizgiyi yol boyunca hareket ettir: kafa konumu k, kuyruk k - streak (max 9 m). */
+  private place(it: { m: THREE.Mesh; from: THREE.Vector3; to: THREE.Vector3; len: number }, k: number) {
+    const tail = Math.max(0, k - Math.min(0.3, 9 / it.len));
+    this.a.copy(it.from).lerp(it.to, k);
+    this.b.copy(it.from).lerp(it.to, tail);
+    it.m.position.copy(this.a).add(this.b).multiplyScalar(0.5);
+    const seg = Math.max(0.3, this.a.distanceTo(this.b));
+    it.m.scale.set(1, 1, seg);
+    it.m.lookAt(this.a);
   }
   update(dt: number) {
     for (const it of this.items) {
       if (!it.m.visible) continue;
       it.life -= dt;
-      if (it.life <= 0) it.m.visible = false;
+      if (it.life <= 0) { it.m.visible = false; continue; }
+      const k = 1 - it.life / it.dur;
+      this.place(it, k);
+      (it.m.material as THREE.MeshBasicMaterial).opacity = Math.min(1, (it.life / it.dur) * 3);
     }
   }
 }

@@ -4,7 +4,7 @@ import type { Car, Ped } from './types';
 import { nearestNode, pickNext } from './vehicles';
 import { groundHeight } from './physics';
 
-export type IncidentKind = 'police' | 'ambulance' | 'taxi' | 'fire';
+export type IncidentKind = 'police' | 'ambulance' | 'taxi' | 'fire' | 'fuel';
 export interface Incident {
   id: number; kind: IncidentKind; label: string; status: 'yolda' | 'olay yerinde' | 'bitti' | 'iptal';
   x: number; z: number; car: Car | null; t: number; stage: number; crew: number[]; fireId?: number;
@@ -32,23 +32,28 @@ export class IncidentManager {
     const g = this.g, pl = at ?? g.player;
     if (g.pl.dead && !at) return 'Şu an arama yapamazsın.';
     if (kind === 'fire') {
-      const f = g.fires.nearest(pl.x, pl.z, 260); if (!f) return 'Yakında bildirilecek bir yangın yok.';
+      const f = g.fires.nearest(pl.x, pl.z, 420); if (!f) return 'Yakında bildirilecek bir yangın yok.';
       if (this.list.some((q) => q.kind === 'fire' && q.fireId === f.id && (q.status === 'yolda' || q.status === 'olay yerinde'))) return 'İtfaiye zaten yolda.';
       f.reported = true; return this.dispatchFire(f.x, f.z, f.id);
+    }
+    if (kind === 'fuel') {
+      // Yol yardımı: benzinliğe gidemeyecek durumdaysan gerekli — bizzat geldiğinde dolar.
+      if (!g.inCar) return 'Yol yardımı için araçta olmalısın.';
+      if ((g.inCar.fuel ?? 1) > 0.95) return 'Depo zaten dolu.';
     }
     if (this.list.some((q) => q.kind === kind && (q.status === 'yolda' || q.status === 'olay yerinde') && Math.hypot(q.x - pl.x, q.z - pl.z) < 40)) return 'Ekip zaten yolda.';
     const spot = g.world.spots.find((s) => s.id === (kind === 'ambulance' ? 'hospital' : 'police'));
     let sx = spot ? spot.x + 12 : pl.x + 120, sz = spot ? spot.z - 3 : pl.z;
-    let type: Car['type'] = kind === 'police' ? 'police' : kind === 'ambulance' ? 'ambulance' : 'taxi';
+    let type: Car['type'] = kind === 'police' ? 'police' : kind === 'ambulance' ? 'ambulance' : kind === 'fuel' ? 'van' : 'taxi';
     let car: Car | null = null;
     if (kind === 'ambulance') car = g.cars.find((c) => c.type === 'ambulance' && c.mode === 'idle' && c.driver === 'none' && !c.dead) ?? null;
     if (kind === 'taxi') { sx = pl.x + (Math.random() < 0.5 ? -1 : 1) * 130; sz = pl.z + 40; }
-    if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : 0xf4f6f8, sx, sz, 0, 'ai', 'dispatch');
-    const inc: Incident = { id: this.nid++, kind, label: kind === 'police' ? 'Polis' : kind === 'ambulance' ? 'Ambulans' : 'Taksi', status: 'yolda', x: pl.x, z: pl.z, car, t: 0, stage: 0, crew: [] };
+    if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : kind === 'fuel' ? 0xe8e8ec : 0xf4f6f8, sx, sz, 0, 'ai', 'dispatch');
+    const inc: Incident = { id: this.nid++, kind, label: kind === 'police' ? 'Polis' : kind === 'ambulance' ? 'Ambulans' : kind === 'fuel' ? 'Yol Yardımı' : 'Taksi', status: 'yolda', x: pl.x, z: pl.z, car, t: 0, stage: 0, crew: [] };
     car.driver = 'ai'; car.mode = 'dispatch'; car.dest = { x: pl.x, z: pl.z };
     const na = nearestNode(car.x), nb = nearestNode(car.z); car.prevA = na; car.prevB = nb; car.nodeA = na; car.nodeB = nb; pickNext(car);
     this.list.push(inc);
-    return kind === 'police' ? 'Polis yönlendirildi.' : kind === 'ambulance' ? 'Ambulans yola çıktı.' : 'Taksi yola çıktı.';
+    return kind === 'police' ? 'Polis yönlendirildi.' : kind === 'ambulance' ? 'Ambulans yola çıktı.' : kind === 'fuel' ? 'Yol yardımı yola çıktı (60 sn içinde benzin: -$60).' : 'Taksi yola çıktı.';
   }
 
   private dispatchFire(x: number, z: number, fireId: number): string {
@@ -153,6 +158,7 @@ export class IncidentManager {
   private arrive(i: Incident, c: Car) {
     const g = this.g;
     if (i.kind === 'taxi') { g.toast('Taksi geldi — bin ve sür (60 sn bekler)'); return; }
+    if (i.kind === 'fuel') { g.toast('Yol yardımı geldi — depo dolduruluyor'); return; }
     const side = (k: number) => ({ x: c.x + Math.cos(c.yaw) * 2.6 * k, z: c.z - Math.sin(c.yaw) * 2.6 * k });
     const kinds = i.kind === 'police' ? (['cop', 'cop'] as const) : (['doc', 'doc'] as const);
     kinds.forEach((k, n) => {
@@ -164,7 +170,7 @@ export class IncidentManager {
     if (i.kind === 'fire') g.toast('İtfaiye olay yerinde — söndürüyor');
     else if (i.kind === 'police') {
       const bodies = this.bodiesNear(i.x, i.z, 60).length;
-      if (g.stars > 0) g.toast('Polis olay yerinde — aranıyorsun!');
+      if (g.stars > 0) g.toast('Polis olay yerinde — aranıyorsun!', 'danger');
       else g.toast(bodies ? `Polis olay yerini inceliyor (${bodies} ceset)` : 'Polis olay yerinde, tutanak tutuyor');
     } else g.toast('Ambulans olay yerinde');
   }
@@ -174,6 +180,19 @@ export class IncidentManager {
     const crew = this.crewOf(i).filter((p) => p.state !== 'dead');
     if (g.inCar === c) { i.status = 'bitti'; c.keep = false; this.clearStretcher(i); for (const p of this.crewOf(i)) g.removePed(p); return; }
     if (i.kind === 'taxi') { if (i.t > 60) this.finish(i, c); return; }
+    if (i.kind === 'fuel') {
+      // Oyuncunun aracı yakındaysa depoyu doldur, ücreti al, git. Uzaktaysa bir süre bekle.
+      const car = g.inCar;
+      if (car && Math.hypot(car.x - c.x, car.z - c.z) < 15 && (car.fuel ?? 1) <= 0.95) {
+        if (g.money < 60) { g.toast('Yol yardımı için $60 gerekli', 'danger'); this.startReturn(i, c); return; }
+        car.fuel = 1; g.spend(60); g.toast('Depo dolduruldu · yol yardımı -$60', 'money');
+        this.startReturn(i, c);
+        return;
+      }
+      i.idle = (i.idle ?? 0) + dt;
+      if (i.idle > 30) this.startReturn(i, c);
+      return;
+    }
     if (!crew.length) { this.finish(i, c); return; }   // ekip öldü: araç gider
     if (i.ret) {
       i.rt = (i.rt ?? 0) + dt;

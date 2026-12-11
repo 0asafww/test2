@@ -4,7 +4,8 @@ import type { Game } from './Game';
 import { STATIONS } from './audio';
 import { clamp } from './physics';
 import { makeHuman } from './models';
-import type { HudState } from './types';
+import type { HudState, ToastKind } from './types';
+import { promptText } from '../ui/format';
 
 export const WEAPONS = [
   { id: 0, name: 'Yumruk', mag: 0, rate: 0.42, dmg: 24, pellets: 1, spread: 0, reload: 0, auto: false, range: 1.9, recoil: 0 },
@@ -26,9 +27,15 @@ export function clock(g: Game) {
   const h = Math.floor(g.hour % 24), m = Math.floor((g.hour % 1) * 60);
   return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
 }
-export function toast(g: Game, text: string) { g.toasts.push({ id: g.nextId++, text, t: 3.2 }); if (g.toasts.length > 4) g.toasts.shift(); emitHud(g, true); }
+export function toast(g: Game, text: string, kind: ToastKind = 'info') { g.toasts.push({ id: g.nextId++, text, kind, t: 3.2 }); if (g.toasts.length > 4) g.toasts.shift(); emitHud(g, true); }
 export function setBanner(g: Game, title: string, sub: string, kind: 'pass' | 'fail' | 'info', t = 4) { g.banner = { title, sub, kind, t }; emitHud(g, true); }
-const EMPTY_PHONE: HudState['phone'] = { open: false, incidents: [], msgs: [], people: [], places: [] };
+const EMPTY_PHONE: HudState['phone'] = { open: false, unread: 0, incidents: [], msgs: [], people: [], places: [] };
+/** Telefon kapalıyken aynı nesne kimliği korunur (rozet değişmedikçe React boşa çizmesin). */
+let closedPhoneCache: { unread: number; p: HudState['phone'] } = { unread: -1, p: EMPTY_PHONE };
+function closedPhone(unread: number): HudState['phone'] {
+  if (unread !== closedPhoneCache.unread) closedPhoneCache = { unread, p: unread === 0 ? EMPTY_PHONE : { ...EMPTY_PHONE, unread } };
+  return closedPhoneCache.p;
+}
 
 export function makeHud(): HudState {
   return {
@@ -37,7 +44,8 @@ export function makeHud(): HudState {
     clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
     prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '', intro: 0,
     shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: EMPTY_PHONE, map: false, gps: null, mini: null,
-    gfx: { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true },
+    touch: false,
+    gfx: { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true, tex: 512 },
   };
 }
 export function emitHud(g: Game, force = false) {
@@ -62,22 +70,26 @@ export function emitHud(g: Game, force = false) {
   h.cine = g.dialog.active && g.dialog.blocking && g.mode === 'playing';
   h.intro = Math.min(1, Math.max(0, g.introT / 1.6));
   h.banner = g.banner ? { title: g.banner.title, sub: g.banner.sub, kind: g.banner.kind } : null;
-  h.toasts = g.toasts.map((t) => ({ id: t.id, text: t.text }));
+  h.toasts = g.toasts.map((t) => ({ id: t.id, text: t.text, kind: t.kind }));
+  h.touch = g.isTouch;
   h.area = g.lastArea; h.areaKey = g.areaKey;
   h.aiming = pl.aiming; h.armed = pl.weapon !== 0 && !c; h.hit = g.hitT > 0; h.hurt = g.hurt; h.speedFx = g.speedFx();
   h.night = g.world.night; h.timer = g.ms.timer > 0 && (g.mActive || !!g.side) ? g.ms.timer : -1;
-  // etkileşim ipucu
+  // etkileşim ipucu: masaüstünde tuş, dokunmatikte yalnız eylem adı (tuşlar ekranda).
+  const touch = g.isTouch;
   let prompt = '';
   if (g.mode === 'playing' && !pl.dead && !h.cine && !g.shop && g.bustedT <= 0) {
     const sp = g.nearSpot();
-    if (c) prompt = sp ? `[F] ${sp.label}` : c.type === 'boat' ? '[F] Tekneden in' : '[F] Araçtan in';
+    if (c) prompt = sp ? promptText(sp.label, 'F', touch) : promptText(c.type === 'boat' ? 'Tekneden in' : 'Araçtan in', 'F', touch);
     else {
       for (const o of g.cars) {
         if (o.dead) continue;
-        if (Math.hypot(o.x - pl.x, o.z - pl.z) - o.halfLen * 0.5 < 4.6) { prompt = o.type === 'boat' ? '[F] Tekneye bin' : o.driver === 'none' ? '[F] Araca bin' : '[F] Aracı çal'; break; }
+        if (Math.hypot(o.x - pl.x, o.z - pl.z) - o.halfLen * 0.5 < 4.6) {
+          prompt = promptText(o.type === 'boat' ? 'Tekneye bin' : o.driver === 'none' ? 'Araca bin' : 'Aracı çal', 'F', touch);
+          break;
+        }
       }
-      if (sp && (!prompt || Math.hypot(sp.x - pl.x, sp.z - pl.z) < 3)) prompt = `[F] ${sp.label}`;
-      if (!prompt) { const lt = g.litterNear(); if (lt) prompt = `[E] Çöp topla (+$${lt.item.value})`; }
+      if (sp && (!prompt || Math.hypot(sp.x - pl.x, sp.z - pl.z) < 3)) prompt = promptText(sp.label, 'F', touch);
     }
   }
   h.prompt = prompt;
@@ -86,14 +98,16 @@ export function emitHud(g: Game, force = false) {
   h.perf = g.perfOn ? g.perfText : '';
   h.mini = g.interior ? g.interior.view() : null;
   h.map = g.mapOpen; h.gps = g.gpsSummary; h.opts = { ...g.opts }; h.vol = { ...g.audio.vol }; h.binds = { ...g.binds };
+  // Okunmamış mesaj sayısı: telefon kapalıyken de hafif hesaplanır (rozet için).
+  const unread = Math.max(0, g.phoneMsgs.length - g.phoneSeen);
   // Telefon kapalıyken rehber/mekan listelerini HESAPLAMA: bu listeler 11 kez/sn
   // tüm NPC'leri ve mekanları geziyordu. Aynı boş nesne kimliği React'in boşa
   // yeniden çizmesini de engeller.
   if (g.phoneOpen) {
-    h.phone = { open: true, incidents: g.incidents ? g.incidents.views() : [], msgs: g.phoneMsgs, people: g.peopleNearby(), places: g.placesNearby() };
+    h.phone = { open: true, unread, incidents: g.incidents ? g.incidents.views() : [], msgs: g.phoneMsgs, people: g.peopleNearby(), places: g.placesNearby() };
     h.bank = { balance: g.bankBalance, value: g.bankValue(), days: g.bankDays() };
-  } else if (h.phone.open) {
-    h.phone = { ...EMPTY_PHONE, msgs: g.phoneMsgs };
+  } else {
+    h.phone = closedPhone(unread);
   }
   const bs = g.ms.boss; h.boss = bs && bs.state !== 'dead' && g.mActive ? { name: 'DIEGO', hp: Math.max(0, bs.hp / bs.maxHp) } : null;
   if (g.mode === 'playing') h.mode = pl.dead ? 'dead' : g.paused ? 'paused' : 'playing';

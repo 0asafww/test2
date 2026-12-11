@@ -5,19 +5,20 @@ import type { Game } from './Game';
 import { readSave } from './save';
 import { emitHud, OUTFITS } from './hudstate';
 import { SAVE_KEY, GFX_KEY } from './Game';
+import { TEX } from './glbmodels';
 
 export type QualityPreset = 'low' | 'medium' | 'high' | 'custom';
-export interface Gfx { preset: QualityPreset; auto: boolean; scale: number; shadows: number; bloom: boolean; msaa: number; dist: number; traffic: number; peds: number }
+export interface Gfx { preset: QualityPreset; auto: boolean; scale: number; shadows: number; bloom: boolean; msaa: number; dist: number; traffic: number; peds: number; tex: number }
 export const GFX_PRESETS: Record<'low' | 'medium' | 'high', Omit<Gfx, 'preset' | 'auto'>> = {
-  low: { scale: 0.62, shadows: 0, bloom: false, msaa: 0, dist: 520, traffic: 9, peds: 14 },
-  medium: { scale: 0.85, shadows: 1, bloom: true, msaa: 0, dist: 800, traffic: 18, peds: 28 },
-  high: { scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42 },
+  low: { scale: 0.62, shadows: 0, bloom: false, msaa: 0, dist: 520, traffic: 9, peds: 14, tex: 256 },
+  medium: { scale: 0.85, shadows: 1, bloom: true, msaa: 0, dist: 800, traffic: 18, peds: 28, tex: 512 },
+  high: { scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, tex: 1024 },
 };
 
 export function loadGfx(g: Game) {
   try {
     const raw = localStorage.getItem(GFX_KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { g.gfx = { ...g.gfx, ...s }; g.baseScale = g.gfx.scale; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
+    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { g.gfx = { tex: 512, ...g.gfx, ...s }; g.baseScale = g.gfx.scale; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
     g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length);
   } catch { /* */ }
   // ilk açılış: donanım tahmini
@@ -68,10 +69,14 @@ export function applyGfx(g: Game) {
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
   // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·1.12) sis bitiminden önce kalmalı.
   // Aksi halde adaptif kalite viewK'yı düşürdüğünde binalar sisin dışında aniden kaybolur.
-  { const far = Math.max(300, gf.dist * 0.92) * g.viewK; g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * 0.85); }
+  // TAVAN (640 m): yüksek preset'te dist 1100 iken bölge kesimi de 1100+ oluyordu — kamera
+  // dönerken yarım şehir birden frustum'a girip kareyi kilitliyordu (dönüş takılması).
+  { const far = Math.min(640, Math.max(300, gf.dist * 0.92)) * g.viewK; g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * 1.05); }
+  // Doku kalitesi bütçesi: yeni değer bir SONRAKİ açılışta uygulanır (dokular yüklemede küçültülür)
+  TEX.max = gf.tex;
   const cf = Math.max(gf.dist * 1.15, 700);
   if (g.camera.far !== cf) { g.camera.far = cf; g.camera.updateProjectionMatrix(); }
-  g.hud.gfx = { preset: gf.preset, auto: gf.auto, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom };
+  g.hud.gfx = { preset: gf.preset, auto: gf.auto, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom, tex: gf.tex };
 }
 export function perfTick(g: Game, dt: number) {
   g.ftAcc += dt; g.ftN++; g.adaptT += dt;

@@ -1,8 +1,19 @@
 // Polis takibi: helikopter (arama ışığı) + yol barikatı.
 // Görsel ve hafif: helikopter tek grup (birkaç düzine kutu/şekil), barikat 2 polis aracı + bariyer + koniler.
+// PERFORMANS: arama lambası eskiyle birlikte GERÇEK SpotLight idi. Sahnedeki ışık sayısı her
+// malzemenin shader'ına işler: tek spot, şehirdeki tüm piksel başına maliyet olarak karşılık
+// çıkıyor ve helikopter sahneye gelince oyun kilitleniyordu. Lamba artık tamamen sahte
+// (koni + zemin havuzu) — görüntü aynı, GPU maliyeti sıfır.
 import * as THREE from 'three';
 import type { Game } from './Game';
 import { P, roadC, clamp, damp, groundHeight, angleDiff } from './physics';
+
+// Kare başına yeniden kullanılan tamponlar (her karede new Vector3 → GC takılması)
+const _desired = new THREE.Vector3();
+const _lamp = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const NAV_RED = new THREE.Color(0.9, 0.11, 0.11), NAV_RED_DIM = new THREE.Color(0.25, 0.03, 0.03);
+const NAV_GREEN = new THREE.Color(0.15, 0.9, 0.3), NAV_GREEN_DIM = new THREE.Color(0.04, 0.25, 0.08);
 
 function extrudeBody(pts: [number, number][], width: number) {
   const s = new THREE.Shape();
@@ -36,7 +47,6 @@ export class Pursuit {
   private beacon: THREE.MeshBasicMaterial | null = null;
   private navs: THREE.MeshBasicMaterial[] = [];
   private cone: THREE.Mesh | null = null;
-  private spot: THREE.SpotLight | null = null;
   private pool: THREE.Mesh | null = null;
   private orbit = Math.random() * Math.PI * 2;
   private vel = new THREE.Vector3();
@@ -155,11 +165,6 @@ export class Pursuit {
     const cone = new THREE.Mesh(coneGeo, coneMat);
     cone.renderOrder = 6; cone.visible = false; this.g.scene.add(cone);
     this.cone = cone;
-    // Gerçek ışık: sahne ışığı (gölge yok — performans)
-    const spot = new THREE.SpotLight(0xfff3d2, 0, 120, 0.3, 0.55, 1.1);
-    spot.target.position.set(0, 0, 0);
-    this.g.scene.add(spot); this.g.scene.add(spot.target);
-    this.spot = spot;
     // Zemindeki ışık havuzu
     const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xfff0c8, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, toneMapped: false }));
@@ -217,7 +222,7 @@ export class Pursuit {
       const px = onX ? cx : cx - s * 3, pz = onX ? cz - s * 3 : cz;
       g.spawnPed('cop', px, pz, { keep: true, yaw: Math.atan2(pl.x - px, pl.z - pz) });
     }
-    g.toast('Yol barikatı! Yolu kapatıyorlar');
+    g.toast('Yol barikatı! Yolu kapatıyorlar', 'danger');
     this.blockCool = 25;
   }
 
@@ -235,7 +240,7 @@ export class Pursuit {
       this.heliDead = true;
       this.heliExplodeT = 0;
       if (byPlayer) this.g.addWanted(0);
-      this.g.toast('Helikopter düşürüldü!');
+      this.g.toast('Helikopter düşürüldü!', 'danger');
     }
   }
   update(dt: number) {
@@ -256,7 +261,6 @@ export class Pursuit {
         g.fx.fireBall(h.position.x, h.position.y, h.position.z, 0, 0, 0, 6, 0.6, 0xff4010, 1);
         g.scene.remove(h); this.heli = null;
         if (this.cone) { this.cone.visible = false; }
-        if (this.spot) this.spot.intensity = 0;
         if (this.pool) this.pool.visible = false;
         this.heliDead = false; this.heliHp = 600;
       }
@@ -288,7 +292,7 @@ export class Pursuit {
       const ty = groundHeight(cx, cz) + (g.inCar ? 30 : 26) + wanted * 1.2 + Math.sin(g.time * 0.5) * 1.2;
       // --- gerçek atalet: istenen hıza yumuşak yaklaş, hızı sınırla (bank/pitch buradan gelir)
       const dx = tx - h.position.x, dy = ty - h.position.y, dz = tz - h.position.z;
-      const maxV = 30, desired = new THREE.Vector3(dx, dy, dz).multiplyScalar(0.55);
+      const maxV = 30, desired = _desired.set(dx, dy, dz).multiplyScalar(0.55);
       if (desired.length() > maxV) desired.setLength(maxV);
       this.vel.x = damp(this.vel.x, desired.x, 2.2, dt);
       this.vel.y = damp(this.vel.y, desired.y, 2.6, dt);
@@ -313,8 +317,8 @@ export class Pursuit {
       if (this.beacon) this.beacon.color.setScalar(Math.sin(g.time * 9) > 0.55 ? 1 : 0.03);
       // seyir fenerleri: sabit kırmızı/yeşil, kuyrukta tek flaş
       const strobeOn = (g.time % 1.4) < 0.08;
-      if (this.navs[0]) this.navs[0].color.setScalar(g.world.night > 0.1 ? 0.9 : 0.25), this.navs[0].color.multiply(new THREE.Color(1, 0.12, 0.12));
-      if (this.navs[1]) this.navs[1].color.setScalar(g.world.night > 0.1 ? 0.9 : 0.25), this.navs[1].color.multiply(new THREE.Color(0.15, 1, 0.3));
+      if (this.navs[0]) this.navs[0].color.copy(g.world.night > 0.1 ? NAV_RED : NAV_RED_DIM);
+      if (this.navs[1]) this.navs[1].color.copy(g.world.night > 0.1 ? NAV_GREEN : NAV_GREEN_DIM);
       if (this.navs[2]) this.navs[2].color.setScalar(strobeOn ? 1 : 0.04);
       // --- arama ışığı: oyuncuyu (kayıpsa son bilinen noktayı) yumuşak takip eder
       const lead = visible ? 0.35 : 0;
@@ -325,25 +329,18 @@ export class Pursuit {
       this.aim.x = damp(this.aim.x, ax, visible ? 6 : 1.6, dt);
       this.aim.z = damp(this.aim.z, az, visible ? 6 : 1.6, dt);
       this.aim.y = damp(this.aim.y, ay, 5, dt);
-      const lampLocal = new THREE.Vector3(0, -0.2, 1.95);
-      const lampWorld = h.localToWorld(lampLocal.clone());
-      const dir = this.aim.clone().sub(lampWorld);
+      const lampLocal = _lamp.set(0, -0.2, 1.95);
+      h.localToWorld(lampLocal);
+      const dir = _dir.copy(this.aim).sub(lampLocal);
       const len = Math.max(4, dir.length());
       if (this.cone) {
         const c = this.cone;
         c.visible = true;
-        c.position.copy(lampWorld);
+        c.position.copy(lampLocal);
         c.scale.set(len * 0.19, len, len * 0.19);
         c.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), dir.normalize());
         const m = c.material as THREE.MeshBasicMaterial;
         m.opacity = (0.05 + 0.1 * g.world.night) * (visible ? 1 : 0.75);
-      }
-      if (this.spot) {
-        this.spot.position.set(lampWorld.x, lampWorld.y, lampWorld.z);
-        this.spot.target.position.set(this.aim.x, this.aim.y, this.aim.z);
-        this.spot.intensity = (visible ? 420 : 260) * (0.35 + 0.65 * g.world.night) * clamp(1 - len / 140, 0.25, 1);
-        this.spot.angle = 0.3;
-        this.spot.target.updateMatrixWorld();
       }
       if (this.pool) {
         this.pool.visible = true;
@@ -362,7 +359,6 @@ export class Pursuit {
       if (this.rotor) this.rotor.rotation.y += dt * 30;
       if (this.tailRotor) this.tailRotor.rotation.x += dt * 34;
       if (this.cone) this.cone.visible = false;
-      if (this.spot) this.spot.intensity = 0;
       if (this.pool) this.pool.visible = false;
       if (h.position.y > pl.y + 95) h.visible = false;
     }
@@ -379,6 +375,5 @@ export class Pursuit {
     const g = this.g.scene;
     if (this.cone) { g.remove(this.cone); this.cone = null; }
     if (this.pool) { g.remove(this.pool); this.pool = null; }
-    if (this.spot) { g.remove(this.spot); g.remove(this.spot.target); this.spot.dispose(); this.spot = null; }
   }
 }

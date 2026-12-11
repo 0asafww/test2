@@ -209,3 +209,252 @@ Aynı nokta (merkez kaldırım), `renderer.info.render` son kare; iki koşunun a
 - **Gölge:** harita her 3. karede bir güncelleniyor (önce 2). 40 m'den uzak pedler ve 70 m'den uzak araçlar gölge atmıyor; ped eşiği tek yerde (`peds.ts`), araç eşiği `Game.updateSpawns` içinde 4 Hz'de bir kontrol ediliyor (değer değişmedikçe ağaç gezilmiyor).
 - **Ölçüm:** `qa/perf.cjs` artık `skin` (model/parça/birleşen/başarısız sayıları) ve `ped.skinnedInModel` alanlarını yazıyor; `qa/shots/ped.png` (yakın çekim) ve `qa/shots/ped_full.png` (tam boy) görüntülerini üretiyor. Ölçümler `qa/latest.json`'a, görüntüler `qa/shots/`'a CI tarafından commit'lenir.
 - **Dürüstlük:** birleştirme sonrası karakterin görünüşü yalnız ekran görüntüsüyle doğrulanabilir; ölçüm CI'da SwiftShader'da yapılır, gerçek i5/8 GB FPS'i hâlâ ölçülmedi.
+
+
+## Arayüz / UX turu (haritaya dokunmadan)
+
+Kapsam: HUD, dokunmatik kontroller, telefon, menüler, ayarlar, ikonlar, açılış perdesi, belge/meta.
+Harita, minimap çizimi, rota/waypoint mantığı ve `MapView` DEĞİŞMEDİ.
+
+### Yapıldı
+- **Ortak arayüz temeli:** `src/ui/icons.tsx` (tek çizgi SVG ikon seti, emoji yerine),
+  `src/ui/kit.tsx` (Panel / Action / Row / ToggleRow / Chip / Meter / Slider / Tabs / ConfirmRow),
+  `src/ui/format.ts` (tek para/mesafe/süre biçimi, tuş adı, ipucu metni), `src/ui/GfxPanel.tsx`.
+  `src/index.css`: `@theme` renk/font belirteçleri, `prefers-reduced-motion` desteği, animasyonlar.
+- **Mobil HUD:** `App.tsx`teki `scale(0.58)` + `width:172.4%` hilesi kaldırıldı. HUD artık gerçek
+  yazı boyutlarıyla çiziliyor, tüm köşelerde `env(safe-area-inset-*)` payı var (çentik / ev çubuğu).
+  Dokunmatikte mini harita 216 px (ayarla 0.7–1.4×) sol **orta** banda taşınır (düğmeler ve alt-orta
+  hedef şeridi ile çakışmasın), araçta kompakt hız göstergesi üst-orta.
+- **Tuş ipuçları cihaza göre:** `hudstate.ts` prompt'ları masaüstünde `[F] …`, dokunmatikte yalnız
+  eylem adı. HUD'daki `[Q] / [N] / [P] / [C]` etiketleri ve mini oyun kartındaki `[Esc]` ipucu
+  yalnız masaüstünde. Pause ekranındaki kontroller dokunmatikte jest listesi gösteriyor.
+- **Bildirimler:** `toast(text, kind)` tür kazandı (`info / money / danger / mission`); HUD türüne göre
+  renk + ikon çiziyor. Para, yakıt, dükkân, banka, berber, polis olayları bu türleri kullanıyor.
+- **HUD çakışması:** görev/hedef/bildirimler sol üstte tek kolonda (dokunmatikte hedef şeridi buraya
+  alındı), dokunmatikte hız göstergesi sol altta, altyazı 132/140 px, desktop hedef şeridi alt-orta.
+  `data-hud="…"` işaretleri eklendi; `qa/mobile.cjs` bunların kesişimini ölçüyor.
+- **Açılış:** tek çubuk, tek yön (modeller %0–70, grafik %70–100), aşama etiketi, ipucu satırı,
+  lisans satırı; hazırlık bitene kadar menü açılmıyor (yarım hazır menü yok).
+- **Oyun içi hata:** WebGL bağlam kaybında donmuş ekran yerine bilgi şeridi; 9 sn içinde toparlanmazsa
+  "YENİDEN YÜKLE". Açılış hatası ekranı da ikonlu.
+- **Dokunmatik butonlar:** `touch.ts` ikonlu butonlar (ikon + kısa etiket), basma geri bildirimi,
+  `aria-label`, ayarlardan **buton boyutu / şeffaflığı / sol el düzeni**; araçta eylem butonu "İN" olup
+  ikonu kapıya dönüyor; güvenli alan payı; `?touch=1` / `?touch=0` sınama kancası.
+- **Telefon:** emoji yerine ikonlar, mesaj rozeti (`phoneSeen` + `markPhoneRead`), mesaja cevap yazma
+  (kısa otomatik yanıt), uygulamalarda "Ana ekran" geri düğmesi, çentikten aşağı sürükleyerek kapatma,
+  alt çubuk tek dokunuşta kapatıyor, bankada yatırma/çekme iki adım onaylı, ölü `map` uygulama dalı
+  kaldırıldı (harita düğmesi tam ekran haritayı açıyor).
+- **Ayarlar:** grafik paneli tek kaynak (`GfxPanel`) — duraklatma ile aynı aralıklar (ölçek 0.5–1.25,
+  gölge 0–3); çelişen "otomatik ölçek" düğmesi ve metni kaldırıldı. Kayıt slotlarında **üzerine yazma,
+  yükleme ve silme iki adım onaylı**; `Game.deleteSlot(i)` eklendi. Arayüz ölçüleri (mini harita, buton
+  boyutu/şeffaflığı, sol el) ayarlara girdi; `Game.opts` alanları `saveOpts` ile kalıcı.
+- **Menü:** "ÇIKIŞ" satırı (web'de hiçbir şey yapmıyordu) kaldırıldı; menü satırlarında ikon;
+  sürüm `ui/format.ts`ten (v0.5); dokunmatikte seçim ipucu.
+- **Belge/meta:** `index.html` tema rengi, apple-mobile-web-app etiketleri, açıklama, manifest bağlantısı,
+  `noscript`; `public/manifest.webmanifest`; ikon üretildi (`public/favicon.png`, `apple-touch-icon.png`).
+- **Sınama:** `src/ui/__tests__/format.test.ts` (para/mesafe/ipucu biçimi);
+  `qa/mobile.cjs` — dokunmatik emülasyonu (390×844 ve 844×390) ile menü/HUD/telefon görüntüleri,
+  HUD kutu çakışmaları ve ekran dışına taşanlar `qa/mobile.json`a yazılır; `qa.yml` bu adımı çalıştırır.
+- **İlk oyun kartı:** `Hud.Tutorial` dokunmatik/masaüstü metniyle bir kez gösterilir, "ANLADIM"
+  `localStorage` bayrağını yazar.
+- **Erişilebilirlik:** `:focus-visible` odak halkası, `prefers-reduced-motion` ile animasyonlar kapalı,
+  ikon-only butonlarda `aria-label`, panellerde `role="dialog"`; `?touch=1` / `?touch=0` sınama kancası.
+
+### Doğrulama
+- `vite build` (FreeMilk önizleme yayını) **geçti**: önizleme yayında.
+- `tsc --noEmit` ve `vitest` yalnız CI'da koşar; bu turda burada çalıştırılmadı.
+- Mobil görünüm bu ortamda GÖRSEL doğrulanmadı: `qa/mobile.cjs` çıktısı (çakışma listesi + görüntüler)
+  ilk QA koşusunda okunmalı. Gerçek iPhone'da çentik/ev çubuğu payı ve buton boyutu gözle kontrol edilmeli.
+
+### Bilinçli olarak yapılmayanlar
+- Harita çizimi, rota/waypoint, `MapView` düzeni (istek: haritaya dokunma).
+- İç mekân/araç/ses/içerik sistemleri; yalnız arayüz katmanı değişti.
+
+## Tur: performans + hayalet araba + motosiklet (fizik/ses/model) + yakıt
+### Helikopter kasma (düzeltildi)
+- Kök neden: arama lambası GERÇEK `SpotLight` idi. Sahnedeki ışık sayısı her MeshStandardMaterial
+  shader'ına işler: ışık sahnede kaldığı sürece şehirdeki TÜM pikseller lambayı değerlendiriyordu
+  (ışık intensity 0 iken bile). Helikopter sahneye gelince GPU tavanına çıkıyordu.
+- Düzeltme: SpotLight tamamen kaldırıldı (pursuit.ts). Işık görüntüsü zaten sahte katmanlarla
+  veriliyordu (koni + zemin havuzu + far lensi) — görsel aynı, ek ışık maliyeti sıfır.
+- Ayrıca helikopter döngüsündeki kare başı `new Vector3/Color` tahsisleri sabit tamponlara
+  taşındı (GC takılması).
+### Hayalet arabalar (yalnız tekerleri görünen gövdeler — düzeltildi)
+- Kök neden: `mergeCarBody` gövde birleştirme önbelleği (dosya başına) İLK arabanın KENDİNE AİT
+  boya/far materyalini de saklıyordu. İlk araç silinince `removeCar` o materyalleri serbest
+  bırakıyor; sonraki aynı dosyadan araç, serbest bırakılmış materyalle birleştirilmiş gövdeyi
+  yeniden ekliyordu → gövdesi kaybolan/çift çizilen arabalar.
+- Düzeltme (`glbmodels.ts`): önbellek artık yalnız geometri + ORİJİNAL (paylaşılan) materyal
+  adını tutar (`planCarBody`). Her araç birleştirilmiş gövdeye KENDİ boya/far materyalini atar;
+  hasar/onarım boyası da çalışmaya devam eder. Boya metalness'i birleştirme sırasında kısılmasın
+  diye materyal değişimi birleştirilmiş gövdeler eklenmeden önce koşuyor.
+### Motosiklet (gerçek sürüş hissi + ses + 2 model)
+- Fizik (`vehicles.ts`, moto dalı): viraj yatışı gerçek formülle — yatış = atan(yanal ivme / g)
+  (Wikipedia, Bicycle and motorcycle dynamics: θ = atan(v²/gR)). Yanal tutuş sınırı μ ≈ 1.1 g;
+  aşılırsa understeer: motosiklet düzelmeye çalışır ve viraj dışına savrulur (skid). Hız arttıkça
+  gidon açısı küçülür (0.9/(1+0.115·v)), düşük hızda denge yavaş. Ön fren ağırlıklı fren (%36 daha
+  güçlü) ama sert fren + direksiyon = ön kayma; el freni zayıf (arka teker); motor freni güçlü
+  (gaza basmayınca çabuk yavaşlar). Game.ts görsel döngüsü ve sürücü pozu artık bu GERÇEK yatışı
+  kullanıyor (eski değer viraja TERS yatırmaktaydı).
+- Ses (`sound.ts`): motosiklet motoru için sentez katmanı (yüksek devirli saw + yarım perde kare +
+  egzoz bant-gürültüsü; vites aralığı dar, devir hızlı dolar). `setEngine(..., kind)` ile araba
+  kayıt döngüsünden ayrıldı; yakındaki trafikteki motosikletler tiz çalıyor (`setTraffic` moto).
+- Modeller (`models.ts`): GLB motosikletin yanına 2 prosedürel varyant — cruiser (uzun dingil,
+  alçak sele, geniş arka lastik, yan çantalar, yuvarlak far) ve enduro (yüksek ön çamurluk,
+  rüzgar camı, arka plaka, uzun çatal). Motosiklet doğması %40 GLB, kalanı varyant 2/3.
+### Yakıt sistemi (eksikler tamamlandı)
+- Mevcut sistem doğrulandı: tek benzinlik (GAS), pompa etkileşimi `startRefuel` ($30), HUD'da
+  depo göstergesi, yakıt bitince gaz kesiliyor. Eksik olanlar tamamlandı:
+  - %20'de erken uyarı ("Depo %20 — benzinliğe yol ver").
+  - **Yol yardımı (telefon 186 / Taksi uygulamasında "Benzin getir")**: benzinliğe gidemeyecek
+    durumdaysan van gelir, aracın yanında depoyu doldurur, -$60. `incidents.ts`e 'fuel' olay türü
+    eklendi (çağr → dispatch van → olay yerinde doldurma → dönüş).
+
+### Doğrulama
+- `vite build` (FreeMilk önizleme yayını) bu tur sonunda çalıştırıldı.
+- `tsc --noEmit` ve `vitest` yalnız CI'da koşar; helikopter/hayalet arabalar düzeltmelerinin
+  görsel doğrulaması gerçek cihazda/önizlemede gözle yapılmalı (3 yıldıza çık, trafikte kal).
+### Bilinçli olarak yapılmayanlar
+- İkinci/üçüncü benzinlik binası EKLENMEDİ: bloklar dolu (bina çarpışma kutuları), konumun
+  boş olduğunu koddan doğrulamak mümkün değil; yol yardımı bunu işlevsel olarak kapatıyor.
+- Harita/minimap/rota dosyalarına dokunulmadı (önceki istek).
+
+## Tur: AI/savaş düzeltmeleri + itfaiye + benzinlik ağı + sahil
+### Savaş yapay zekâsı (polis/çete)
+- **Araçtan mermi/görüş geçmesi düzeltildi:** `col` sistemi araçları içermediği için polis ve
+  çete araçların İÇİNDEN ateş edip görebiliyordu. `carBlocked()` (peds.ts, rayCar ışını) ile
+  LOS artık araçları da sayar; oyuncunun kendi aracı hariç (o zaman ateş araca gider).
+- **Sabit kal + sık / eğil + sık:** eskiden saldırıdaki her NPC ya koşuyor ya da yana
+  strafe yapıyordu. Artık tercih mesafesinde ve görüşündeyse DURUR, ateş eder; 1.6–3.6 sn
+  döngüyle %38 olasılıkla EĞİLip ateş eder (crouch ölçeği). Mesafe açılınca koşar,
+  yaklaşırsa geri çekilir.
+- **Arabın arkasından sıkma:** siper arama artık duvardan sonra ARAÇ siperi de tarar
+  (oyuncuya göre arka tarafı örten araç, `carBlocked` doğrulamasıyla). Polislerde siper rolü
+  olasılığı arttı (rol seçimi [1,1,0,2]).
+- **Çete AI:** yaralanınca yalnızsa pes eder (yanında çete varsa savaşmaya devam), rol dağılımı
+  dengelendi; çeteler/saycommand zaten grup alarmı + yandan dolanma kullanıyor.
+### İtfaiye gelmiyor (düzeltildi)
+- Kök neden: `updateSpawns` oyuncudan 330 m+ uzaktaki araçları siliyordu; itfaiye istasyonu
+  uzaktaysa araç DOĞDUĞU GİBİ siliniyor, olay sessizce 'iptal' oluyordu. `mode === 'dispatch'`
+  araçlar artık despawn edilmez (olay bitince release 'traffic' yapar, normal kural döner).
+- Yangın çağrısı menzili 260 → 420 m.
+### Arabalar çok hızlıydı
+- Trafik hedef hızı 13/10 → 9.5/8 m/s (34/29 km/s şehir içi), kaçan araç 36 → 26, kovalamaca
+  30+3★ → 25+2★, trafik doğuş hızı 5–10 → 3.5–6.5.
+### Dönüşte takılma (kamera açısı değişince)
+- Yüksek preset'te bölge kesimi gfx.dist'i (1100) izliyordu: kamera dönerken yarım şehir
+  frustum'a aynı anda giriyordu. Bölge görünürlük yarıçapı 640 m'ye tavanlandı; sis de buna
+  göre kapanıyor. Uzak gökdelen silueti (fog:false) etkilenmez.
+### Tahta yol + tekneler
+- Tahta yol dokusu: şeritler yol boyunca, ek yerleri rastgele kaydırmalı; kenara kaplama
+  şeridi + 27 m aralıklı korkuluk dikmeleri.
+- Yatlar (süs) ve sürülebilir tekne: V-kaburga omurga, su hattı şeridi, güverte korkuluğu,
+  direksiyon çarkı, dıştan takma motor (kaporta + şaft + pervane), süperstrüktür + cam bandı
+  + radar direği.
+### Sahil tezgâhları SİLİNDİ
+- Mısır arabası, pamuk şeker arabası, hediyelik tezgâh ve 4 satıcı NPC kaldırıldı (kullanıcı
+  isteği: kare kutu yapılar + para öğeleri).
+### Bisikletli/scooterlı NPC (tahta yol)
+- İçinden geçme düzeltildi: oyuncu sürücü gövdesinden itilir; önü kesilince yavaşlar, DURUR,
+  bisiklette ZİL (çift çınlama, sentez), scooterda KORNA çalar; 4.5 sn tıkanmada yön değiştirir.
+  Araç yolu da kesince durur.
+### Benzinlik ağı
+- `gasstation.ts` çoklu kuruluma açıldı: sabit doğu istasyonu + adaylardan (bina çarpışma ve
+  yol koridoru testiyle) en fazla 2 tane daha (toplam 3'e kadar). Her istasyonun kendi
+  'fuel' etkileşim noktası var; dolum kıvılcımı en yakın istasyonda.
+
+### Doğrulama
+- `vite build` geçti (önizleme yayında). `tsc`/`vitest` CI'da koşar; savaş davranışı ve
+  benzinlik yerleşimi gözle doğrulanmalı (3 yıldız, araçların yanında savaş, sahil şeridi).
+### Bilinçli olarak yapılmayanlar
+- Araba patlaması yalnız dengeleme (yarıçap 11→9.5, hasar 170→120) — çarpışma fiziği modeli
+  değiştirilmedi; buna dair belirgin bir hata raporu yok.
+
+## Tur: tezgâhlar geri + alışveriş NPC + çöp kutuları silindi + yürüyüş animasyonu + hayvan AI + koni culling
+### Tezgâhlar geri geldi (daha iyi)
+- Mısır/pamuk şeker/hediyelik tezgâh yeniden kuruldu; her birine alt raf, mal kutusu ve tahta
+  yola bakan FİYAT PANOSU eklendi; her tezgâhın arkasında satıcı var (arada el sallar).
+- **Alışveriş NPC'si:** tahta yolda yürüyen NPC arada bir tezgâha sapar, durur, öne uzanıp
+  alır (satın alma pozu + ses), sonra yürümeye döner. Uzaktaki tezgâha koşmaz (130 m sınırı).
+### Para veren "süpriz kutular" SİLİNDİ
+- `litter.ts` (kaldırımdaki toplanabilir teneke/kâğıt/poşet, E ile $2–14) tamamen kaldırıldı;
+  Game'den tüm bağlantıları söküldü. (Yerdeki dekoratif Kenney yemek kalıntıları parasız
+  dekor olarak kaldı; gizli paketler toplama özelliği olarak duruyor.)
+### Karakter animasyonu (web araştırmasına göre)
+- Kaynak: Wikipedia "Gait (human)" — pelvis dönüşü/yatışı, duruş fazında diz bükülmesi,
+  topuk vuruşu → parmak itmesi, karşıt kol sallanması, koşuda havada kalma.
+- **Prosedürel insan yeniden kuruldu:** tek parça bacak yerine kalça → DİZ → ayak bileği,
+  omuz → DİRSEK → el. `gaitHuman()` ortak yürüyüş/koşu fonksiyonu: kalça salınımı, salınımda
+  diz bükülmesi + duruşta 15° bükülme, bilek topuk/parmak yuvarlanması, karşıt kol + dirsek
+  (koşuda 90° pompa), COM dikey salınımı + pelvis yanal kayması, koşuda öne eğim ve havada
+  kalma hoplaması. peds.ts, Game.animatePlayer (GLB yokken) ve tahta yol yürüyenleri kullanıyor.
+- **GLB (Quaternius) iskelet yürüyüşüne** duruş-fazı diz bükülmesi + parmak itmesi eklendi.
+### Sokak hayvanları
+- **Sevme animasyonu:** E ile sev → oyuncu çömelip sıvazlar (prosedürel modelde tam el animasyonu),
+  hayvanın üstünde pembe kalp parçacıkları yükselir, hayvan havlar/miyavlar.
+- **Besleme:** arkadaş hayvana $5 mama → mama KABI yere konur, hayvan başını eğer
+  (gövde öne eğilir) ve çıtırdayarak yer, bitince kalp + kalkar.
+- Görünürlük artık kamera konisi + mesafeyle (kamera arkasındaki hayvan çizilmez).
+### Performans: akıllı görünürlük (culling)
+- Pedler, araçlar ve hayvanlar artık mesafe + **kamera frustum konisi** testiyle görünür
+  (yakın her zaman görünür; uzakta yalnız görüş yönündekiler). Eskiden 150/320 m çemberin
+  TAMAMI (kamera arkasındakiler dahil) çiziliyordu; dönüşte entity sayısı yarıya düşüyor.
+
+### Doğrulama
+- `vite build` geçti (önizleme yayında). Yürüyüş/hayvan animasyonları ve tezgâh etkileşimi
+  gözle doğrulanmalı; `tsc`/`vitest` CI'da koşar.
+
+## Tur: gerçek cihaz performansı (1261 çizim) + doku kalitesi + mobil HUD + ses
+### Kök neden: ~570 çizim çağrısı yol ağından
+- Yollar hücre başına ayrı gruptu: 81 hücre × ~7 materyal ≈ 570 çizim. iOS'ta çağrı başına CPU
+  maliyeti yüksek; 20 FPS'in ana nedeni buydu. TÜM şehrin yolları materyal başına TEK mesh'te
+  birleştirildi (~8 çizim, culling kapalı — yol üçgen sayısı düşük, GPU'ya nazaran CPU kazanımı).
+- Diğer kazançlar: etkileşim spot halkaları 95 m ötesinde gizli; ~50 tabela 260 m ötesinde gizli
+  (0.5 sn'de bir cull); NPC şapka/gözlük/çanta 50 m ötesinde gizli (ped başına ~3 çağrı); ped ve
+  araç görünürlük mesafesi gfx.dist'e bağlandı (düşük: ped 126 m / araç 258 m); plaj
+  güneşlenenler/yüzücüler dokunmatikte yarıya indirildi.
+### Doku kalitesi sistemi (PUBG/Valorant/GTA tarzı)
+- `gfx.tex` ayarı: 256 / 512 / 1024. Grafik panelinde Düşük/Orta/Yüksek seçimi; ön ayarlarla
+  gelir (düşük 256, orta 512, yüksek 1024). Model dokuları yüklemede bu bütçeye küçültülür
+  (GPU belleği 4-16×). Yeni değer oyunu yeniden açınca uygulanır (panelde belirtiliyor).
+### Mobil HUD (dikey mod)
+- Minimap ekran ortasından alındı: sağ üste silah panelinin altına; dikeyde dokunmatik üst buton
+  sütununun soluna (çakışma yok).
+- Dikey buton kümesi 3×3 ızgaraya oturtuldu (sütun/satır aralığı 104 px > 86 px buton) —
+  eskiden rastgele yığılıp üst üste biniyordu.
+### Ses motoru
+- Yeni katmanlar: **solunum** (koşarken kondisyon azaldıkça iç/ver nefes gürültüsü, hızlanan
+  tempo) ve **kalp atışı** (can < 35'te hızlanan çift vuruş). İkisi de prosedürel, sürekli
+  katman; updateAmbient içinde besleniyor, mute/stopAll'a bağlı.
+- Gövde sesleri ayrıca kategori tavanı/priority sistemine dahil (mevcut akıllı mikser).
+
+### Doğrulama
+- `vite build` geçti. Gerçek iPhone'da F3/5 dokunuş raporuyla çizim sayısı ve FPS karşılaştırılmalı
+  (önce: 1261 çizim / 20 FPS; hedef: ~450-600 çizim).
+
+## Tur: silah mekaniği yeniden yazım (namlu/mermi zinciri)
+### Bulunan kök hatalar
+- **Silah elde değil gibi:** GLB modelde silah pivotsu sabit 66° aşağı eğikti (Rq(1.15)) → silah
+  havada süzülüp yere bakıyordu. Artık "kolçak" duruşu (hafif eğik, 0.3); nişanda kamera açısı.
+- **Mermi kafadan çıkıyordu:** namlu noktası y+1.4 (boyun hizası) + mermi ışını tamamen
+  kamera/kafadan başlıyordu. Namlu noktası EL hizasına (y+1.12, öne 0.62) taşındı; mermi zinciri
+  yeniden yazıldı: nişangâh hedefi kamera ışınıyla bulunur → MERMİ NAMLUDAN çıkar →
+  namlu→hedef doğrultusunda ikinci ışın → hasar o ışının isabetine göre. Tüfek saçmaları da
+  namludan saçılır. Düşman atışları da el hizasından çıkar.
+- **Mermi çubuktu:** tracer namlu→hedef tam boy çubuktu. Artık UÇAN kısa parlak iz (max 9 m,
+  ~320 m/s hissiyle yolda ilerler, yolun %30'u uzunlukta, inceldi: 0.022).
+- **Silah ışığı:** sahne çakmasına neden olan büyük flaş ışığı 55→22'e düşürüldü; yerine gerçek
+  namlu ağzı efekti: kısa parlak alev + ÖNE saçılan kor kıvılcımları + ufak duman (`fx.muzzleFlash`).
+### Dosyalar
+- `glbmodels.ts` (silah pivotsu), `Game.ts` (muzzlePos, firePlayer mermi zinciri, enemyShoot),
+  `fx.ts` (Tracers uçan iz, muzzleFlash).
+
+### Doğrulama
+- `vite build` geçti. Nişan alıp atışta: silah elde + namludan iz + kıvılcım gözle doğrulanmalı.
+
+## Acil düzeltme: açılış çökmesi ("undefined is not an object, evaluating 'b.r'")
+- Neden: yolları tek mesh'e birleştirme değişikliğinde kitMerged'e renk dizisi boyutu
+  matrislerle eşleşmedi (81 kavşak matrisi × 1 renk) → `colors[n][i]` undefined → `c.r` çökmesi
+  (şehir inşası sırasında, %70'te).
+- Düzeltme: buildRoadsKit renk dizilerini matris sayısıyla kurar; kitMerged ayrıca savunmacı
+  oldu (eksik renk = beyaz).

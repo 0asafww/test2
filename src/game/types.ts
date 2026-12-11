@@ -45,6 +45,10 @@ export interface Ped {
   stuckT: number; avoidT: number; avoidDir: number; lastX: number; lastZ: number; checkT: number;
   callT: number; witness: boolean; name?: string; warned: boolean; waveId: number;
   wpx: number; wpz: number; wpT: number; riding: boolean; follow: boolean; decided: boolean; barkT: number; origKind?: PedKind; dodgeT: number;
+  /** Açık alanda duruş: sabit kal + sık / eğil + sık döngüsü (peds.ts attack). */
+  stance?: 'stand' | 'crouch'; stanceT?: number;
+  /** aksesuar görünürlük durumu + sayacı (şapka/gözlük 50 m ötesinde gizli) */
+  gearOn?: boolean; gearT?: number;
   /** adım sesi zamanlayıcısı (yakın NPC'ler duyulur) */
   stepT?: number;
   /** Konser/parti kalabalığı: yerinde dans eder. */
@@ -61,6 +65,15 @@ export interface Rocket { mesh: THREE.Object3D; x: number; y: number; z: number;
 export interface ShopItem { id: string; label: string; price: number; note?: string; disabled?: boolean }
 export interface ShopState { title: string; subtitle: string; items: ShopItem[] }
 
+/** Bildirim türü: arayüz rengi/ikonu buna göre seçilir. */
+export type ToastKind = 'info' | 'money' | 'danger' | 'mission';
+
+/** Arayüz seçenekleri (dokunmatik buton boyutu/şeffaflığı, sol el, mini harita ölçeği). */
+export interface UiOpts {
+  autoGas: boolean; assist: boolean; tilt: boolean; dayRate: number; shake: boolean; sens: number;
+  btnSize: number; btnAlpha: number; lefty: boolean; miniScale: number;
+}
+
 export interface HudState {
   mode: 'loading' | 'menu' | 'playing' | 'paused' | 'dead';
   hp: number; armor: number; money: number; stars: number; starsFlash: boolean;
@@ -69,14 +82,16 @@ export interface HudState {
   clock: string; objective: string; mission: string; timer: number;
   subtitle: { speaker: string; text: string } | null; cine: boolean;
   banner: { title: string; sub: string; kind: 'pass' | 'fail' | 'info' } | null;
-  toasts: { id: number; text: string }[]; area: string; areaKey: number;
+  toasts: { id: number; text: string; kind: ToastKind }[]; area: string; areaKey: number;
   prompt: string; aiming: boolean; armed: boolean; hit: boolean; hurt: number; speedFx: number; muted: boolean; night: number;
   wasted: boolean; progress: string; intro: number;
   shop: ShopState | null; boss: { name: string; hp: number } | null; swimming: boolean; arrest: number; busted: boolean;
   hasSave: boolean; packages: string; side: string;
   map: boolean; gps: { dist: number; eta: number; wp: boolean } | null;
-  phone: { open: boolean; incidents: { id: number; label: string; status: string; eta: number }[]; msgs: { from: string; text: string; t: string }[]; people: { name: string; label: string; dist: number; x: number; z: number }[]; places: { name: string; dist: number; x: number; z: number }[] };
+  phone: { open: boolean; unread: number; incidents: { id: number; label: string; status: string; eta: number }[]; msgs: { from: string; text: string; t: string }[]; people: { name: string; label: string; dist: number; x: number; z: number }[]; places: { name: string; dist: number; x: number; z: number }[] };
   mini: { title: string; text: string; meter: number; lo: number; hi: number; score: number; shots: number } | null;
   bank?: { balance: number; value: number; days: number };
-  opts?: { autoGas: boolean; assist: boolean; tilt: boolean; dayRate: number; shake: boolean; sens: number }; binds?: Record<string, string>; vol?: { music: number; sfx: number; amb: number }; perf: string; gfx: { preset: string; auto: boolean; scale: number; shadows: number; bloom: boolean };
+  /** Dokunmatik cihaz: HUD ipuçları tuş adı yerine eylem gösterir, düzen kompaktlaşır. */
+  touch: boolean;
+  opts?: UiOpts; binds?: Record<string, string>; vol?: { music: number; sfx: number; amb: number }; perf: string; gfx: { preset: string; auto: boolean; scale: number; shadows: number; bloom: boolean; tex: number };
 }
