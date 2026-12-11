@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeProps, type PropPlace, type PropKind } from './streetprops';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Colliders, NB, P, CITY_INT, blockC, roadC, CITY_HALF, mulberry32, clamp, ISLAND, shoreDist, WATER_Y, lightState, RIVER, ROAD_HALF, onBridge, inRiver, groundHeight, onBoulevard } from './physics';
+import { Colliders, type Circ, NB, P, CITY_INT, blockC, roadC, CITY_HALF, mulberry32, clamp, ISLAND, shoreDist, WATER_Y, lightState, RIVER, ROAD_HALF, onBridge, inRiver, groundHeight, onBoulevard } from './physics';
 import { softTexture } from './fx';
 import { kit, kitBox, instProp, glbReady } from './glbmodels';
 import { isCoastalDistrict } from './coastaldistrict';
@@ -130,6 +130,11 @@ export class World {
   private loMats = new Map<string, THREE.Material>();
   viewNear = 150; viewFar = 300;
   private lamps: { x: number; z: number; ang: number }[] = [];
+  /** Çarpınca devrilen sokak lambaları ve trafik ışıkları (örnek indeksi + çarpışma dairesi). */
+  private breakables: { kind: 'lamp' | 'signal'; i: number; x: number; z: number; c: Circ; dead: boolean }[] = [];
+  private lampMeshes: THREE.InstancedMesh[] = [];
+  private signalMeshes: THREE.InstancedMesh[] = [];
+  private debris: { g: THREE.Group; t: number }[] = [];
   private fogCol = new THREE.Color();
   private tmpA = new THREE.Color();
   private renderer: THREE.WebGLRenderer;
@@ -858,10 +863,13 @@ export class World {
       pole.setMatrixAt(k, dummy.matrix); bodyZ.setMatrixAt(k, dummy.matrix); bodyX.setMatrixAt(k, dummy.matrix);
       for (const im of [...zs, ...xs]) im.setMatrixAt(k, dummy.matrix);
       k++;
-      this.col.addCirc({ x, z, r: 0.25, h: 7 });
+      const cc: Circ = { x, z, r: 0.25, h: 7 };
+      this.col.addCirc(cc);
+      this.breakables.push({ kind: 'signal', i: k, x, z, c: cc, dead: false });
     }
+    this.signalMeshes = [pole, bodyZ, bodyX, ...zs, ...xs];
     this.scene.add(pole, bodyZ, bodyX, ...zs, ...xs);
-    for (const im of [pole, bodyZ, bodyX, ...zs, ...xs]) im.computeBoundingSphere();
+    for (const im of this.signalMeshes) im.computeBoundingSphere();
   }
 
   /** Nehir: şehrin kuzey kenarında doğu-batı kanal; her kuzey-güney yolunda köprü.
@@ -1072,8 +1080,11 @@ export class World {
       poles.setMatrixAt(i, dummy.matrix); heads.setMatrixAt(i, dummy.matrix); halos.setMatrixAt(i, dummy.matrix);
       dummy.position.set(l.x + Math.cos(l.ang) * 1.3, 0.2, l.z - Math.sin(l.ang) * 1.3); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
       pools.setMatrixAt(i, dummy.matrix);
-      this.col.addCirc({ x: l.x, z: l.z, r: 0.25, h: 8 });
+      const cc: Circ = { x: l.x, z: l.z, r: 0.25, h: 8 };
+      this.col.addCirc(cc);
+      this.breakables.push({ kind: 'lamp', i, x: l.x, z: l.z, c: cc, dead: false });
     });
+    this.lampMeshes = [poles, heads, halos, pools];
     this.scene.add(poles, heads, pools, halos);
     for (const im of [poles, heads, pools]) im.computeBoundingSphere();
 
@@ -1378,7 +1389,60 @@ export class World {
     old?.dispose();
   }
 
+  /** Araç çarpması: yakındaki sağlam sokak lambasını/trafik ışığını devirir. */
+  breakNear(x: number, z: number, r = 12, imp = 6): 'lamp' | 'signal' | null {
+    if (imp < 5) return null;
+    let best: { kind: 'lamp' | 'signal'; i: number; x: number; z: number; c: Circ; dead: boolean } | null = null, bd = r;
+    for (const b of this.breakables) {
+      if (b.dead) continue;
+      const d = Math.hypot(b.x - x, b.z - z);
+      if (d < bd) { bd = d; best = b; }
+    }
+    if (!best) return null;
+    best.dead = true;
+    best.c.r = 0; best.c.h = 0; best.c.x = 1e6; best.c.z = 1e6;   // çarpışma kutusundan çıkar
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    zero.setPosition(best.x, -80, best.z);
+    for (const im of best.kind === 'lamp' ? this.lampMeshes : this.signalMeshes) {
+      im.setMatrixAt(best.i, zero); im.instanceMatrix.needsUpdate = true;
+    }
+    const g = new THREE.Group();
+    const pivot = new THREE.Group();
+    const dark = new THREE.MeshBasicMaterial({ color: 0x23262d });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.12, 6.4, 6), dark);
+    pole.position.y = 3.2; pivot.add(pole);
+    if (best.kind === 'signal') {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.3, 0.34), new THREE.MeshBasicMaterial({ color: 0x15161a }));
+      box.position.set(0, 6.5, 0.2); pivot.add(box);
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.1), new THREE.MeshBasicMaterial({ color: 0x5a1a12, toneMapped: false }));
+      lens.position.set(0, 6.5, 0.42); pivot.add(lens);
+    } else {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.09), dark);
+      arm.position.set(0.7, 6.75, 0); pivot.add(arm);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.09, 0.3), new THREE.MeshBasicMaterial({ color: 0x3a3020 }));
+      head.position.set(1.36, 6.7, 0); pivot.add(head);
+    }
+    pivot.rotation.z = 0.08;
+    g.add(pivot); g.position.set(best.x, groundHeight(best.x, best.z), best.z);
+    g.rotation.y = Math.random() * Math.PI * 2;
+    this.scene.add(g);
+    this.debris.push({ g, t: 0 });
+    return best.kind;
+  }
+
+  private updateDebris(dt: number) {
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i]; d.t += dt;
+      const pivot = d.g.children[0]; if (pivot) pivot.rotation.z = Math.min(1.52, 0.08 + d.t * 4.2);
+      if (d.t < 16) continue;
+      this.scene.remove(d.g);
+      d.g.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); (m.material as THREE.Material).dispose(); });
+      this.debris.splice(i, 1);
+    }
+  }
+
   update(dt: number, time: number, cam: THREE.Camera, target: THREE.Vector3) {
+    this.updateDebris(dt);
     this.applyWet();
     { const su = this.skyMat.uniforms; su.uTime.value += dt; su.uCover.value = 0.38 + 0.6 * this.wet; su.uOver.value = this.wet; }
     if (!this.indoor) { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }

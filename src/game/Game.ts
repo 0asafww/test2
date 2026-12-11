@@ -962,8 +962,14 @@ export class Game {
       stepCar(this, c, dt);
     }
     probe.end('cars');
-    // motosiklet virajda yatar (gövde eğimi hıza bağlı)
-    for (const c of this.cars) if (c.type === 'moto') c.model.body.rotation.z = -c.steerCur * Math.min(0.42, Math.hypot(c.vx, c.vz) * 0.02);
+    // motosiklet: virajda yatar, gazda ön kaldırır, hızda süspansiyon hafifçe çöker
+    for (const c of this.cars) if (c.type === 'moto') {
+      const sp = Math.hypot(c.vx, c.vz);
+      c.model.body.rotation.z = -c.steerCur * Math.min(0.42, sp * 0.02);
+      const wheelie = c.driver === 'player' && c.throttle > 0.55 && sp > 1.5 ? Math.min(0.3, (c.throttle - 0.45) * 0.45) : 0;
+      c.model.body.rotation.x = -wheelie;
+      c.model.body.position.y = -0.018 * Math.min(1, sp / 30) + Math.sin(this.time * 21) * 0.004 * Math.min(1, sp / 18);
+    }
     // derin suya giren araç yüzemez: yavaşlar, sonra batar (tekneler hariç)
     for (const c of this.cars) {
       if (c.type === 'boat' || c.dead) continue;
@@ -1853,6 +1859,8 @@ export class Game {
     this.fx.spark(x, c.y + 0.6, z, Math.min(10, Math.floor(imp)));
     const d = Math.hypot(c.x - this.camera.position.x, c.z - this.camera.position.z);
     if (this.time - this.lastCrash > 0.12 && d < 70) { this.lastCrash = this.time; this.audio.crash(clamp(imp / 14, 0.15, 1) * (1 - d / 90), { x: c.x, y: c.y + 0.8, z: c.z }); }
+    const broke = this.world.breakNear(x, z, 12, imp);
+    if (broke && d < 55) this.toast(broke === 'signal' ? 'Trafik ışığı devrildi' : 'Sokak lambası kırıldı');
     if (mine) {
       this.shake = Math.max(this.shake, clamp(imp * 0.04, 0.1, 1));
       if (imp > 14) this.hurtPlayer((imp - 12) * 1.2);
@@ -1897,6 +1905,7 @@ export class Game {
       const d = Math.hypot(pr.x - x, pr.z - z);
       if (d < radius * 1.5) { const f = 1 - d / (radius * 1.5); pr.awake = true; pr.vx += ((pr.x - x) / (d || 1)) * 14 * f; pr.vz += ((pr.z - z) / (d || 1)) * 14 * f; pr.vy = 8 * f; pr.wx = rand(-10, 10); pr.wz = rand(-10, 10); }
     }
+    this.world.breakNear(x, z, 16, 30);
     this.alertPeds(x, z, 80, 'boom');
     hearGun(this, x, z, 120);
   }

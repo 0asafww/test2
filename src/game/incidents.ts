@@ -1,12 +1,15 @@
+import * as THREE from 'three';
 import type { Game } from './Game';
 import type { Car, Ped } from './types';
 import { nearestNode, pickNext } from './vehicles';
+import { groundHeight } from './physics';
 
 export type IncidentKind = 'police' | 'ambulance' | 'taxi' | 'fire';
 export interface Incident {
   id: number; kind: IncidentKind; label: string; status: 'yolda' | 'olay yerinde' | 'bitti' | 'iptal';
   x: number; z: number; car: Car | null; t: number; stage: number; crew: number[]; fireId?: number;
   tgt?: number | 'pl' | null; w?: number; idle?: number; ret?: boolean; rt?: number; called?: boolean; hostile?: boolean; calm?: number;
+  stretcher?: THREE.Group; carryT?: number; bodyId?: number; suspect?: number; cuffT?: number;
 }
 export interface IncidentView { id: number; label: string; status: string; eta: number }
 
@@ -101,6 +104,39 @@ export class IncidentManager {
   private bodiesNear(x: number, z: number, r: number) {
     return this.g.peds.filter((p) => p.state === 'dead' && p.kind !== 'cop' && Math.hypot(p.x - x, p.z - z) < r).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
   }
+
+  /** Sedye: tekerlekli şasi + beyaz örtü; ceset örtünün altında taşınır. */
+  private makeStretcher(x: number, z: number): THREE.Group {
+    const g = new THREE.Group();
+    const steel = new THREE.MeshStandardMaterial({ color: 0xc3ccd2, metalness: 0.65, roughness: 0.35 });
+    const sheet = new THREE.MeshStandardMaterial({ color: 0xf4f6f8, roughness: 0.85 });
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.1, 1.95), sheet);
+    bed.position.y = 0.66; bed.castShadow = true; g.add(bed);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.08, 2.2), steel);
+    bar.position.y = 0.52; g.add(bar);
+    const wheelG = new THREE.CylinderGeometry(0.1, 0.1, 0.07, 8).rotateZ(Math.PI / 2);
+    const tyre = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.9 });
+    for (const sx of [-1, 1]) for (const sz of [-0.78, 0.78]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.44, 6), steel);
+      leg.position.set(sx * 0.38, 0.3, sz); g.add(leg);
+      const wheel = new THREE.Mesh(wheelG, tyre); wheel.position.set(sx * 0.44, 0.1, sz); g.add(wheel);
+    }
+    for (const sx of [-0.46, 0.46]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 2.2), steel);
+      rail.position.set(sx, 0.82, 0); g.add(rail);
+    }
+    g.position.set(x, groundHeight(x, z) + 0.02, z);
+    g.userData.sx = x; g.userData.sz = z;
+    this.g.scene.add(g);
+    return g;
+  }
+
+  private clearStretcher(i: Incident) {
+    const s = i.stretcher; if (!s) return;
+    this.g.scene.remove(s);
+    s.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); (m.material as THREE.Material).dispose(); });
+    i.stretcher = undefined; i.carryT = 0;
+  }
   private startReturn(i: Incident, c: Car) {
     i.ret = true; i.rt = 0;
     const crew = this.crewOf(i);
@@ -108,6 +144,7 @@ export class IncidentManager {
   }
   private finish(i: Incident, c: Car) {
     i.status = 'bitti';
+    this.clearStretcher(i);
     for (const p of this.crewOf(i)) this.g.removePed(p);
     if (i.kind === 'taxi') { this.g.removeCar(c); return; }
     this.release(i);
@@ -135,7 +172,7 @@ export class IncidentManager {
   private onScene(i: Incident, c: Car, dt: number) {
     const g = this.g, pl = g.player;
     const crew = this.crewOf(i).filter((p) => p.state !== 'dead');
-    if (g.inCar === c) { i.status = 'bitti'; c.keep = false; for (const p of this.crewOf(i)) g.removePed(p); return; }
+    if (g.inCar === c) { i.status = 'bitti'; c.keep = false; this.clearStretcher(i); for (const p of this.crewOf(i)) g.removePed(p); return; }
     if (i.kind === 'taxi') { if (i.t > 60) this.finish(i, c); return; }
     if (!crew.length) { this.finish(i, c); return; }   // ekip öldü: araç gider
     if (i.ret) {
@@ -146,9 +183,30 @@ export class IncidentManager {
     const a = crew[0], b = crew[1] ?? crew[0];
 
     if (i.kind === 'ambulance') {
+      // Sedye ambulansa doğru ilerler; ceset örtü altında, sedyeyle taşınır.
+      if (i.stage >= 2 && i.stretcher) {
+        const s = i.stretcher;
+        const body = g.peds.find((q) => q.id === i.bodyId);
+        if (!body) { this.clearStretcher(i); i.tgt = null; i.stage = 3; return; }
+        i.carryT = (i.carryT ?? 0) + dt;
+        const k = Math.min(1, i.carryT / 3);
+        const e = k * k * (3 - 2 * k);
+        const sx0 = s.userData.sx as number, sz0 = s.userData.sz as number;
+        const tx = c.x - Math.sin(c.yaw) * (c.halfLen + 1.1), tz = c.z - Math.cos(c.yaw) * (c.halfLen + 1.1);
+        const px = sx0 + (tx - sx0) * e, pz = sz0 + (tz - sz0) * e;
+        s.position.set(px, groundHeight(px, pz) + 0.02, pz); s.rotation.y = c.yaw;
+        this.script(a, px - 1.1, pz, 'cower', 1.2, 4.6, Math.atan2(px - a.x, pz - a.z));
+        if (b !== a) this.script(b, px + 1.1, pz, 'cower', 1.2, 4.6, Math.atan2(px - b.x, pz - b.z));
+        if (k >= 1) {
+          g.removePed(body); this.clearStretcher(i);
+          i.bodyId = undefined; i.tgt = null; i.stage = 3; i.w = 0;
+          g.toast('Yaralı sedyeyle ambulansa alındı');
+        }
+        return;
+      }
       if (i.tgt === undefined || i.tgt === null) {
         const body = this.bodiesNear(i.x, i.z, 55)[0];
-        if (body) { i.tgt = body.id; i.w = 0; }
+        if (body) { i.tgt = body.id; i.w = 0; i.stage = 0; }
         else if (pl.hp < 100 && !pl.dead && Math.hypot(pl.x - c.x, pl.z - c.z) < 70) { i.tgt = 'pl'; i.w = 0; }
         else { i.idle = (i.idle ?? 0) + dt; if (i.idle > (i.stage ? 1.5 : 6)) this.startReturn(i, c); return; }
       }
@@ -159,9 +217,15 @@ export class IncidentManager {
       if (a.script?.arrived && (b === a || b.script?.arrived)) {
         i.w = (i.w ?? 0) + dt;
         if (i.w > (i.tgt === 'pl' ? 4 : 5)) {
-          if (i.tgt === 'pl') { pl.hp = 100; const fee = Math.min(g.money, 100); g.spend(fee); g.toast(fee ? `Tedavi tamam · -$${fee}` : 'Tedavi tamam (ücretsiz)'); }
-          else { g.removePed(t as Ped); g.toast('Sağlıkçılar yaralıyı/cesedi aldı'); }
-          i.tgt = null; i.w = 0; i.stage = 1;
+          if (i.tgt === 'pl') { pl.hp = 100; const fee = Math.min(g.money, 100); g.spend(fee); g.toast(fee ? `Tedavi tamam · -$${fee}` : 'Tedavi tamam (ücretsiz)'); i.tgt = null; i.w = 0; i.stage = 1; }
+          else {
+            const body = t as Ped;
+            i.bodyId = body.id;
+            body.state = 'dead'; body.script = undefined; body.model.group.visible = false;
+            i.stretcher = this.makeStretcher(body.x, body.z);
+            i.carryT = 0; i.stage = 2; i.w = 0;
+            g.toast('Sağlıkçılar sedyeyi açtı');
+          }
         }
       } else i.w = 0;
       return;
@@ -178,6 +242,32 @@ export class IncidentManager {
       if (i.hostile) {   // aranma bitti: sakinleş
         i.calm = (i.calm ?? 0) + dt;
         if (i.calm > 6) { this.startReturn(i, c); }
+        return;
+      }
+      // Çete tutuklama: memurlar en yakın çete üyesine gider, silahını indirtir ve kelepçeler.
+      let suspect = i.suspect ? g.peds.find((q) => q.id === i.suspect && q.state !== 'dead') : undefined;
+      if (!suspect) {
+        let bd = 48;
+        for (const q of g.peds) {
+          if (q.kind !== 'gang' || q.state === 'dead') continue;
+          const d = Math.hypot(q.x - i.x, q.z - i.z);
+          if (d < bd) { bd = d; suspect = q; }
+        }
+        if (suspect) { i.suspect = suspect.id; i.cuffT = 0; }
+      }
+      if (suspect) {
+        suspect.hostile = false; suspect.script = undefined; suspect.fear = 30;
+        if (suspect.state !== 'surrender') { suspect.state = 'surrender'; suspect.vx = suspect.vz = 0; g.toast('Çete üyesi teslim oldu'); }
+        this.script(a, suspect.x - 1.4, suspect.z, 'phone', 1.1, 4.4, Math.atan2(suspect.x - a.x, suspect.z - a.z));
+        if (b !== a) this.script(b, suspect.x + 1.4, suspect.z, 'phone', 1.1, 4.4, Math.atan2(suspect.x - b.x, suspect.z - b.z));
+        const close = crew.some((p) => Math.hypot(p.x - suspect!.x, p.z - suspect!.z) < 2.4);
+        if (close) {
+          i.cuffT = (i.cuffT ?? 0) + dt;
+          if (i.cuffT > 2.4) {
+            g.removePed(suspect); i.suspect = undefined; i.cuffT = 0;
+            g.toast('Çete üyesi tutuklandı');
+          }
+        }
         return;
       }
       const body = this.bodiesNear(i.x, i.z, 60)[0];
