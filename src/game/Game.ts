@@ -1202,7 +1202,7 @@ export class Game {
     } else {
       this.fuelWarn = false;
       if (this.refuelT <= 0) c.throttle = (w ? 1 : 0) - (s ? 1 : 0);
-      if (w) c.fuel = Math.max(0, (c.fuel ?? 1) - dt * 0.0016 * (0.35 + Math.abs(c.throttle)));
+      if (w) c.fuel = Math.max(0, (c.fuel ?? 1) - dt * 0.0014 * (0.35 + Math.abs(c.throttle)));
     }
     c.brake = 0;
     if (s && vF > 1.5) { c.throttle = 0; c.brake = 1; }
@@ -2018,8 +2018,8 @@ export class Game {
       else this.unseenT += dt;
       // Görüş kaybolunca polis son görülen noktayı araştırır; 3+ yıldızda öne barikat kurulur.
       this.roadblockT -= dt;
-      if (this.stars >= 3 && this.unseenT > 1.5 && this.roadblockT <= 0) { this.roadblockT = 16; this.spawnRoadblock(); }
-      if (this.unseenT > 9) {
+      if (this.stars >= 3 && this.unseenT > 1.5 && this.roadblockT <= 0) { this.roadblockT = 20; this.spawnRoadblock(); }
+      if (this.unseenT > 12) {
         this.unseenT = 0; this.stars--;
         if (this.stars <= 0) { this.stars = 0; this.toast('Polisten kurtuldun!'); }
       }

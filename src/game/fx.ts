@@ -35,8 +35,8 @@ export class Particles {
         arr.push({ s, life: 0, max: 1, vx: 0, vy: 0, vz: 0, s0: 1, s1: 1, a0: 1, grav: 0, drag: 0, active: false });
       }
     };
-    mk(false, 220, this.smoke);
-    mk(true, 260, this.fire);
+    mk(false, 180, this.smoke);
+    mk(true, 220, this.fire);
   }
   private spawn(arr: Particle[], idx: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, color: number | THREE.Color, a0: number, grav: number, drag: number) {
     const p = arr[idx];
