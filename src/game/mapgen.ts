@@ -1,3 +1,5 @@
+import { MinHeap } from './minheap';
+
 export const SEA_LEVEL = -0.55;
 export const MAP_HALF = 1200;
 export const MAP_CELL = 8;
@@ -83,45 +85,6 @@ const smooth = (a: number, b: number, x: number) => {
 };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-class MinHeap {
-  private ids: number[] = [];
-  private fs: number[] = [];
-  get size() { return this.ids.length; }
-  push(id: number, f: number) {
-    this.ids.push(id);
-    this.fs.push(f);
-    let i = this.ids.length - 1;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (this.fs[p] <= this.fs[i]) break;
-      const ti = this.ids[i]; this.ids[i] = this.ids[p]; this.ids[p] = ti;
-      const tf = this.fs[i]; this.fs[i] = this.fs[p]; this.fs[p] = tf;
-      i = p;
-    }
-  }
-  pop() {
-    const top = this.ids[0];
-    const li = this.ids.pop()!;
-    const lf = this.fs.pop()!;
-    if (this.ids.length) {
-      this.ids[0] = li;
-      this.fs[0] = lf;
-      let i = 0;
-      for (;;) {
-        const l = i * 2 + 1, r = l + 1;
-        let m = i;
-        if (l < this.ids.length && this.fs[l] < this.fs[m]) m = l;
-        if (r < this.ids.length && this.fs[r] < this.fs[m]) m = r;
-        if (m === i) break;
-        const ti = this.ids[i]; this.ids[i] = this.ids[m]; this.ids[m] = ti;
-        const tf = this.fs[i]; this.fs[i] = this.fs[m]; this.fs[m] = tf;
-        i = m;
-      }
-    }
-    return top;
-  }
-}
-
 export function generateMap(seed = 1337): MapData {
   const nz = makeNoise(seed);
   const rand = rng(seed * 7919 + 13);
@@ -157,7 +120,7 @@ export function generateMap(seed = 1337): MapData {
         const calm = 1 - 0.92 * smooth(0.15, 0.7, plain);
         const rolling = 3.2 + 9 * nz.fbm(x * 0.0034, z * 0.0034, 5) * (0.2 + 0.8 * calm);
         const hills = 24 * calm * smooth(0.45, 0.8, nz.fbm(x * 0.0021 - 70, z * 0.0021 + 33, 4)) * nz.fbm(x * 0.008, z * 0.008, 3);
-        const mount = 150 * calm * mMask * nz.ridged(x * 0.0024 + 10, z * 0.0024 + 60, 5);
+        const mount = 120 * calm * mMask * nz.ridged(x * 0.0024 + 10, z * 0.0024 + 60, 5);
         const cliff = rockMask * 7 * smooth(0.0, 0.03, L) * (1 - smooth(0.03, 0.1, L));
         const land = rolling + hills + mount + cliff;
         h = SEA_LEVEL + 0.18 + shore * Math.max(land - 0.2, 0.05);
@@ -224,44 +187,58 @@ export function generateMap(seed = 1337): MapData {
   for (let gj = 6; gj < GN - 6; gj++) {
     for (let gi = 6; gi < GN - 6; gi++) {
       const h = gh(gi, gj);
-      if (h < 38 || h > 90) continue;
+      if (h < 38 || h > 95) continue;
       const wx = gi * GC - H, wz = gj * GC - H;
-      let far = true;
-      for (const lk of lakes) if (Math.hypot(lk.x - wx, lk.z - wz) < lk.r * 2) far = false;
-      if (!far) continue;
-      const score = h + (nz.value(gi * 0.31, gj * 0.31) * 20);
-      if (score > srcH && Math.hypot(wx, wz) > 300) { srcH = score; src = gj * GN + gi; }
+      if (wz > -250) continue;
+      if (lakes.some((lk) => Math.hypot(lk.x - wx, lk.z - wz) < lk.r * 2)) continue;
+      const score = h + nz.value(gi * 0.31, gj * 0.31) * 20 - Math.abs(wx - 140) * 0.04;
+      if (score > srcH) { srcH = score; src = gj * GN + gi; }
+    }
+  }
+  let goal = -1;
+  {
+    let bd = 1e18;
+    for (let gj = 6; gj < GN - 6; gj++) {
+      for (let gi = 6; gi < GN - 6; gi++) {
+        if (gh(gi, gj) > SEA_LEVEL - 0.1 || gh(gi, gj) < SEA_LEVEL - 3) continue;
+        const d = Math.hypot(gi * GC - H - 170, gj * GC - H - 1000);
+        if (d < bd) { bd = d; goal = gj * GN + gi; }
+      }
     }
   }
   let river: RiverPoint[] = [];
-  if (src >= 0) {
-    const dist = new Float32Array(GN * GN).fill(1e12);
+  if (src >= 0 && goal >= 0) {
+    const dist = new Float64Array(GN * GN).fill(1e12);
     const prev = new Int32Array(GN * GN).fill(-1);
+    const closed = new Uint8Array(GN * GN);
     const heap = new MinHeap();
     dist[src] = 0;
     heap.push(src, 0);
-    let goal = -1;
+    let reached = false;
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
     while (heap.size) {
       const cur = heap.pop();
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      if (cur === goal) { reached = true; break; }
       const ci = cur % GN, cj = (cur / GN) | 0;
       const ch = gh(ci, cj);
-      if (ch < SEA_LEVEL + 0.2 && cur !== src) { goal = cur; break; }
       for (const [di, dj] of dirs) {
         const ni = ci + di, nj = cj + dj;
         if (ni < 0 || nj < 0 || ni >= GN || nj >= GN) continue;
         const nh = gh(ni, nj);
         const step = Math.hypot(di, dj) * GC;
         const rise = nh - ch;
-        const cost = step * (1 + Math.max(rise, 0) * 0.9 + Math.abs(rise) * 0.04) + (nh > ch + 0.01 ? 6 : 0);
+        const cost = (step * (1 + Math.max(rise, 0) * 0.9 + Math.abs(rise) * 0.04) + (nh > ch + 0.01 ? 6 : 0)) * (0.7 + 1.1 * nz.value(ni * 0.21 + 5, nj * 0.21 - 9));
         const nid = nj * GN + ni;
         const nd = dist[cur] + cost;
         if (nd < dist[nid]) { dist[nid] = nd; prev[nid] = cur; heap.push(nid, nd); }
       }
     }
-    if (goal >= 0) {
+    if (reached) {
+      const goalCell = goal;
       const raw: { x: number; z: number }[] = [];
-      for (let c = goal; c >= 0; c = prev[c]) raw.push({ x: (c % GN) * GC - H, z: ((c / GN) | 0) * GC - H });
+      for (let c = goalCell; c >= 0; c = prev[c]) raw.push({ x: (c % GN) * GC - H, z: ((c / GN) | 0) * GC - H });
       raw.reverse();
       let pts = raw;
       for (let pass = 0; pass < 3; pass++) {
@@ -278,7 +255,7 @@ export function generateMap(seed = 1337): MapData {
         let tx = nextP.x - prevP.x, tz = nextP.z - prevP.z;
         const tl = Math.hypot(tx, tz) || 1;
         tx /= tl; tz /= tl;
-        const off = (nz.fbm(p.x * 0.006 + 3, p.z * 0.006 + 9, 2) - 0.5) * 36;
+        const off = (nz.fbm(p.x * 0.0035 + 3, p.z * 0.0035 + 9, 2) - 0.5) * 150;
         return { x: p.x - tz * off, z: p.z + tx * off };
       });
       const total = meander.length;
@@ -327,9 +304,9 @@ export function generateMap(seed = 1337): MapData {
       const x = cx(i), z = cx(j);
       let surf: Surface;
       if (h < waterLevels[idx]) surf = Surface.Water;
-      else if (s > 0.75 || h > 105) surf = h > 85 ? Surface.Alpine : Surface.Rock;
+      else if (s > 0.75 || h > 100) surf = h > 95 ? Surface.Alpine : Surface.Rock;
       else if (h < SEA_LEVEL + 1.9 && s < 0.28) surf = Surface.Sand;
-      else if (h > 85) surf = Surface.Alpine;
+      else if (h > 95) surf = Surface.Alpine;
       else if (h > 8 && s < 0.55 && nz.fbm(x * 0.006 + 200, z * 0.006 - 80, 3) > 0.54 && h < 75) surf = Surface.Forest;
       else surf = Surface.Grass;
       surfaces[idx] = surf;

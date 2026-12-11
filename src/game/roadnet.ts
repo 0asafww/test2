@@ -1,0 +1,737 @@
+import { MinHeap } from './minheap';
+import type { MapData } from './mapgen';
+
+export const RC = { Highway: 0, Arterial: 1, Street: 2 } as const;
+export const DECK = { None: 0, Bridge: 1, Overpass: 2 } as const;
+export type HubKind = 'city' | 'coast' | 'lake' | 'mountain' | 'plain';
+
+export interface Hub { id: number; kind: HubKind; x: number; z: number; radius: number; node: number }
+export interface RNode { id: number; x: number; z: number; y: number; edges: number[] }
+export interface REdge {
+  id: number; a: number; b: number; cls: number; width: number; len: number;
+  xs: Float32Array; zs: Float32Array; ys: Float32Array; deck: Uint8Array;
+}
+export interface RoadHit { d: number; edge: number; i: number; x: number; z: number; y: number }
+
+const WIDTH = [14, 11, 8];
+const SAMPLE = 8;
+const GRADE = 0.13;
+
+function rng(seed: number) {
+  let a = seed | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+export class RoadNet {
+  nodes: RNode[] = [];
+  edges: REdge[] = [];
+  hubs: Hub[] = [];
+  private grid = new Map<number, number[]>();
+  private map: MapData;
+  constructor(map: MapData) { this.map = map; }
+
+  private key(cx: number, cz: number) { return (cx + 1024) * 2048 + (cz + 1024); }
+
+  index() {
+    this.grid.clear();
+    for (const e of this.edges) {
+      for (let i = 0; i < e.xs.length; i++) {
+        const k = this.key(Math.floor(e.xs[i] / 16), Math.floor(e.zs[i] / 16));
+        let a = this.grid.get(k);
+        if (!a) this.grid.set(k, (a = []));
+        a.push(e.id * 4096 + i);
+      }
+    }
+  }
+
+  nearest(x: number, z: number, maxR = 40, skipDeck = false): RoadHit | null {
+    const r = Math.ceil(maxR / 16);
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+    let best: RoadHit | null = null;
+    let bd = maxR * maxR;
+    for (let i = cx - r; i <= cx + r; i++) {
+      for (let j = cz - r; j <= cz + r; j++) {
+        const list = this.grid.get(this.key(i, j));
+        if (!list) continue;
+        for (const ref of list) {
+          const ei = (ref / 4096) | 0, si = ref % 4096;
+          const e = this.edges[ei];
+          if (skipDeck && e.deck[si]) continue;
+          const dx = e.xs[si] - x, dz = e.zs[si] - z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < bd) { bd = d2; best = { d: Math.sqrt(d2), edge: ei, i: si, x: e.xs[si], z: e.zs[si], y: e.ys[si] }; }
+        }
+      }
+    }
+    return best;
+  }
+
+  groundAt(x: number, z: number) {
+    const nat = this.map.heightAt(x, z);
+    const hit = this.nearest(x, z, 26, true);
+    if (!hit) return nat;
+    const e = this.edges[hit.edge];
+    const half = e.width * 0.5 + 2.5;
+    if (hit.d <= half) return hit.y;
+    return lerp(hit.y, nat, smooth(half, half + 16, hit.d));
+  }
+
+  nearestNode(x: number, z: number) {
+    let best = -1, bd = 1e18;
+    for (const n of this.nodes) {
+      const d = (n.x - x) ** 2 + (n.z - z) ** 2;
+      if (d < bd) { bd = d; best = n.id; }
+    }
+    return best;
+  }
+
+  path(a: number, b: number): number[] | null {
+    if (a === b) return [a];
+    const g = new Float64Array(this.nodes.length).fill(Infinity);
+    const prev = new Int32Array(this.nodes.length).fill(-1);
+    const done = new Uint8Array(this.nodes.length);
+    const heap = new MinHeap();
+    const tb = this.nodes[b];
+    g[a] = 0;
+    heap.push(a, 0);
+    while (heap.size) {
+      const cur = heap.pop();
+      if (done[cur]) continue;
+      done[cur] = 1;
+      if (cur === b) {
+        const out: number[] = [];
+        for (let c = b; c >= 0; c = prev[c]) out.push(c);
+        return out.reverse();
+      }
+      for (const ei of this.nodes[cur].edges) {
+        const e = this.edges[ei];
+        const o = e.a === cur ? e.b : e.a;
+        if (done[o]) continue;
+        const ng = g[cur] + e.len;
+        if (ng < g[o]) {
+          g[o] = ng;
+          prev[o] = cur;
+          const n = this.nodes[o];
+          heap.push(o, ng + Math.hypot(n.x - tb.x, n.z - tb.z));
+        }
+      }
+    }
+    return null;
+  }
+}
+
+interface Poly { pts: { x: number; z: number }[]; cls: number; s: number[]; total: number; overs: number[] }
+
+function makePoly(pts: { x: number; z: number }[], cls: number): Poly {
+  const s = [0];
+  for (let i = 1; i < pts.length; i++) s.push(s[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+  return { pts, cls, s, total: s[s.length - 1], overs: [] };
+}
+
+function pointAt(p: Poly, d: number) {
+  let lo = 0, hi = p.s.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (p.s[m] <= d) lo = m; else hi = m;
+  }
+  const seg = p.s[hi] - p.s[lo] || 1;
+  const t = Math.min(1, Math.max(0, (d - p.s[lo]) / seg));
+  return { x: lerp(p.pts[lo].x, p.pts[hi].x, t), z: lerp(p.pts[lo].z, p.pts[hi].z, t) };
+}
+
+function resample(pts: { x: number; z: number }[], step: number) {
+  const p = makePoly(pts, 0);
+  const n = Math.max(1, Math.round(p.total / step));
+  const out: { x: number; z: number }[] = [];
+  for (let i = 0; i <= n; i++) out.push(pointAt(p, (p.total * i) / n));
+  return out;
+}
+
+function chaikin(pts: { x: number; z: number }[], passes: number) {
+  let cur = pts;
+  for (let k = 0; k < passes; k++) {
+    const out = [cur[0]];
+    for (let i = 0; i < cur.length - 1; i++) {
+      const a = cur[i], b = cur[i + 1];
+      out.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 }, { x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+    }
+    out.push(cur[cur.length - 1]);
+    cur = out;
+  }
+  return cur;
+}
+
+function simplify(pts: { x: number; z: number }[], tol: number): { x: number; z: number }[] {
+  if (pts.length < 3) return pts;
+  const a = pts[0], b = pts[pts.length - 1];
+  const dx = b.x - a.x, dz = b.z - a.z;
+  const l = Math.hypot(dx, dz) || 1;
+  let md = 0, mi = 0;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = Math.abs((pts[i].x - a.x) * dz - (pts[i].z - a.z) * dx) / l;
+    if (d > md) { md = d; mi = i; }
+  }
+  if (md <= tol) return [a, b];
+  const left = simplify(pts.slice(0, mi + 1), tol);
+  const right = simplify(pts.slice(mi), tol);
+  return left.slice(0, -1).concat(right);
+}
+
+export function generateRoads(map: MapData, seed = 1): RoadNet {
+  const rand = rng(seed * 104729 + 7);
+  const H = map.half;
+  const net = new RoadNet(map);
+
+  const GC = 16;
+  const GN = Math.floor((H * 2) / GC) + 1;
+  const gx = (i: number) => i * GC - H;
+  const suit = new Float32Array(GN * GN);
+  for (let j = 0; j < GN; j++) {
+    for (let i = 0; i < GN; i++) {
+      const x = gx(i), z = gx(j);
+      const h = map.heightAt(x, z);
+      const s = map.slopeAt(x, z);
+      let ok = !map.isWater(x, z) && h >= 2 && h <= 100 && s < 0.2;
+      if (ok) for (const [ox, oz] of [[24, 0], [-24, 0], [0, 24], [0, -24]]) if (map.isWater(x + ox, z + oz)) ok = false;
+      suit[j * GN + i] = ok ? Math.max(0, 1 - s * 3.5) : 0;
+    }
+  }
+  const integ = new Float64Array((GN + 1) * (GN + 1));
+  for (let j = 0; j < GN; j++) {
+    let row = 0;
+    for (let i = 0; i < GN; i++) {
+      row += suit[j * GN + i];
+      integ[(j + 1) * (GN + 1) + i + 1] = integ[j * (GN + 1) + i + 1] + row;
+    }
+  }
+  const window = (i: number, j: number, r: number) => {
+    const i0 = Math.max(0, i - r), i1 = Math.min(GN - 1, i + r), j0 = Math.max(0, j - r), j1 = Math.min(GN - 1, j + r);
+    const sum = integ[(j1 + 1) * (GN + 1) + i1 + 1] - integ[j0 * (GN + 1) + i1 + 1] - integ[(j1 + 1) * (GN + 1) + i0] + integ[j0 * (GN + 1) + i0];
+    return sum / ((2 * r + 1) * (2 * r + 1));
+  };
+
+  const cityR = 15;
+  let cb = -1, cs = -1;
+  for (let j = cityR; j < GN - cityR; j++) {
+    for (let i = cityR; i < GN - cityR; i++) {
+      if (suit[j * GN + i] < 0.5) continue;
+      const sc = window(i, j, cityR);
+      if (sc > cs) { cs = sc; cb = j * GN + i; }
+    }
+  }
+  const hubs: Hub[] = [];
+  if (cb >= 0) hubs.push({ id: 0, kind: 'city', x: gx(cb % GN), z: gx((cb / GN) | 0), radius: 470, node: -1 });
+
+  const kindAt = (x: number, z: number): HubKind => {
+    const h = map.heightAt(x, z);
+    if (h > 30) return 'mountain';
+    if (map.lakes.some((l) => Math.hypot(l.x - x, l.z - z) < l.r + 170)) return 'lake';
+    for (let a = 0; a < 12; a++) {
+      if (map.surfaceAt(x + Math.cos((a / 12) * 6.283) * 120, z + Math.sin((a / 12) * 6.283) * 120) === 1) return 'coast';
+    }
+    return 'plain';
+  };
+  const far = (x: number, z: number, gap: number) => hubs.every((h) => Math.hypot(h.x - x, h.z - z) >= gap + (h.kind === 'city' ? 300 : 0));
+  const cand: { i: number; j: number; sc: number }[] = [];
+  for (let j = 8; j < GN - 8; j += 2) {
+    for (let i = 8; i < GN - 8; i += 2) {
+      if (suit[j * GN + i] < 0.4) continue;
+      const sc = window(i, j, 5);
+      if (sc > 0.38) cand.push({ i, j, sc: sc * (0.6 + 0.8 * rand()) });
+    }
+  }
+  cand.sort((p, q) => q.sc - p.sc);
+  for (const c of cand) {
+    if (hubs.length >= 8) break;
+    const x = gx(c.i), z = gx(c.j);
+    if (!far(x, z, 400)) continue;
+    hubs.push({ id: hubs.length, kind: kindAt(x, z), x, z, radius: 140 + rand() * 80, node: -1 });
+  }
+  const high: { x: number; z: number; h: number }[] = [];
+  for (let j = 8; j < GN - 8; j += 2) {
+    for (let i = 8; i < GN - 8; i += 2) {
+      const x = gx(i), z = gx(j);
+      const h = map.heightAt(x, z);
+      if (h < 38 || h > 92 || map.slopeAt(x, z) > 0.2 || map.isWater(x, z)) continue;
+      high.push({ x, z, h: h * (0.7 + 0.6 * rand()) });
+    }
+  }
+  high.sort((p, q) => q.h - p.h);
+  let villages = 0;
+  for (const c of high) {
+    if (villages >= 3) break;
+    if (!far(c.x, c.z, 520)) continue;
+    hubs.push({ id: hubs.length, kind: 'mountain', x: c.x, z: c.z, radius: 95, node: -1 });
+    villages++;
+  }
+
+  const sx: number[] = [], sz: number[] = [], sh: number[] = [];
+  const nodeGrid = new Map<number, number[]>();
+  const NC = 48;
+  const nk = (i: number, j: number) => (i + 256) * 512 + (j + 256);
+  const addSNode = (x: number, z: number, hub: number) => {
+    const id = sx.length;
+    sx.push(x); sz.push(z); sh.push(hub);
+    const k = nk(Math.floor(x / NC), Math.floor(z / NC));
+    const a = nodeGrid.get(k);
+    if (a) a.push(id); else nodeGrid.set(k, [id]);
+    return id;
+  };
+  const near = (x: number, z: number, r: number) => {
+    const out: number[] = [];
+    const c = Math.ceil(r / NC);
+    const cx = Math.floor(x / NC), cz = Math.floor(z / NC);
+    for (let i = cx - c; i <= cx + c; i++) for (let j = cz - c; j <= cz + c; j++) {
+      const a = nodeGrid.get(nk(i, j));
+      if (a) for (const id of a) if ((sx[id] - x) ** 2 + (sz[id] - z) ** 2 <= r * r) out.push(id);
+    }
+    return out;
+  };
+  const suitable = (x: number, z: number) => {
+    if (Math.abs(x) > H - 60 || Math.abs(z) > H - 60) return false;
+    if (map.isWater(x, z) || map.heightAt(x, z) < 1.8 || map.slopeAt(x, z) > 0.22) return false;
+    for (const [ox, oz] of [[9, 0], [-9, 0], [0, 9], [0, -9]]) if (map.isWater(x + ox, z + oz)) return false;
+    return true;
+  };
+  for (const hub of hubs) {
+    const tries = hub.kind === 'city' ? 5000 : 1400;
+    for (let t = 0; t < tries; t++) {
+      const r = hub.radius * Math.sqrt(rand());
+      const a = rand() * Math.PI * 2;
+      const x = hub.x + Math.cos(a) * r, z = hub.z + Math.sin(a) * r;
+      const f = r / hub.radius;
+      const spacing = hub.kind === 'city' ? lerp(64, 120, Math.pow(f, 1.1)) : lerp(66, 104, f);
+      if (!suitable(x, z)) continue;
+      if (near(x, z, spacing).length) continue;
+      addSNode(x + (rand() - 0.5) * 6, z + (rand() - 0.5) * 6, hub.id);
+    }
+  }
+
+  const polys: Poly[] = [];
+  const pairSeen = new Set<number>();
+  const checkPoly = (pts: { x: number; z: number }[], maxWaterRun: number, maxGrade: number) => {
+    const n = pts.length;
+    const wetA = new Array<boolean>(n), hh = new Array<number>(n);
+    let wet = 0, run = 0, maxRun = 0;
+    for (let i = 0; i < n; i++) {
+      wetA[i] = map.isWater(pts[i].x, pts[i].z);
+      hh[i] = map.heightAt(pts[i].x, pts[i].z);
+      if (wetA[i]) {
+        wet++; run++;
+        maxRun = Math.max(maxRun, run);
+        if (hh[i] < -1.5) return false;
+      } else run = 0;
+    }
+    const skip = new Array<boolean>(n).fill(false);
+    for (let i = 0; i < n; i++) if (wetA[i]) for (let k = -6; k <= 6; k++) if (i + k >= 0 && i + k < n) skip[i + k] = true;
+    for (let i = 1; i < n; i++) {
+      if (skip[i] || skip[i - 1]) continue;
+      const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) || 1;
+      if (Math.abs(hh[i] - hh[i - 1]) / d > maxGrade) return false;
+    }
+    let ext = 0, runs = 0;
+    for (let i = 0; i < n; i++) {
+      if (skip[i]) ext++;
+      if (wetA[i] && (i === 0 || !wetA[i - 1])) runs++;
+    }
+    if (runs > 1) return false;
+    return maxRun * SAMPLE <= maxWaterRun && wet <= n * 0.35 && ext <= (wet ? 17 : 0) + 0;
+  };
+  const bend = (a: number, b: number, amt: number) => {
+    const ax = sx[a], az = sz[a], bx = sx[b], bz = sz[b];
+    const len = Math.hypot(bx - ax, bz - az);
+    const nx = -(bz - az) / len, nz = (bx - ax) / len;
+    const off = (rand() - 0.5) * 2 * len * amt;
+    const cx = (ax + bx) / 2 + nx * off, cz = (az + bz) / 2 + nz * off;
+    const n = Math.max(2, Math.ceil(len / SAMPLE));
+    const pts: { x: number; z: number }[] = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, u = 1 - t;
+      pts.push({ x: u * u * ax + 2 * u * t * cx + t * t * bx, z: u * u * az + 2 * u * t * cz + t * t * bz });
+    }
+    return pts;
+  };
+  const uf = new Int32Array(sx.length).map((_, i) => i);
+  const find = (i: number): number => { while (uf[i] !== i) { uf[i] = uf[uf[i]]; i = uf[i]; } return i; };
+  const link = (a: number, b: number) => { uf[find(a)] = find(b); };
+  const pairKey = (a: number, b: number) => (a < b ? a * 65536 + b : b * 65536 + a);
+
+  for (let a = 0; a < sx.length; a++) {
+    for (const b of near(sx[a], sz[a], 175)) {
+      if (b <= a) continue;
+      const mx = (sx[a] + sx[b]) / 2, mz = (sz[a] + sz[b]) / 2;
+      const rr = Math.hypot(sx[a] - sx[b], sz[a] - sz[b]) / 2;
+      let blocked = false;
+      for (const c of near(mx, mz, rr)) {
+        if (c === a || c === b) continue;
+        if ((sx[c] - mx) ** 2 + (sz[c] - mz) ** 2 < rr * rr * 0.96) { blocked = true; break; }
+      }
+      if (blocked) continue;
+      const pts = bend(a, b, 0.09);
+      if (!checkPoly(pts, 64, 0.2)) continue;
+      pairSeen.add(pairKey(a, b));
+      link(a, b);
+      polys.push(makePoly(pts, rr * 2 > 120 && (a + b) % 5 === 0 ? RC.Arterial : RC.Street));
+    }
+  }
+
+  const hubNode = (hub: Hub) => {
+    let best = -1, bd = 1e18;
+    for (let i = 0; i < sx.length; i++) {
+      if (sh[i] !== hub.id) continue;
+      const d = (sx[i] - hub.x) ** 2 + (sz[i] - hub.z) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  };
+  const live = hubs.filter((h) => (h.node = hubNode(h)) >= 0);
+
+  const hubEdges: [number, number][] = [];
+  const inTree = new Set<number>([0]);
+  const hubPairs = new Set<number>();
+  while (inTree.size < live.length) {
+    let bi = -1, bj = -1, bd = 1e18;
+    for (const i of inTree) {
+      for (let j = 0; j < live.length; j++) {
+        if (inTree.has(j)) continue;
+        const d = Math.hypot(live[i].x - live[j].x, live[i].z - live[j].z);
+        if (d < bd) { bd = d; bi = i; bj = j; }
+      }
+    }
+    inTree.add(bj);
+    hubEdges.push([bi, bj]);
+    hubPairs.add(pairKey(bi, bj));
+  }
+  const extra: { i: number; j: number; d: number }[] = [];
+  for (let i = 0; i < live.length; i++) {
+    for (let j = i + 1; j < live.length; j++) {
+      if (hubPairs.has(pairKey(i, j))) continue;
+      const d = Math.hypot(live[i].x - live[j].x, live[i].z - live[j].z);
+      if (d < 900) extra.push({ i, j, d });
+    }
+  }
+  extra.sort((p, q) => p.d - q.d);
+  for (const e of extra.slice(0, 3)) hubEdges.push([e.i, e.j]);
+
+  const heap = new MinHeap();
+  const routeGrid = (ax: number, az: number, bx: number, bz: number) => {
+    const si = Math.round((ax + H) / GC), sj = Math.round((az + H) / GC);
+    const ti = Math.round((bx + H) / GC), tj = Math.round((bz + H) / GC);
+    const dist = new Float64Array(GN * GN).fill(1e12);
+    const prev = new Int32Array(GN * GN).fill(-1);
+    const closed = new Uint8Array(GN * GN);
+    heap.clear();
+    const s0 = sj * GN + si, t0 = tj * GN + ti;
+    dist[s0] = 0;
+    heap.push(s0, 0);
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1], [2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]];
+    while (heap.size) {
+      const cur = heap.pop();
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      if (cur === t0) break;
+      const ci = cur % GN, cj = (cur / GN) | 0;
+      const ch = map.heights[(cj * GC / map.cell) * map.n + (ci * GC / map.cell)];
+      for (const [di, dj] of dirs) {
+        const ni = ci + di, nj = cj + dj;
+        if (ni < 1 || nj < 1 || ni >= GN - 1 || nj >= GN - 1) continue;
+        const nh = map.heights[(nj * GC / map.cell) * map.n + (ni * GC / map.cell)];
+        if (nh < -1.2) continue;
+        const wx = gx(ni), wz = gx(nj);
+        const step = Math.hypot(di, dj) * GC;
+        const g = Math.abs(nh - ch) / step;
+        let cost = step * (1 + (g > 0.055 ? (g - 0.055) * 34 : 0));
+        if (map.isWater(wx, wz)) cost = step * 9;
+        else if (map.isWater(wx + 16, wz) || map.isWater(wx - 16, wz) || map.isWater(wx, wz + 16) || map.isWater(wx, wz - 16)) cost += step * 1.2;
+        else if (map.slopeAt(wx, wz) > 0.45) cost += step * 6;
+        const nid = nj * GN + ni;
+        const nd = dist[cur] + cost;
+        if (nd < dist[nid]) { dist[nid] = nd; prev[nid] = cur; heap.push(nid, nd); }
+      }
+    }
+    if (prev[t0] < 0 && t0 !== s0) return null;
+    const out: { x: number; z: number }[] = [];
+    for (let c = t0; c >= 0; c = prev[c]) out.push({ x: gx(c % GN), z: gx((c / GN) | 0) });
+    return out.reverse();
+  };
+
+  for (const [i, j] of hubEdges) {
+    const a = live[i].node, b = live[j].node;
+    const raw = routeGrid(sx[a], sz[a], sx[b], sz[b]);
+    if (!raw || raw.length < 2) continue;
+    raw[0] = { x: sx[a], z: sz[a] };
+    raw[raw.length - 1] = { x: sx[b], z: sz[b] };
+    let pts = simplify(raw, 11);
+    pts = chaikin(pts, 3);
+    pts = resample(pts, SAMPLE);
+    pts[0] = { x: sx[a], z: sz[a] };
+    pts[pts.length - 1] = { x: sx[b], z: sz[b] };
+    polys.push(makePoly(pts, RC.Highway));
+    link(a, b);
+  }
+
+  const comps = new Map<number, number[]>();
+  for (let i = 0; i < sx.length; i++) {
+    if (!live.some((h) => h.id === sh[i])) continue;
+    const r = find(i);
+    const arr = comps.get(r);
+    if (arr) arr.push(i); else comps.set(r, [i]);
+  }
+  let mainRoot = -1, mainSize = 0;
+  for (const [r, arr] of comps) if (arr.length > mainSize) { mainSize = arr.length; mainRoot = r; }
+  for (const [r, arr] of comps) {
+    if (r === mainRoot) continue;
+    let bp: { x: number; z: number }[] | null = null, bl = 1e18, ba = -1, bb = -1;
+    for (const a of arr) {
+      for (const b of near(sx[a], sz[a], 320)) {
+        if (find(b) !== mainRoot) continue;
+        const l = Math.hypot(sx[a] - sx[b], sz[a] - sz[b]);
+        if (l >= bl) continue;
+        const pts = bend(a, b, 0.07);
+        if (!checkPoly(pts, 64, 0.2)) continue;
+        bl = l; bp = pts; ba = a; bb = b;
+      }
+    }
+    if (bp) { polys.push(makePoly(bp, RC.Arterial)); link(ba, bb); }
+  }
+
+  const SEG = 32;
+  const segGrid = new Map<number, number[]>();
+  const segs: { p: number; i: number }[] = [];
+  const sk = (i: number, j: number) => (i + 512) * 1024 + (j + 512);
+  polys.forEach((p, pi) => {
+    for (let i = 0; i < p.pts.length - 1; i++) {
+      const id = segs.length;
+      segs.push({ p: pi, i });
+      const a = p.pts[i], b = p.pts[i + 1];
+      for (let ci = Math.floor(Math.min(a.x, b.x) / SEG); ci <= Math.floor(Math.max(a.x, b.x) / SEG); ci++) {
+        for (let cj = Math.floor(Math.min(a.z, b.z) / SEG); cj <= Math.floor(Math.max(a.z, b.z) / SEG); cj++) {
+          const k = sk(ci, cj);
+          const arr = segGrid.get(k);
+          if (arr) arr.push(id); else segGrid.set(k, [id]);
+        }
+      }
+    }
+  });
+  const splits: number[][] = polys.map(() => []);
+  const seenSeg = new Set<number>();
+  const cross: { a: number; sa: number; b: number; sb: number; over: number; so: number }[] = [];
+  const hashBit = (a: number, b: number) => (Math.imul(a * 31 + b, 2654435761) >>> 0) % 100;
+  for (const arr of segGrid.values()) {
+    for (let u = 0; u < arr.length; u++) {
+      for (let v = u + 1; v < arr.length; v++) {
+        const s1 = segs[arr[u]], s2 = segs[arr[v]];
+        if (s1.p === s2.p) continue;
+        const key = arr[u] < arr[v] ? arr[u] * 262144 + arr[v] : arr[v] * 262144 + arr[u];
+        if (seenSeg.has(key)) continue;
+        seenSeg.add(key);
+        const p1 = polys[s1.p], p2 = polys[s2.p];
+        const a = p1.pts[s1.i], b = p1.pts[s1.i + 1], c = p2.pts[s2.i], d = p2.pts[s2.i + 1];
+        const r1x = b.x - a.x, r1z = b.z - a.z, r2x = d.x - c.x, r2z = d.z - c.z;
+        const den = r1x * r2z - r1z * r2x;
+        if (Math.abs(den) < 1e-9) continue;
+        const t = ((c.x - a.x) * r2z - (c.z - a.z) * r2x) / den;
+        const w = ((c.x - a.x) * r1z - (c.z - a.z) * r1x) / den;
+        if (t <= 0.001 || t >= 0.999 || w <= 0.001 || w >= 0.999) continue;
+        const x = a.x + r1x * t, z = a.z + r1z * t;
+        if (map.isWater(x, z)) continue;
+        const s1d = p1.s[s1.i] + t * (p1.s[s1.i + 1] - p1.s[s1.i]);
+        const s2d = p2.s[s2.i] + w * (p2.s[s2.i + 1] - p2.s[s2.i]);
+        const hi = p1.cls === RC.Highway || p2.cls === RC.Highway;
+        const bothHi = p1.cls === RC.Highway && p2.cls === RC.Highway;
+        const angle = Math.abs(den) / (Math.hypot(r1x, r1z) * Math.hypot(r2x, r2z));
+        if (bothHi || (hi && angle > 0.5 && hashBit(s1.p, s2.p) < 40)) {
+          const over = p1.cls === RC.Highway ? s1.p : s2.p;
+          cross.push({ a: s1.p, sa: s1d, b: s2.p, sb: s2d, over, so: over === s1.p ? s1d : s2d });
+          continue;
+        }
+        splits[s1.p].push(s1d);
+        splits[s2.p].push(s2d);
+      }
+    }
+  }
+  for (const c of cross) {
+    const poly = polys[c.over];
+    const stops = [0, poly.total, ...splits[c.over], ...poly.overs];
+    const clear = stops.every((q) => Math.abs(q - c.so) > 82) && c.so > 82 && poly.total - c.so > 82;
+    if (clear) poly.overs.push(c.so);
+    else { splits[c.a].push(c.sa); splits[c.b].push(c.sb); }
+  }
+
+  const nodes: RNode[] = [];
+  const ng = new Map<number, number[]>();
+  const nodeAt = (x: number, z: number) => {
+    const ci = Math.floor(x / 16), cj = Math.floor(z / 16);
+    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
+      const a = ng.get(sk(i, j));
+      if (a) for (const id of a) if ((nodes[id].x - x) ** 2 + (nodes[id].z - z) ** 2 < 49) return id;
+    }
+    const id = nodes.length;
+    nodes.push({ id, x, z, y: 0, edges: [] });
+    const k = sk(ci, cj);
+    const a = ng.get(k);
+    if (a) a.push(id); else ng.set(k, [id]);
+    return id;
+  };
+
+  interface Raw { a: number; b: number; cls: number; xs: number[]; zs: number[]; p: number; s0: number }
+  const raws: Raw[] = [];
+  const edgeSeen = new Set<string>();
+  polys.forEach((p, pi) => {
+    const cuts = [0, ...splits[pi].sort((m, n) => m - n), p.total];
+    for (let k = 0; k < cuts.length - 1; k++) {
+      const s0 = cuts[k], s1 = cuts[k + 1];
+      if (s1 - s0 < 6) continue;
+      const pa = pointAt(p, s0), pb = pointAt(p, s1);
+      const a = nodeAt(pa.x, pa.z), b = nodeAt(pb.x, pb.z);
+      if (a === b) continue;
+      const mid: { x: number; z: number }[] = [];
+      for (let i = 0; i < p.pts.length; i++) if (p.s[i] > s0 + 2 && p.s[i] < s1 - 2) mid.push(p.pts[i]);
+      const pts = [{ x: nodes[a].x, z: nodes[a].z }, ...mid, { x: nodes[b].x, z: nodes[b].z }];
+      const sig = `${Math.min(a, b)}_${Math.max(a, b)}_${Math.round((s1 - s0) / 12)}`;
+      if (edgeSeen.has(sig)) continue;
+      edgeSeen.add(sig);
+      raws.push({ a, b, cls: p.cls, xs: pts.map((q) => q.x), zs: pts.map((q) => q.z), p: pi, s0 });
+    }
+  });
+
+  const uf2 = new Int32Array(nodes.length).map((_, i) => i);
+  const f2 = (i: number): number => { while (uf2[i] !== i) { uf2[i] = uf2[uf2[i]]; i = uf2[i]; } return i; };
+  for (const r of raws) uf2[f2(r.a)] = f2(r.b);
+  const csize = new Map<number, number>();
+  for (const n of nodes) csize.set(f2(n.id), (csize.get(f2(n.id)) ?? 0) + 1);
+  let keepRoot = -1, keepSize = 0;
+  for (const [r, s] of csize) if (s > keepSize) { keepSize = s; keepRoot = r; }
+  const remap = new Int32Array(nodes.length).fill(-1);
+  for (const n of nodes) {
+    if (f2(n.id) !== keepRoot) continue;
+    remap[n.id] = net.nodes.length;
+    net.nodes.push({ id: net.nodes.length, x: n.x, z: n.z, y: 0, edges: [] });
+  }
+
+  const groundProfile = (xs: number[], zs: number[]) => {
+    const n = xs.length;
+    const g = new Array<number>(n), wl = new Array<number>(n), wet = new Array<boolean>(n);
+    for (let i = 0; i < n; i++) {
+      g[i] = map.heightAt(xs[i], zs[i]);
+      wl[i] = map.waterLevelAt(xs[i], zs[i]);
+      wet[i] = g[i] < wl[i] + 0.4;
+    }
+    return { g, wl, wet };
+  };
+
+  for (const r of raws) {
+    if (remap[r.a] < 0 || remap[r.b] < 0) continue;
+    const a = remap[r.a], b = remap[r.b];
+    const { g, wl, wet } = groundProfile(r.xs, r.zs);
+    const n = r.xs.length;
+    const deck = new Uint8Array(n);
+    const y = new Array<number>(n);
+    const sm = g.map((_, i) => {
+      let s = 0, c = 0;
+      for (let k = -3; k <= 3; k++) { const q = Math.min(n - 1, Math.max(0, i + k)); if (!wet[q]) { s += g[q]; c++; } }
+      return c ? s / c : g[i];
+    });
+    for (let i = 0; i < n; i++) y[i] = sm[i];
+    for (let i = 0; i < n; i++) {
+      if (!wet[i]) continue;
+      let j = i;
+      while (j < n && wet[j]) j++;
+      let peak = 0;
+      for (let k = i; k < j; k++) peak = Math.max(peak, wl[k]);
+      let lo = i, hi = j - 1;
+      while (lo > 0 && i - lo < 6 && g[lo - 1] < peak + 2.5) lo--;
+      while (hi < n - 1 && hi - (j - 1) < 6 && g[hi + 1] < peak + 2.5) hi++;
+      lo = Math.max(1, lo - 1);
+      hi = Math.min(n - 2, hi + 1);
+      for (let k = lo; k <= hi; k++) {
+        const t = hi === lo ? 0 : (k - lo) / (hi - lo);
+        y[k] = Math.max(lerp(sm[lo], sm[hi], t), peak + 3.2);
+        deck[k] = DECK.Bridge;
+      }
+      i = hi;
+    }
+    const poly = polys[r.p];
+    let s = r.s0;
+    for (let i = 0; i < n; i++) {
+      if (i > 0) s += Math.hypot(r.xs[i] - r.xs[i - 1], r.zs[i] - r.zs[i - 1]);
+      for (const sc of poly.overs) {
+        const lift = 6.6 * smooth(70, 30, Math.abs(s - sc));
+        if (lift > 0.01) { y[i] += lift; if (lift > 1.2) deck[i] = DECK.Overpass; }
+      }
+    }
+    net.edges.push({
+      id: net.edges.length, a, b, cls: r.cls, width: WIDTH[r.cls], len: 0,
+      xs: Float32Array.from(r.xs), zs: Float32Array.from(r.zs), ys: Float32Array.from(y), deck,
+    });
+  }
+
+  for (const e of net.edges) {
+    let l = 0;
+    for (let i = 1; i < e.xs.length; i++) l += Math.hypot(e.xs[i] - e.xs[i - 1], e.zs[i] - e.zs[i - 1]);
+    e.len = l;
+    net.nodes[e.a].edges.push(e.id);
+    net.nodes[e.b].edges.push(e.id);
+  }
+
+  for (const nd of net.nodes) nd.y = map.heightAt(nd.x, nd.z);
+  for (let it = 0; it < 120; it++) {
+    let moved = 0;
+    for (const e of net.edges) {
+      const na = net.nodes[e.a], nb = net.nodes[e.b];
+      const lim = GRADE * 0.85 * e.len;
+      const diff = na.y - nb.y;
+      if (Math.abs(diff) > lim) {
+        const ex = ((Math.abs(diff) - lim) / 2) * Math.sign(diff);
+        na.y -= ex;
+        nb.y += ex;
+        moved++;
+      }
+    }
+    if (!moved) break;
+  }
+  for (const e of net.edges) {
+    const n = e.ys.length;
+    const d0 = net.nodes[e.a].y - e.ys[0], d1 = net.nodes[e.b].y - e.ys[n - 1];
+    let acc = 0;
+    const cum = new Float64Array(n);
+    for (let i = 1; i < n; i++) { acc += Math.hypot(e.xs[i] - e.xs[i - 1], e.zs[i] - e.zs[i - 1]); cum[i] = acc; }
+    for (let i = 0; i < n; i++) {
+      const t = acc > 0 ? cum[i] / acc : 0;
+      e.ys[i] += d0 * (1 - t) + d1 * t;
+    }
+    const floor = new Float64Array(n).fill(-1e9);
+    for (let i = 0; i < n; i++) if (e.deck[i] === DECK.Bridge) floor[i] = map.waterLevelAt(e.xs[i], e.zs[i]) + 2.4;
+    for (let k = 0; k < 10; k++) {
+      for (let i = 1; i < n - 1; i++) {
+        const lim = GRADE * (cum[i] - cum[i - 1]);
+        e.ys[i] = Math.min(e.ys[i - 1] + lim, Math.max(e.ys[i - 1] - lim, e.ys[i]));
+      }
+      for (let i = n - 2; i >= 1; i--) {
+        const lim = GRADE * (cum[i + 1] - cum[i]);
+        e.ys[i] = Math.min(e.ys[i + 1] + lim, Math.max(e.ys[i + 1] - lim, e.ys[i]));
+      }
+      for (let i = 1; i < n - 1; i++) if (e.ys[i] < floor[i]) e.ys[i] = floor[i];
+    }
+  }
+
+  for (const h of live) {
+    const nd = net.nearestNode(sx[h.node], sz[h.node]);
+    if (nd >= 0 && Math.hypot(net.nodes[nd].x - sx[h.node], net.nodes[nd].z - sz[h.node]) < 12) {
+      h.node = nd;
+      net.hubs.push(h);
+    }
+  }
+  net.index();
+  return net;
+}
