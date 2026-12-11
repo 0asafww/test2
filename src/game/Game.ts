@@ -23,6 +23,7 @@ import { CityEvents } from './events';
 import { Interior } from './interior';
 import { Romance } from './romance';
 import { BoardwalkLife } from './beachlife';
+import { buildGasStation, GAS } from './gasstation';
 import { buildMissions, type Mission } from './missions';
 import type { Car, Ped, Pickup, Rocket, HudState, ShopState, ShopItem } from './types';
 
@@ -340,6 +341,7 @@ export class Game {
     this.ambience = new Ambience(this);
     this.fx = new Particles(this.scene);
     this.litter = new Litter(this.scene);
+    buildGasStation(this);
     this.tracers = new Tracers(this.scene);
     this.pursuit = new Pursuit(this);
 
@@ -558,6 +560,7 @@ export class Game {
       nodeA: 0, nodeB: 0, prevA: 0, prevB: 0, burn: 0, dead: false, exploded: false, halfLen: spec.len / 2, halfW: spec.wid / 2, keep,
       stuck: 0, reverse: 0, revSteer: 1, police: type === 'police', mass: spec.mass, accel: spec.accel * rand(0.9, 1.05), maxSpeed: spec.maxSpeed * rand(0.92, 1.05),
       smokeT: 0, copsSpawned: false, shootCd: 1, thinkT: 0, skid: 0, clear: false, blocked: 0, lastHit: 0,
+      fuel: keep ? 1 : rand(0.35, 1),
     };
     this.cars.push(c);
     return c;
@@ -692,6 +695,7 @@ export class Game {
       { id: 'courier', x: 10, z: -50, r: 2.8, label: 'Kurye İşi', color: '#ffd23f', icon: '▣' },
       { id: 'race', x: -10, z: 110, r: 2.8, label: 'Sokak Yarışı', color: '#ff3fa4', icon: '⚑' },
       { id: 'vigilante', x: -170, z: -10, r: 2.8, label: 'Mahalle Temizliği', color: '#ff5050', icon: '✖' },
+      { id: 'fuel', x: GAS.spotX, z: GAS.spotZ, r: 3.6, label: 'Yakıt doldur ($30)', color: '#5ef2a5', icon: '⛽' },
     ];
     this.interior = new Interior(this); this.cafe = new Cafe(this); this.venues = new Venues(this);
     this.spots.push({ id: 'home', x: LOC.safe[0] + 6, z: LOC.safe[1], r: 2.6, label: 'Evin · içeri gir', color: '#ffd9a0', icon: '⌂' });
@@ -1172,9 +1176,27 @@ export class Game {
     const frozen = this.frozen || pl.dead;
     const autoG = this.isTouch && this.opts.autoGas && !this.touchBrake;
     const w = !frozen && (k.has('KeyW') || this.touchGas || autoG), s = !frozen && (k.has('KeyS') || this.touchBrake);
+    // yakıt: dolum sürerken araç kilitli, depo dolarsa para düşer
+    if (this.refuelT > 0) {
+      this.refuelT -= dt; c.vx *= 0.85; c.vz *= 0.85;
+      this.hud.progress = `Yakıt %${Math.min(100, Math.round((1 - this.refuelT / 3.5) * 100))}`;
+      if (Math.random() < 0.35) this.fx.spark(GAS.x + 0.55, groundHeight(GAS.x, GAS.z) + 0.6, GAS.z + 1.25, 1, 0x7bd88f);
+      if (this.refuelT <= 0) {
+        c.fuel = 1; this.spend(30); this.audio.cash(); this.hud.progress = '';
+        this.toast('Depo doldu (−$30)');
+      }
+    }
     const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
     const vF = c.vx * fx + c.vz * fz;
-    c.throttle = (w ? 1 : 0) - (s ? 1 : 0); c.brake = 0;
+    if ((c.fuel ?? 1) <= 0) {
+      c.throttle = 0; c.brake = 0;
+      if (!this.fuelWarn) { this.fuelWarn = true; this.toast('Yakıt bitti! Benzinliğe git'); }
+    } else {
+      this.fuelWarn = false;
+      if (this.refuelT <= 0) c.throttle = (w ? 1 : 0) - (s ? 1 : 0);
+      if (w) c.fuel = Math.max(0, (c.fuel ?? 1) - dt * 0.0016 * (0.35 + Math.abs(c.throttle)));
+    }
+    c.brake = 0;
     if (s && vF > 1.5) { c.throttle = 0; c.brake = 1; }
     if (frozen && !pl.dead) { c.brake = 0.6; c.throttle = 0; }
     c.hand = !frozen && k.has('Space');
@@ -1192,7 +1214,8 @@ export class Game {
     const pl = this.pl;
     for (const sp of this.spots) {
       if (Math.hypot(pl.x - sp.x, pl.z - sp.z) > sp.r + 1.2) continue;
-      if (sp.id === 'garage' ? !this.inCar : !!this.inCar) continue;
+      if (sp.id === 'fuel') { if (!this.inCar) continue; }
+      else if (sp.id === 'garage' ? !this.inCar : !!this.inCar) continue;
       return sp;
     }
     return null;
@@ -1217,6 +1240,7 @@ export class Game {
   private useSpot(sp: Spot) {
     if (this.romance?.use(sp.id)) return;
     if (this.cafe.use(sp.id) || this.venues.use(sp.id)) return;
+    if (sp.id === 'fuel') { this.startRefuel(); return; }
     if (sp.id === 'arcade') { this.interior.enter(); return; }
     if (sp.id === 'exit') { this.interior.exit(); return; }
     if (sp.id === 'bowl' || sp.id === 'hoop' || sp.id === 'dart') { this.interior.start(sp.id); return; }
@@ -2122,6 +2146,20 @@ export class Game {
   litter!: Litter;
   crowd: BeachCrowd | null = null;
   knifeCd = 0;
+  /** Benzinlikte dolum: kalan süre (sn). */
+  refuelT = 0;
+  private fuelWarn = false;
+  startRefuel() {
+    const c = this.inCar;
+    if (!c) { this.toast('Dolum için araçla pompaya yanaş'); return; }
+    if ((c.fuel ?? 1) > 0.98) { this.toast('Depo zaten dolu'); return; }
+    if (this.money < 30) { this.toast('Benzin için $30 gerekli'); return; }
+    this.refuelT = 3.5; this.fuelWarn = false;
+    c.vx = 0; c.vz = 0; c.throttle = 0;
+    this.hud.progress = 'Yakıt %0';
+    this.audio.impact(0.3, { x: this.player.x, y: 1, z: this.player.z });
+    this.toast('Depo dolduruluyor...');
+  }
   /** Bıçak: yakındaki hedefe saplar; arkadan gelirse sırtına girer ve ağır yaralar. */
   knife() {
     if (this.pl.dead || this.inCar || this.frozen || this.knifeCd > 0) return;

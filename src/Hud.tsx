@@ -233,6 +233,12 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: React.RefObject<HTML
           <div className="mt-1 h-2 w-56 overflow-hidden rounded-sm border border-black/70 bg-black/60">
             <div className="h-full transition-all" style={{ width: `${h.carHp}%`, background: h.carHp > 40 ? '#7bd88f' : h.carHp > 20 ? '#ffb23f' : '#ff3b3b' }} />
           </div>
+          <div className="mt-1 flex items-center gap-2">
+            <span className="text-[10px] tracking-widest text-white/50">⛽</span>
+            <div className="h-1.5 w-44 overflow-hidden rounded-sm border border-black/70 bg-black/60">
+              <div className="h-full transition-all" style={{ width: `${h.fuel}%`, background: h.fuel > 25 ? '#5ef2a5' : '#ffb23f' }} />
+            </div>
+          </div>
           <div className="mt-2 rounded-sm bg-black/50 px-3 py-1 text-sm tracking-widest text-cyan-200">📻 {h.radio} <span className="text-white/40">[Q]</span></div>
         </div>
       )}

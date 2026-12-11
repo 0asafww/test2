@@ -33,7 +33,7 @@ const EMPTY_PHONE: HudState['phone'] = { open: false, incidents: [], msgs: [], p
 export function makeHud(): HudState {
   return {
     mode: 'loading', hp: 100, armor: 0, money: 0, stars: 0, starsFlash: false,
-    weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, radio: STATIONS[0],
+    weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, fuel: 100, radio: STATIONS[0],
     clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
     prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '', intro: 0,
     shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: EMPTY_PHONE, map: false, gps: null, mini: null,
@@ -54,6 +54,7 @@ export function emitHud(g: Game, force = false) {
     const gears = [0, 9, 17, 26, 36, 50, 80]; let gear = 0; while (gear < 5 && Math.abs(vF) > gears[gear + 1]) gear++;
     h.gear = vF < -0.5 ? -1 : Math.abs(vF) < 0.5 ? 0 : gear + 1;
     h.carHp = Math.round(clamp(c.hp / c.maxHp, 0, 1) * 100);
+    h.fuel = Math.round(clamp(c.fuel ?? 1, 0, 1) * 100);
   }
   h.radio = STATIONS[g.audio.station];
   h.clock = clock(g);

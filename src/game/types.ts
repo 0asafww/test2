@@ -16,6 +16,8 @@ export interface Car {
   lastHit: number;
   dest?: { x: number; z: number };
   fleeing?: boolean; sink?: number; wakeT?: number; waitRed?: number;
+  /** 0..1 depo; yalnız oyuncunun sürdüğü araçta tükenir. */
+  fuel?: number;
 }
 
 export type PedKind = 'civ' | 'gang' | 'cop' | 'ally' | 'doc' | 'boss' | 'hostage' | 'swimmer' | 'sunbather';
@@ -63,7 +65,7 @@ export interface HudState {
   mode: 'loading' | 'menu' | 'playing' | 'paused' | 'dead';
   hp: number; armor: number; money: number; stars: number; starsFlash: boolean;
   weapon: { id: number; name: string; mag: number; reserve: number; reloading: boolean };
-  inCar: boolean; speed: number; gear: number; carHp: number; radio: string;
+  inCar: boolean; speed: number; gear: number; carHp: number; fuel: number; radio: string;
   clock: string; objective: string; mission: string; timer: number;
   subtitle: { speaker: string; text: string } | null; cine: boolean;
   banner: { title: string; sub: string; kind: 'pass' | 'fail' | 'info' } | null;
