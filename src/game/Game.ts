@@ -1067,6 +1067,14 @@ export class Game {
   private floatT = 0;
   private updatePlayerFoot(dt: number) {
     const pl = this.pl, k = this.keys;
+    // NaN konum koruması: bozuk bir hesap konumu NaN yaparsa karakter ÇİZİLMEZ ve
+    // kamera kırılır — başlangıç noktasına toparla.
+    if (!Number.isFinite(pl.x) || !Number.isFinite(pl.y) || !Number.isFinite(pl.z)) {
+      pl.x = LOC.start[0]; pl.z = LOC.start[1]; pl.y = groundHeight(pl.x, pl.z);
+      pl.vx = pl.vz = pl.vy = 0;
+      if (!pl.model.group.parent) this.scene.add(pl.model.group);
+      this.toast('Konum onarıldı');
+    }
     const frozen = this.frozen || pl.dead;
     let fw = 0, st = 0;
     if (!frozen) { fw = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0); st = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0); }
@@ -1157,6 +1165,7 @@ export class Game {
     try { this.animatePlayer(dt, sp); } catch (e) {
       console.error('[player] animatePlayer hatası', e);
       const m = pl.model;
+      if (!m.group.parent) this.scene.add(m.group);
       m.group.visible = true; m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw;
     }
   }
@@ -2080,9 +2089,14 @@ export class Game {
       this.toast(`★ Arananlar seviyesi: ${this.stars}`);
     }
   }
+  private copScratch: Car[] = [];
   private updatePolice(dt: number) {
     const pl = this.pl;
-    const cops = this.cars.filter((c) => c.police && !c.dead && c.driver === 'cop');
+    // GC: filter() her karede yeni dizi üretiyordu (60/sn × 2 → çöp toplayıcı FPS'i yiyordu);
+    // kalıcı tampon + tek geçiş sayım.
+    const cops = this.copScratch;
+    cops.length = 0;
+    for (const c of this.cars) if (c.police && !c.dead && c.driver === 'cop') cops.push(c);
     this.policeResetDone = false;
     if (this.stars > 0 && !pl.dead) {
       const desired = [0, 1, 2, 3, 4, 6][this.stars];
@@ -2097,12 +2111,14 @@ export class Game {
         }
       }
       let seen = false;
+      let copPedCount = 0;
+      for (const q of this.peds) if (q.kind === 'cop' && q.state !== 'dead') copPedCount++;
       for (const c of cops) {
         const d = Math.hypot(c.x - this.targetPos.x, c.z - this.targetPos.z);
         if (d < 30 || (d < 85 && !lineBlocked(this.col, c.x, c.z, this.targetPos.x, this.targetPos.z, 0.8))) seen = true; // görüş hattı kesilince gözden kaybolursun
         if (d > 340) { this.removeCar(c); continue; }
         // yaya polis çıkarma
-        if (!this.inCar && d < 30 && Math.hypot(c.vx, c.vz) < 10 && !c.copsSpawned && this.peds.filter((q) => q.kind === 'cop' && q.state !== 'dead').length < 2 + this.stars * 2) {
+        if (!this.inCar && d < 30 && Math.hypot(c.vx, c.vz) < 10 && !c.copsSpawned && copPedCount < 2 + this.stars * 2) {
           c.copsSpawned = true; c.mode = 'idle'; c.driver = 'none'; c.hand = true;
           const n = this.stars >= 3 ? 3 : 2;
           for (let i = 0; i < n; i++) {

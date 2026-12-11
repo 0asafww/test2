@@ -166,7 +166,9 @@ export class World {
         float hash(vec3 p){ p=fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
         float h2(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
         float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
-        float fbm(vec2 p){ float a=0.5, s=0.0; for(int i=0;i<5;i++){ s+=a*vn(p); p=p*2.03+vec2(17.3,9.1); a*=0.5; } return s; }
+        // PERFORMANS: fbm 5 → 3 oktav. Gökyüzü TAM EKRAN çizilir: 5 oktav × 2 çağrı = piksel
+        // başına ~40 gürültü örneği, telefonda en büyük GPU kalemlerinden biriydi.
+        float fbm(vec2 p){ float a=0.5, s=0.0; for(int i=0;i<3;i++){ s+=a*vn(p); p=p*2.03+vec2(17.3,9.1); a*=0.5; } return s; }
         void main(){
           vec3 d=normalize(vDir); float t=clamp(d.y,0.0,1.0);
           vec3 col=mix(bot,mid,smoothstep(0.0,0.22,t)); col=mix(col,top,smoothstep(0.18,0.85,t));
@@ -183,7 +185,9 @@ export class World {
           // bulutlar: ufka yansıtılmış düzlemde fbm, güneş yönüne göre kenar aydınlatması
           if(d.y>0.0){
             vec2 uv=d.xz/(d.y+0.18)*0.9+vec2(uTime*0.006,uTime*0.002);
-            float n=fbm(uv*1.3), n2=fbm(uv*1.3+sunDir.xz*0.12);
+            float n=fbm(uv*1.3);
+            // ikinci fbm yerine tek gürültü örneği: kenar aydınlatması ucuz vn ile
+            float n2=n+(vn(uv*9.0+sunDir.xz*3.0)-0.5)*0.35;
             float dens=smoothstep(0.62-uCover*0.34,0.95-uCover*0.2,n);
             float lit=clamp(0.55+(n-n2)*3.2,0.0,1.0);
             vec3 base=mix(vec3(0.32,0.34,0.42),vec3(1.0),lit)*(1.0-night*0.92);

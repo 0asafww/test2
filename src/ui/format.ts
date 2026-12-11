@@ -1,6 +1,6 @@
 // Arayüzde tek biçim kaynağı: para, mesafe, süre, yüzde ve tuş ipucu.
 // Saf fonksiyonlar: React'e bağlı değil, test edilebilir (src/ui/__tests__/format.test.ts).
-export const VERSION = '0.5';
+export const VERSION = '0.6';
 
 /** 12345 -> "12.345" (binlik ayırıcı sabit; cihaz yereline bağlı değil). */
 function group(n: number): string {
