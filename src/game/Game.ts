@@ -984,6 +984,16 @@ export class Game {
     if (this.bustedT > 0) this.bustedT -= dt;
     if (this.downT > 0) this.downT = Math.max(0, this.downT - dt);
 
+    // HAYALET ARAÇ KORUMASI: içinde olduğumuz araç listeden silindiyse (görev temizliği,
+    // patlama sonrası kaldırma) inCar işaretçisi hayalet araca bağlı kalıyordu — kamera
+    // gökte süzülüyor, karakter görünmüyor, tüm girdiler sürüşe kilitliyordu ("havadayım").
+    if (this.inCar && !this.cars.includes(this.inCar)) {
+      const ghost = this.inCar;
+      this.inCar = null; ghost.driver = 'none';
+      pl.model.group.visible = true;
+      pl.x = ghost.x; pl.z = ghost.z; pl.y = groundHeight(ghost.x, ghost.z); pl.vx = pl.vz = pl.vy = 0;
+      this.toast('Araç yok oldu — yere indirildin');
+    }
     if (this.inCar) this.driveInput(dt); else this.updatePlayerFoot(dt);
     if (this.mouse.has(0) && !this.frozen && !this.inCar && !pl.dead) {
       if (WEAPONS[pl.weapon].auto || this.fireEdge) this.firePlayer();
@@ -1053,6 +1063,8 @@ export class Game {
   // ---------------------------------------------------------------- oyuncu (yaya)
   private pursuit: Pursuit;
   private coyote = 0; private jumpBuf = 0; private landDip = 0; private stamina = 1; private carTick = 0; private pedTick = 0; private policeResetDone = false; private carSolidTick = 0;
+  /** havada takılma sayacı (updatePlayerFoot): yerden 8 m+ yukarıda 1.5 sn → zemine bırak */
+  private floatT = 0;
   private updatePlayerFoot(dt: number) {
     const pl = this.pl, k = this.keys;
     const frozen = this.frozen || pl.dead;
@@ -1098,6 +1110,10 @@ export class Game {
     }
     // dikey: coyote time + zıplama tamponu + değişken zıplama yüksekliği
     const gh = this.swimming ? WATER_Y - 0.22 : groundHeight(pl.x, pl.z);
+    // HAVADA TAKILMA KURTARMASI: yaya modunda yerden 8 m+ yukarıda 1.5 sn takılı kalırsan
+    // (bozuk durum / fırlatma / yüklenmeyen zemin) zemine bırakılır — "havadayım" kilitmesi.
+    this.floatT = pl.y > gh + 8 ? this.floatT + dt : 0;
+    if (this.floatT > 1.5) { pl.y = gh; pl.vy = 0; this.floatT = 0; this.toast('Yere bırakıldın'); }
     const onGround = pl.y <= gh + 0.07 && pl.vy <= 0.01;
     this.coyote = onGround ? 0.13 : Math.max(0, this.coyote - dt);
     this.jumpBuf = !frozen && k.has('Space') ? 0.16 : Math.max(0, this.jumpBuf - dt);
