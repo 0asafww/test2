@@ -123,6 +123,7 @@ export class World {
   private lastEnv = -99;
   private scene: THREE.Scene;
   private rnd = mulberry32(777);
+  private lowGpu = false;
   private oakList: [number, number, number][] = [];
   private palms: [number, number, number][] = [];
   indoor = false;
@@ -146,6 +147,8 @@ export class World {
 
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, col: Colliders) {
     this.scene = scene; this.col = col; this.renderer = renderer;
+    // Zayıf GPU (telefon): ağaç gölgeleri kapalı, uzak LOD sıkı — FPS için.
+    this.lowGpu = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || ('ontouchstart' in window && window.matchMedia('(pointer: coarse)').matches);
     this.pmrem = new THREE.PMREMGenerator(renderer);
     scene.fog = new THREE.Fog(0x888888, 60, 1100);
 
@@ -435,21 +438,28 @@ export class World {
     const m4 = (x: number, z: number, ry: number) => new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ry), new THREE.Vector3(1, 1, 1));
     const segs = Math.round((P - CITY_INT) / 6);
     const one = [new THREE.Color(1, 1, 1)];
-    const inter: THREE.Matrix4[] = [], lane: THREE.Matrix4[] = [];
+    // Çeyrek sektörlü birleştirme: 2×2 quadrant başına tek grup. Tüm şehir TEK mesh
+    // olsaydı her karede tüm yol üçgenleri çizilecekti; quadrant frustum culling ile
+    // bakmayan yarısı atlanır (GPU üçgen kazancı) — çizim çağrısı hâlâ düşük (~28).
+    const Q = 4;
+    const inter: THREE.Matrix4[][] = [[], [], [], []];
+    const lane: THREE.Matrix4[][] = [[], [], [], []];
     for (let a = 0; a <= NB; a++) for (let b = 0; b <= NB; b++) {
-      inter.push(m4(roadC(a), roadC(b), 0));
-      if (a < NB) for (let t = 0; t < segs; t++) lane.push(m4(roadC(a) + hi + 3 + t * 6, roadC(b), 0));
-      if (b < NB) for (let t = 0; t < segs; t++) lane.push(m4(roadC(a), roadC(b) + hi + 3 + t * 6, Math.PI / 2));
+      const q = (a < Q ? 0 : 1) * 2 + (b < Q ? 0 : 1);
+      inter[q].push(m4(roadC(a), roadC(b), 0));
+      if (a < NB) for (let t = 0; t < segs; t++) lane[q].push(m4(roadC(a) + hi + 3 + t * 6, roadC(b), 0));
+      if (b < NB) for (let t = 0; t < segs; t++) lane[q].push(m4(roadC(a), roadC(b) + hi + 3 + t * 6, Math.PI / 2));
     }
-    const grp = new THREE.Group();
-    // RENK DİZİSİ BOYUTU MATRİS DİZİSİYLE EŞLEŞMELİ: eskiden hücre başına 1 matris/1 renkti;
-    // şimdi TÜM şehrin yolları tek çağrıda — 81 kavşak / yüzlerce şerit matrisi, hepsine beyaz renk.
-    const cols = (n: number) => Array.from({ length: n }, () => one[0]);
-    this.kitMerged(['Street_4WayIntersection', 'Street_4Lane'], [inter, lane], [cols(inter.length), cols(lane.length)], grp, true);
-    for (const m of grp.children) (m as THREE.Mesh).frustumCulled = false;
-    this.scene.add(grp);
-    // Hep görünür tek grup: yağmur ıslaklığı toplaması ve görünürlük döngüsü için listede kalır.
-    this.roadGroups.push({ g: grp, x: 0, z: 0, r: 0 });
+    for (let q = 0; q < 4; q++) {
+      if (!inter[q].length && !lane[q].length) continue;
+      const qa = q < 2 ? 0 : 1, qb = q % 2;
+      const grp = new THREE.Group();
+      const cols = (n: number) => Array.from({ length: n }, () => one[0]);
+      // RENK DİZİSİ BOYUTU MATRİS DİZİSİYLE EŞLEŞMELİ
+      this.kitMerged(['Street_4WayIntersection', 'Street_4Lane'], [inter[q], lane[q]], [cols(inter[q].length), cols(lane[q].length)], grp, true);
+      this.scene.add(grp);
+      this.roadGroups.push({ g: grp, x: roadC(qa * 4 + 2), z: roadC(qb * 4 + 2), r: 120 });
+    }
   }
 
   /** Kuzey bulvarında kısa bir tünel: iki portal, beton duvar/tavan, üstünde çim tepesi
@@ -1221,7 +1231,9 @@ export class World {
     for (const [x, z, sc] of this.oakList) oaks.push([x, 0, z, rnd() * 6.28, sc]);
     for (let n = 0; n < 30; n++) fat.push([-330 + rnd() * 660, 0, 346 + rnd() * 6, rnd() * 6.28, 0.9 + rnd() * 0.5]);
     for (const [name, h, list, r] of [['k_tree_oak', 8, oaks, 0.6], ['k_tree_fat', 6, fat, 0.6], ['k_bush_large', 1.4, bushes, 0.5]] as const) {
-      const g = instProp(name, h, list as any); if (g) this.scene.add(g);
+      // AĞAÇ GÖLGESİ zayıf GPU'da kapalı: gölge geçişinde tüm şehir ağaçları yeniden
+      // çiziliyordu (ağaçlar FPS düşürüyor şikâyeti).
+      const g = instProp(name, h, list as any, !this.lowGpu); if (g) this.scene.add(g);
       if (r === 0.6) (list as any).forEach(([x, , z]: number[]) => this.col.addCirc({ x, z, r: 0.5, h: 8 }));
     }
 
@@ -1586,12 +1598,13 @@ export class World {
         rg.g.visible = vis; rg.on = vis;
       }
       // Histerezis: sınırda duran bölge her karede açılıp kapanmasın (görsel pop + derleme).
+      // lodFarK: telefonda uzak LOD mesafesi sıkılır (sise göre kaybolur, GPU üçgen tasarrufu).
       const hys = 12;
       for (const ch of this.cityChunks) {
         if (!ch || !ch.hiG || !ch.lodG) continue;
         const d = Math.hypot(ch.x - cam.position.x, ch.z - cam.position.z);
         const near = d < this.viewFar * 0.15 + (ch.hiG.visible ? hys : 0);
-        const far = !near && d < this.viewFar * 1.12 + (ch.lodG.visible ? hys : 0);
+        const far = !near && d < this.viewFar * this.lodFarK + (ch.lodG.visible ? hys : 0);
         if (near !== ch.hiG.visible) ch.hiG.visible = near;
         if (far !== ch.lodG.visible) ch.lodG.visible = far;
       }
@@ -1616,6 +1629,8 @@ export class World {
     this.beaconMat.color.multiply(BEACON_TINT);
   }
   private lodT = 0; private lodX = 1e9; private lodZ = 1e9;
+  /** Uzak bina LOD kesim katsayısı (viewFar ile çarpılır); telefonda sıkılaştırılır. */
+  lodFarK = 1.12;
 
   /** Yükleme ekranında: bütün bölgeleri geçici olarak görünür yap.
    *  Shader ön derlemesi yalnız görünür nesneleri gezer; bu olmadan uzak bir bölge

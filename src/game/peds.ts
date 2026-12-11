@@ -569,9 +569,17 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     else an.play('idle', 1);
     an.pose = p.script?.arrived && p.script.pose && p.script.pose !== 'none' ? p.script.pose : aiming ? 'aim' : p.state === 'surrender' ? 'up' : p.state === 'phone' ? 'phone' : p.state === 'cower' ? 'cower' : 'none';
     an.pitch = p.aimPitch;
-    // animasyon LOD: uzaktaki (>60 m) ped iskeleti 2 karede bir güncellenir
+    // animasyon LOD: 3 kademe — <60 m her kare, 60-90 m 2 karede bir, >90 m 4 karede bir
+    // (iskelet güncellemesi CPU'yu yer; uzak NPC'nin pozu kaba güncellenir, görünüm aynı)
     const dx = p.x - g.pl.x, dz = p.z - g.pl.z;
-    if (dx * dx + dz * dz > 3600) { p.lodT = ((p.lodT ?? 0) + dt); if (((p.id + Math.floor(performance.now() / 16)) & 1) === 0) { an.update(p.lodT); p.lodT = 0; } } else { p.lodT = 0; an.update(dt); }
+    const dd2 = dx * dx + dz * dz;
+    if (dd2 > 8100) {
+      p.lodT = (p.lodT ?? 0) + dt;
+      if (((p.id + Math.floor(performance.now() / 64)) & 3) === 0) { an.update(p.lodT); p.lodT = 0; }
+    } else if (dd2 > 3600) {
+      p.lodT = (p.lodT ?? 0) + dt;
+      if (((p.id + Math.floor(performance.now() / 16)) & 1) === 0) { an.update(p.lodT); p.lodT = 0; }
+    } else { p.lodT = 0; an.update(dt); }
   }
   // yakın NPC adımları: 12 m içinde duyulur (ses motoru kategori tavanıyla sınırlar)
   if (sp > 0.6 && !swimming) {
@@ -588,11 +596,11 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   // Çömelme: siperdeyken VE eğil-duruşundayken model alçalır (crouch hissi).
   const crouch = p.state === 'cover' || p.stance === 'crouch' ? 0.72 : 1;
   p.model.group.scale.y = (p.model.group.scale.y || 1) + (crouch - (p.model.group.scale.y || 1)) * Math.min(1, dt * 6);
-  // Akıllı görünürlük: mesafe (kaliteye göre) + frustum konisi (kamera arkasındaki ped çizilmez —
-  // eskiden 150 m çemberin tamamı görünürdü; dönünce yarı yarıya fazla entity çiziliyordu)
+  // Akıllı görünürlük: mesafe (kaliteye göre, telefonda daha sıkı) + frustum konisi
+  // (kamera arkasındaki ped çizilmez — eskiden 150 m çemberin tamamı görünürdü)
   const dcam = Math.sqrt(cd2) || 1;
   const camDot = (cdx * g.camDir.x + cdz * g.camDir.z) / dcam;
-  const pedFar = Math.min(150, 85 + g.gfx.dist * 0.08);
+  const pedFar = Math.min(g.isTouch ? 105 : 150, 85 + g.gfx.dist * 0.08);
   p.model.group.visible = cd2 < 400 || (cd2 < pedFar * pedFar && camDot > 0.3);
   setShadow(p.model.group, cd2 < 1600);
   // Aksesuar (şapka/gözlük/çanta) 50 m ötesinde gizlenir: ped başına ~3 çizim çağrısı kazanç

@@ -67,11 +67,13 @@ export function applyGfx(g: Game) {
   sun.castShadow = gf.shadows > 0;
   const ms = gf.shadows >= 3 ? 4096 : gf.shadows === 2 ? 2048 : 1024;
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
-  // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·1.12) sis bitiminden önce kalmalı.
-  // Aksi halde adaptif kalite viewK'yı düşürdüğünde binalar sisin dışında aniden kaybolur.
+  // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·lodK) sis bitiminden önce kalmalı.
   // TAVAN (640 m): yüksek preset'te dist 1100 iken bölge kesimi de 1100+ oluyordu — kamera
   // dönerken yarım şehir birden frustum'a girip kareyi kilitliyordu (dönüş takılması).
-  { const far = Math.min(640, Math.max(300, gf.dist * 0.92)) * g.viewK; g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * 1.05); }
+  // TELEFON: uzak bina LOD'u 0.75×viewFar'da kesilir + sis de orada biter — uzak şehir
+  // geometrisi tamamen çizilmez (ağaçlar/binalar/arabalar/toplam FPS yükü düşer).
+  const lodK = g.isTouch ? 0.75 : 1.05;
+  { const far = Math.min(640, Math.max(300, gf.dist * 0.92)) * g.viewK; g.world.viewFar = far; g.world.viewNear = far * 0.45; g.world.lodFarK = lodK; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * lodK); }
   // Doku kalitesi bütçesi: telefonda 512 ile SINIRLI (1024 = iOS'ta doku bozulması/bellek
   // baskısı). Yeni değer bir SONRAKİ açılışta uygulanır (dokular yüklemede küçültülür).
   TEX.max = Math.min(gf.tex, g.isTouch ? 512 : 1024);
