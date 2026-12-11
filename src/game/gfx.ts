@@ -18,7 +18,7 @@ export const GFX_PRESETS: Record<'low' | 'medium' | 'high', Omit<Gfx, 'preset' |
 export function loadGfx(g: Game) {
   try {
     const raw = localStorage.getItem(GFX_KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { g.gfx = { tex: 512, ...g.gfx, ...s }; g.baseScale = g.gfx.scale; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
+    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { g.gfx = { ...g.gfx, ...s }; if (!g.gfx.tex) g.gfx.tex = 512; g.baseScale = g.gfx.scale; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
     g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length);
   } catch { /* */ }
   // ilk açılış: donanım tahmini
