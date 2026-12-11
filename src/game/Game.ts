@@ -958,6 +958,15 @@ export class Game {
     this.ambience.update(dt);
     this.cafe.update(dt); this.venues.update(dt); this.updateDisc(dt);
     this.interior.update(dt);
+    // İÇ MEKÂN BAYRAĞI ONARIMI: inside bayrağı takılı kaldıysa (kapıdan çıkıp bayrak
+    // kalmış) oyuncu odada sanılıyor — tavan kısması, iç mekan sisi, kamera bozuk. Oda
+    // sınırlarının 3 m dışına çıkıldıysa bayrak zorla kapatılır.
+    {
+      const V = this.venues?.inside && this.venues.current ? VENUES[this.venues.current] : null;
+      if (V && (Math.abs(pl.x - V.x) > V.hx + 3 || Math.abs(pl.z - V.z) > V.hz + 3)) { this.venues.forceExit(); this.toast('Mekândan çıktın'); }
+      if (this.cafe?.inside && (Math.abs(pl.x - CAFE.x) > CAFE.hx + 3 || Math.abs(pl.z - CAFE.z) > CAFE.hz + 3)) { this.cafe.forceExit(); this.toast('Kafeden çıktın'); }
+      if (this.interior?.inside && (Math.abs(pl.x - INT.x) > INT.hx + 3 || Math.abs(pl.z - INT.z) > INT.hz + 3)) { this.interior.forceExit(); this.toast('Eğlence merkezinden çıktın'); }
+    }
     if (this.autoReloadT > 0) { this.autoReloadT -= dt; if (this.autoReloadT <= 0) this.reload(); }
     this.updateDialog(dt);
     this.updateMissions(dt);
@@ -2548,11 +2557,16 @@ export class Game {
       }
     }
     // İç mekânda kamera tavanın üstüne çıkmasın (dışarısı/deniz görünmesin).
+    // Ayrıca İÇ MEKÂNDA kamera mesafesi kısaltılır: odanın duvarı küçük, 3.9 m gerideki
+    // kamera duvarın DIŞINA taşıyor — ekranın yarısı dışarısı, yarısı karanlık oda
+    // görünüyordu ve karakter duvar arkasında "kayboluyordu".
     let indoorCeilCam = Infinity;
     if (this.venues?.inside) indoorCeilCam = Math.min(indoorCeilCam, 3.6);
     if (this.cafe?.inside) indoorCeilCam = Math.min(indoorCeilCam, 3.8);
     if (this.interior?.inside) indoorCeilCam = Math.min(indoorCeilCam, 5.6);
-    if (indoorCeilCam < Infinity) pivot.y = Math.min(pivot.y, indoorCeilCam - 0.3);
+    const indoor = indoorCeilCam < Infinity;
+    if (indoor) pivot.y = Math.min(pivot.y, indoorCeilCam - 0.3);
+    if (indoor && this.camMode !== 3) { dist = Math.min(dist, 2.0); shoulder *= 0.35; }
     const F = _camF.set(Math.sin(yaw) * Math.cos(cp), Math.sin(cp), Math.cos(yaw) * Math.cos(cp));
     const R = _camR.set(-Math.cos(yaw), 0, Math.sin(yaw));
     const desired = _camDesired.copy(pivot).addScaledVector(F, -dist).addScaledVector(R, shoulder);
@@ -2565,7 +2579,7 @@ export class Game {
       if (tHit < len + 0.4) desired.copy(pivot).addScaledVector(dv, Math.max(1.0, tHit - 0.4));
     }
     desired.y = Math.max(desired.y, 0.5 + groundHeight(desired.x, desired.z), WATER_Y + 0.55);
-    if (indoorCeilCam < Infinity) desired.y = Math.min(desired.y, indoorCeilCam - 0.2);
+    if (indoor) desired.y = Math.min(desired.y, indoorCeilCam - 0.2);
     if (this.introT > 0) {
       const k = clamp(1 - this.introT / 1.6, 0, 1), e = k * k * (3 - 2 * k);
       desired.set(this.pl.x + 55 * (1 - e), desired.y + 26 * (1 - e), this.pl.z + 55 * (1 - e));
