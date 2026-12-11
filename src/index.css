@@ -4,6 +4,11 @@ html, body, #root { margin: 0; height: 100%; background: #000; overflow: hidden;
 body { user-select: none; -webkit-user-select: none; cursor: default; }
 canvas { display: block; outline: none; }
 
+/* Dokunmatik: araç göstergesi butonların altında kalmasın; araçtayken mini harita gizlenir. */
+.hud-touch .hud-speedo { display: none; }
+.hud-touch .hud-mini.hud-in-car { display: none; }
+.hud-touch .hud-mini { transform: scale(0.82); transform-origin: bottom left; }
+
 @keyframes slideIn { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes areaIn { 0% { opacity: 0; transform: translateY(8px); } 8% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes bannerIn { from { transform: translateX(-50%) scale(1.8); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }

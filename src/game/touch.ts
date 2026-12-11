@@ -21,10 +21,12 @@ const CSS = `
 #tc .btn.on{background:rgba(255,60,160,.6);border-color:#fff}
 #tc .btn.big{--b:86px;background:rgba(255,40,100,.45)}
 #tc .btn.sm{--b:46px;font-size:10px}
-#tc .top{position:absolute;pointer-events:auto;top:max(8px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:5px}
+/* Dikeyde üst bar sağ kenara iner: görev başlığı ve para ile çakışmaz. */
+#tc .top{position:absolute;pointer-events:auto;top:calc(140px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+@media (orientation:landscape){#tc .top{top:max(8px,env(safe-area-inset-top));left:50%;right:auto;transform:translateX(-50%);flex-direction:row;align-items:center}}
 #tc .top .btn{position:static}
 #tc .zs{left:0;bottom:0;width:52%;height:62%;display:none}
-#tc .wheel{position:absolute;left:50%;bottom:24px;width:230px;height:64px;margin-left:-115px;border-radius:32px;border:2px solid rgba(255,255,255,.4);background:rgba(20,10,40,.35);pointer-events:none;display:none}
+#tc .wheel{position:absolute;left:12px;bottom:18px;width:150px;height:56px;border-radius:28px;border:2px solid rgba(255,255,255,.4);background:rgba(20,10,40,.35);pointer-events:none;display:none}
 #tc .wheel i{position:absolute;top:50%;left:50%;width:56px;height:56px;margin:-28px 0 0 -28px;border-radius:50%;background:rgba(255,80,170,.6);border:2px solid #fff}
 #tc .btn.gas{--b:96px;background:rgba(40,200,120,.45)}
 #tc .btn.brk{--b:74px;background:rgba(255,60,60,.45)}
@@ -85,7 +87,7 @@ export class TouchControls {
     zl.style.height = portrait ? '38%' : '58%'; zr.style.height = portrait ? '60%' : '100%'; zr.style.width = portrait ? '100%' : '52%';
     // Araçta direksiyon alanı: sol yarı, tam yükseklik (gaz/fren sağ altta kalır).
     zs.style.left = '0'; zs.style.bottom = '0'; zs.style.width = portrait ? '100%' : '55%'; zs.style.height = portrait ? '52%' : '72%';
-    wh.style.left = portrait ? '50%' : '26%';
+    wh.style.left = portrait ? '12px' : '26%';
   }
 
   private setKey(code: string, down: boolean) {
@@ -118,7 +120,7 @@ export class TouchControls {
     const zs = this.root.querySelector('.zs') as HTMLElement, wheel = this.root.querySelector('.wheel i') as HTMLElement;
     let sid = -1, sx = 0;
     zs.addEventListener('pointerdown', (e) => { if (sid >= 0) return; sid = e.pointerId; zs.setPointerCapture(e.pointerId); sx = e.clientX; this.g.touchSteer = 0; this.g.audioResume(); });
-    zs.addEventListener('pointermove', (e) => { if (e.pointerId !== sid) return; const v = Math.max(-1, Math.min(1, (e.clientX - sx) / 90)); this.g.touchSteer = v; wheel.style.transform = `translateX(${v * 85}px)`; });
+    zs.addEventListener('pointermove', (e) => { if (e.pointerId !== sid) return; const v = Math.max(-1, Math.min(1, (e.clientX - sx) / 90)); this.g.touchSteer = v; wheel.style.transform = `translateX(${v * 40}px)`; });
     const endS = (e: PointerEvent) => { if (e.pointerId !== sid) return; sid = -1; this.g.touchSteer = null; wheel.style.transform = 'translateX(0)'; };
     zs.addEventListener('pointerup', endS); zs.addEventListener('pointercancel', endS);
 

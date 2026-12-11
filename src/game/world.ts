@@ -134,7 +134,10 @@ export class World {
   private breakables: { kind: 'lamp' | 'signal'; i: number; x: number; z: number; c: Circ; dead: boolean }[] = [];
   private lampMeshes: THREE.InstancedMesh[] = [];
   private signalMeshes: THREE.InstancedMesh[] = [];
-  private debris: { g: THREE.Group; t: number }[] = [];
+  /** Devrilen direkler hazır havuzdan gelir: oyun sırasında geometri/materyal üretilmez. */
+  private debrisFree: Record<'lamp' | 'signal', THREE.Group[]> = { lamp: [], signal: [] };
+  private debrisActive: { g: THREE.Group; kind: 'lamp' | 'signal'; t: number }[] = [];
+  private debrisPool: THREE.Group[] = [];
   private fogCol = new THREE.Color();
   private tmpA = new THREE.Color();
   private renderer: THREE.WebGLRenderer;
@@ -277,6 +280,7 @@ export class World {
     this.buildRoadsMarkings();
     this.buildLampsAndPalms();
     this.buildTrafficLights();
+    this.buildDebrisPool();
     this.buildRiver();
     this.buildSuburbHouses();
     this.buildNewDistrict();
@@ -1423,38 +1427,65 @@ export class World {
     for (const im of best.kind === 'lamp' ? this.lampMeshes : this.signalMeshes) {
       im.setMatrixAt(best.i, zero); im.instanceMatrix.needsUpdate = true;
     }
-    const g = new THREE.Group();
-    const pivot = new THREE.Group();
-    const dark = new THREE.MeshBasicMaterial({ color: 0x23262d });
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.12, 6.4, 6), dark);
-    pole.position.y = 3.2; pivot.add(pole);
-    if (best.kind === 'signal') {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.3, 0.34), new THREE.MeshBasicMaterial({ color: 0x15161a }));
-      box.position.set(0, 6.5, 0.2); pivot.add(box);
-      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.1), new THREE.MeshBasicMaterial({ color: 0x5a1a12, toneMapped: false }));
-      lens.position.set(0, 6.5, 0.42); pivot.add(lens);
-    } else {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.09), dark);
-      arm.position.set(0.7, 6.75, 0); pivot.add(arm);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.09, 0.3), new THREE.MeshBasicMaterial({ color: 0x3a3020 }));
-      head.position.set(1.36, 6.7, 0); pivot.add(head);
+    const g = this.takeDebris(best.kind);
+    if (g) {
+      g.position.set(best.x, groundHeight(best.x, best.z), best.z);
+      g.rotation.y = Math.random() * Math.PI * 2;
     }
-    pivot.rotation.z = 0.08;
-    g.add(pivot); g.position.set(best.x, groundHeight(best.x, best.z), best.z);
-    g.rotation.y = Math.random() * Math.PI * 2;
-    this.scene.add(g);
-    this.debris.push({ g, t: 0 });
     return best.kind;
   }
 
+  /** Havuzdan hazır devrik direk al; yenisi yoksa en eskiyi geri kullan. */
+  private takeDebris(kind: 'lamp' | 'signal'): THREE.Group | null {
+    let g = this.debrisFree[kind].pop();
+    if (!g) {
+      const i = this.debrisActive.findIndex((d) => d.kind === kind);
+      if (i >= 0) { g = this.debrisActive[i].g; this.debrisActive.splice(i, 1); }
+    }
+    if (!g) return null;
+    const pivot = g.userData.pivot as THREE.Group | undefined;
+    if (pivot) pivot.rotation.z = 0.08;
+    g.visible = true;
+    this.debrisActive.push({ g, kind, t: 0 });
+    return g;
+  }
+
+  /** Oyun sırasında geometri/materyal üretmemek için devrik direkleri baştan kur. */
+  private buildDebrisPool() {
+    const dark = new THREE.MeshStandardMaterial({ color: 0x23262d, roughness: 0.55, metalness: 0.5 });
+    const housing = new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 0.55, metalness: 0.3 });
+    const lens = new THREE.MeshStandardMaterial({ color: 0x5a1a12, emissive: 0x2a0805, roughness: 0.4 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0x3a3020, roughness: 0.7 });
+    for (const kind of ['lamp', 'signal'] as const) for (let i = 0; i < 10; i++) {
+      const g = new THREE.Group(), pivot = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.12, 6.4, 6), dark);
+      pole.position.y = 3.2; pivot.add(pole);
+      if (kind === 'signal') {
+        const box = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.3, 0.34), housing);
+        box.position.set(0, 6.5, 0.2); pivot.add(box);
+        const l = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.1), lens);
+        l.position.set(0, 6.5, 0.42); pivot.add(l);
+      } else {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.09), dark);
+        arm.position.set(0.7, 6.75, 0); pivot.add(arm);
+        const h = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.09, 0.3), headMat);
+        h.position.set(1.36, 6.7, 0); pivot.add(h);
+      }
+      g.add(pivot); g.userData.pivot = pivot; g.userData.kind = kind;
+      g.position.set(0, -80, 0); g.visible = false;
+      this.scene.add(g);
+      this.debrisPool.push(g); this.debrisFree[kind].push(g);
+    }
+  }
+
   private updateDebris(dt: number) {
-    for (let i = this.debris.length - 1; i >= 0; i--) {
-      const d = this.debris[i]; d.t += dt;
+    for (let i = this.debrisActive.length - 1; i >= 0; i--) {
+      const d = this.debrisActive[i]; d.t += dt;
       const pivot = d.g.children[0]; if (pivot) pivot.rotation.z = Math.min(1.52, 0.08 + d.t * 4.2);
       if (d.t < 16) continue;
-      this.scene.remove(d.g);
-      d.g.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh) return; m.geometry.dispose(); (m.material as THREE.Material).dispose(); });
-      this.debris.splice(i, 1);
+      d.g.visible = false; d.g.position.set(0, -80, 0);
+      this.debrisFree[d.kind].push(d.g);
+      this.debrisActive.splice(i, 1);
     }
   }
 
@@ -1511,6 +1542,8 @@ export class World {
   allVisibleForCompile(on: boolean) {
     for (const rg of this.roadGroups) { rg.on = undefined; rg.g.visible = on; }
     for (const ch of this.cityChunks) { if (!ch || !ch.hiG || !ch.lodG) continue; ch.hiG.visible = on; ch.lodG.visible = on; }
+    // Devrik direkler yeraltında hazır bekler; derleme sırasında görünür yapılıp gölgelendiricileri yüklenir.
+    for (const g of this.debrisPool) g.visible = on;
     this.lodT = 0;
   }
 

@@ -129,6 +129,8 @@ function Stars({ n, flash }: { n: number; flash: boolean }) {
 }
 
 export function Hud({ h, miniRef }: { h: HudState; miniRef: React.RefObject<HTMLCanvasElement | null> }) {
+  // Dokunmatikte araç göstergesi butonların altında kalıyor; mini harita da aracı kapatıyor.
+  const coarse = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
   const playing = h.mode === 'playing' || h.mode === 'dead' || h.mode === 'paused';
   const hide = !playing;
   return (
@@ -200,7 +202,7 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: React.RefObject<HTML
 
       {/* sol alt: minimap & can */}
       {(
-        <div className="absolute bottom-6 left-6" style={{ visibility: h.cine ? 'hidden' : 'visible' }}>
+        <div className={`absolute bottom-6 left-6 hud-mini${coarse && h.inCar ? ' hidden' : ''}`} style={{ visibility: h.cine ? 'hidden' : 'visible' }}>
           <div key={h.areaKey} className="mb-2 text-2xl tracking-[0.2em] text-white" style={{ fontFamily: FONT, textShadow: '0 2px 0 #000', animation: 'areaIn 4s ease-out forwards' }}>{h.area}</div>
           <div className="relative h-[168px] w-[300px] overflow-hidden rounded-lg border-[3px] border-white/80 bg-black/50 shadow-[0_0_25px_rgba(0,0,0,0.8)]">
             <canvas ref={miniRef} width={300} height={168} className="block" />
@@ -223,8 +225,8 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: React.RefObject<HTML
       )}
 
       {/* sağ alt: hız göstergesi */}
-      {!h.cine && h.inCar && (
-        <div className="absolute bottom-6 right-6 flex flex-col items-end">
+      {!h.cine && h.inCar && !coarse && (
+        <div className="absolute bottom-6 right-6 flex flex-col items-end hud-speedo">
           <div className="flex items-end gap-3">
             <div className="text-3xl text-white/70" style={{ fontFamily: FONT }}>{h.gear < 0 ? 'R' : h.gear === 0 ? 'N' : h.gear}</div>
             <div className="text-8xl leading-none text-white" style={{ fontFamily: FONT, textShadow: '0 4px 0 #000, 0 0 18px rgba(255,80,170,0.6)' }}>{h.speed}</div>

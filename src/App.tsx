@@ -55,13 +55,14 @@ export default function App() {
     };
   }, []);
 
-  const touch = isTouchDevice();
+  // Oyun kurulduktan sonra gerçek cihaz bilgisini kullan (emülasyonda ilk kare yanıltabilir).
+  const touch = gameRef.current?.isTouch ?? isTouchDevice();
   const mode = hud?.mode ?? 'loading';
   return (
     <div className="fixed inset-0 overflow-hidden bg-black">
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       {hud && (touch
-        ? <div className="absolute left-0 top-0" style={{ transform: 'scale(0.58)', transformOrigin: '0 0', width: '172.4%', height: '172.4%', pointerEvents: 'none' }}><Hud h={hud} miniRef={miniRef} /></div>
+        ? <div className="absolute left-0 top-0 hud-touch" style={{ transform: 'scale(0.58)', transformOrigin: '0 0', width: '172.4%', height: '172.4%', pointerEvents: 'none' }}><Hud h={hud} miniRef={miniRef} /></div>
         : <Hud h={hud} miniRef={miniRef} />)}
       {hud && hud.mini && mode === 'playing' && (
         <div className="pointer-events-none absolute bottom-28 left-1/2 z-30 w-[min(86vw,420px)] -translate-x-1/2 rounded-2xl bg-black/70 p-3 text-center text-white">
