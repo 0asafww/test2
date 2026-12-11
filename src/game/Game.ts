@@ -168,7 +168,7 @@ export class Game {
     this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · ${fmtMoney(-40)}`, 'money');
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42 };
+  gfx: Gfx = { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, tex: 512 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -421,17 +421,37 @@ export class Game {
         this.perf.tick(dt);
         if (!this.ctxLost) this.frame(dt);
         this.frameErr = 0;
+        this.hideFrameError();
       } catch (e) {
         // Kare hatası döngüyü ve açılış perdesini kilitlemesin (siyah ekranda takılma buydu).
         this.frameErr++;
         if (this.frameErr <= 3) console.error('[frame]', e);
         this.introT = Math.max(0, this.introT - dt);
         if (this.composerOk && this.frameErr >= 3) { this.composerOk = false; this.frameErr = 0; try { this.toast('Grafik sade moda alındı'); } catch { /* */ } }
+        // Tekrarlayan kare hatası EKRANDA görünür olsun: eskiden hata sessizce yutuluyor,
+        // oyun "donmuş" görünüyordu ve neden hiçbir yerde görünmüyordu.
+        if (this.frameErr === 8 || (this.frameErr > 8 && this.frameErr % 40 === 0)) this.showFrameError(e);
         const nowMs = performance.now();
         if (nowMs - this.lastErrHud > 1000) { this.lastErrHud = nowMs; try { this.emitHud(true); } catch { /* */ } }
       }
     };
     this.raf = requestAnimationFrame(loop);
+  }
+
+  private showFrameError(e: unknown) {
+    let el = document.getElementById('nc-frame-err');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'nc-frame-err';
+      el.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:99998;max-width:92vw;background:rgba(30,4,14,.92);border:1.5px solid #c2506a;color:#ffb9c8;padding:10px 14px;border-radius:12px;font:12px/1.45 monospace;white-space:pre-wrap;pointer-events:none';
+      document.body.appendChild(el);
+    }
+    const msg = e instanceof Error ? `${e.message}\n${(e.stack || '').split('\n').slice(1, 3).join('\n')}` : String(e);
+    el.textContent = `⚠ Kare hatası (oyun kismen donuk çalışıyor):\n${msg.slice(0, 400)}`;
+    el.style.display = 'block';
+  }
+  private hideFrameError() {
+    const el = document.getElementById('nc-frame-err');
+    if (el && el.style.display !== 'none') { el.style.display = 'none'; el.remove(); }
   }
 
   /** Yükleme ekranında çağrılır: gölge geçişi dahil bütün shader'ları ve dokuları önceden
@@ -1125,7 +1145,7 @@ export class Game {
         m.guns.forEach((gn) => (gn.visible = false));
         m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw;
         m.legL.rotation.x = m.legR.rotation.x = -0.55;
-        if (m.kneeL && m.footL && m.footR) { m.kneeL.rotation.x = m.kneeR.rotation.x = 0.8; m.footL.rotation.x = m.footR.rotation.x = 0.45; }
+        if (m.kneeL && m.kneeR && m.footL && m.footR) { m.kneeL.rotation.x = m.kneeR.rotation.x = 0.8; m.footL.rotation.x = m.footR.rotation.x = 0.45; }
         m.rig.rotation.x = feed ? 0.38 : 0.6;
         m.armR.rotation.x = feed ? -1.1 : -0.65 + Math.sin(this.clockT * 9) * 0.32;   // sıvazlama / mama verme
         m.armR.rotation.z = 0;
@@ -1668,7 +1688,9 @@ export class Game {
     pl.mag[pl.weapon] += n; pl.reserve[pl.weapon] -= n;
   }
 
-  private camDir(out: THREE.Vector3) { return this.camera.getWorldDirection(out); }
+  /** Kamera bakış yönü (metot): firePlayer nişan ışını için. ALAN camDir (vektör) ile
+   *  AYNI ADI TAŞIMAMALI — alan, prototip metodunu gölgeliyor ve çağrı kırılıyordu. */
+  private cameraDir(out: THREE.Vector3) { return this.camera.getWorldDirection(out); }
 
   private castRay(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, range: number, ignoreCar: Car | null) {
     let best = rayWorld(this.col, ox, oy, oz, dx, dy, dz, range);
@@ -1718,7 +1740,7 @@ export class Game {
       pl.fireCd = 0.3; return;
     }
     pl.mag[w.id]--; pl.fireCd = w.rate; pl.fireT = 0; this.flashT = 0.08;
-    const dir = this.camDir(this.raycasterDir).clone();
+    const dir = this.cameraDir(this.raycasterDir).clone();
     const pivotDist = this.camera.position.distanceTo(new THREE.Vector3(pl.x, pl.y + 1.5, pl.z));
     const o = this.camera.position.clone().addScaledVector(dir, pivotDist);
     const muzzle = this.muzzlePos(new THREE.Vector3());
@@ -2575,6 +2597,7 @@ export class Game {
       { x: this.camFwd.x, y: this.camFwd.y, z: this.camFwd.z },
     );
     const c = this.inCar;
+    const pl = this.pl;
     a.setRadioLevel(!!c);
     if (c && !c.dead) {
       const vF = Math.abs(c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw));

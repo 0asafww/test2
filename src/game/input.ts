@@ -65,7 +65,12 @@ export function handleKeyDown(g: Game, code: string) {
   if (code === 'KeyR') g.reload();
   if (code === 'KeyX') g.knife();
   if (code === 'KeyQ') { const n = g.audio.nextStation(); g.toast('📻 ' + n); }
-  if (code === 'KeyV') { g.camMode = (g.camMode + 1) % 4; g.toast(['Kamera: omuz', 'Kamera: yakın', 'Kamera: kokpit', 'Kamera: birinci şahıs'][g.camMode]); }
+  if (code === 'KeyV') {
+    // Yaya modunda "kokpit" (2) yalnız araç içindir: onu atla (0 → 1 → 3 → 0).
+    g.camMode = (g.camMode + 1) % 4;
+    if (!g.inCar && g.camMode === 2) g.camMode = 3;
+    g.toast(['Kamera: omuz', 'Kamera: yakın', 'Kamera: kokpit', 'Kamera: birinci şahıs'][g.camMode]);
+  }
   if (code === 'KeyC') { g.camSide = -g.camSide; g.toast(g.camSide > 0 ? 'Kamera: sağ omuz' : 'Kamera: sol omuz'); }
   if (code === 'KeyU') { g.weather.toggle(); return; }
   if (code === 'KeyT') { g.hour += 1; g.world.setHour(g.hour); g.world.updateEnv(true); g.toast('Saat: ' + g.clock()); }
