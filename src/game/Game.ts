@@ -2486,9 +2486,20 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- kamera
+  /** ASILI KAMERA BEKÇİSİ sayacı: kamera oyuncudan kopmussa 2 sn sonra oyuncuya çakılır. */
+  private camFarT = 0;
   private updateCamera(dt: number) {
     const cam = this.camera, pl = this.pl;
     const t = this.clockT;
+    // KAMERA KURTARMASI: camPos bir kez bozuk/NaN değere düşerse lerp asla kurtulamaz —
+    // kamera SONSUZ dek havada başka bir yerde asılı kalırdı ("kameram karakterimi görmüyor").
+    if (!Number.isFinite(this.camPos.x + this.camPos.y + this.camPos.z) || !Number.isFinite(cam.position.x + cam.position.y + cam.position.z)) {
+      this.camPos.set(pl.x, pl.y + 1.75, pl.z);
+      cam.position.copy(this.camPos);
+      if (!Number.isFinite(this.camYaw)) this.camYaw = pl.yaw;
+      if (!Number.isFinite(this.camPitch)) this.camPitch = -0.12;
+      this.camFarT = 0;
+    }
     let fov = 62;
     if (this.mode === 'menu') {
       const x = -338 + Math.sin(t * 0.07) * 8, z = 14 + Math.sin(t * 0.05) * 10;
@@ -2591,6 +2602,14 @@ export class Game {
       const k = clamp(1 - this.introT / 1.6, 0, 1), e = k * k * (3 - 2 * k);
       desired.set(this.pl.x + 55 * (1 - e), desired.y + 26 * (1 - e), this.pl.z + 55 * (1 - e));
     }
+    // ASILI KAMERA BEKÇİSİ: normal kamera modunda (kesme sahne/romans/ölüm/ açılış
+    // animasyonu yokken) kamera oyuncudan yatay 18 m+ / dikey 14 m+ kopmussa 2 sn
+    // sonra oyuncuya çakılır — kamera hangi bozuk durumda olursa olsun kurtulur.
+    if (this.introT > 0 || this.dialog.active || this.romance?.busy || pl.dead) this.camFarT = 0;
+    else if (Math.abs(this.camPos.x - pivot.x) > 18 || Math.abs(this.camPos.z - pivot.z) > 18 || Math.abs(this.camPos.y - pivot.y) > 14) {
+      this.camFarT += dt;
+      if (this.camFarT > 2) { this.camPos.copy(desired); this.camFarT = 0; }
+    } else this.camFarT = 0;
     if (car) this.camPos.lerp(desired, Math.min(1, 14 * dt)); else this.camPos.lerp(desired, Math.min(1, 24 * dt));
     if (this.camMode === 2 && car) this.camPos.copy(desired);
     cam.position.copy(this.camPos);
