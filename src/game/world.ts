@@ -295,7 +295,34 @@ export class World {
     this.buildFar();
     this.setHour(this.hour);
     this.updateEnv(true);
+    this.freezeStatic();
   }
+
+  /** CPU İYİLEŞTİRMESİ: three.js her karede SAHNEDEKİ HER Object3D'nin matrisini yeniden
+   *  kurar — bu şehirde ~7000 statik nesne demek; her karede binlerce gereksiz matrix
+   *  compose. Statik dünya nesnelerinde matrixAutoUpdate kapatılır (matrisler zaten
+   *  pişirilmiş). Hareket edenler (prop fiziği, devrik direk havuzu, bulut, tekne, gökyüzü
+   *  kamera takibi) hariç tutulur; Game'in sonradan eklediği dinamik nesneler (oyuncu,
+   *  NPC, araç...) bu turdan sonra eklendiği için etkilenmez. */
+  freezeStatic() {
+    if (this.staticFrozen) return;
+    this.staticFrozen = true;
+    const skip = new Set<THREE.Object3D>();
+    for (const p of this.props) skip.add(p.mesh);
+    for (const g2 of this.debrisPool) skip.add(g2);
+    for (const c of this.clouds) skip.add(c);
+    for (const b of this.boats) skip.add(b.g);
+    if (this.sky) skip.add(this.sky);
+    skip.add(this.sun); skip.add(this.sun.target);   // güneş her karede oyuncuyu takip eder
+    const walk = (o: THREE.Object3D, under: boolean) => {
+      const dyn = under || skip.has(o);
+      if (dyn) o.matrixAutoUpdate = true;
+      else { o.updateMatrix(); o.matrixAutoUpdate = false; }
+      for (const c of o.children) walk(c, dyn);
+    };
+    for (const c of this.scene.children) walk(c, skip.has(c));
+  }
+  private staticFrozen = false;
 
   // ---------- Zemin ----------
   private buildGround() {

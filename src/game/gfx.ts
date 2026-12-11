@@ -72,8 +72,9 @@ export function applyGfx(g: Game) {
   // TAVAN (640 m): yüksek preset'te dist 1100 iken bölge kesimi de 1100+ oluyordu — kamera
   // dönerken yarım şehir birden frustum'a girip kareyi kilitliyordu (dönüş takılması).
   { const far = Math.min(640, Math.max(300, gf.dist * 0.92)) * g.viewK; g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * 1.05); }
-  // Doku kalitesi bütçesi: yeni değer bir SONRAKİ açılışta uygulanır (dokular yüklemede küçültülür)
-  TEX.max = gf.tex;
+  // Doku kalitesi bütçesi: telefonda 512 ile SINIRLI (1024 = iOS'ta doku bozulması/bellek
+  // baskısı). Yeni değer bir SONRAKİ açılışta uygulanır (dokular yüklemede küçültülür).
+  TEX.max = Math.min(gf.tex, g.isTouch ? 512 : 1024);
   const cf = Math.max(gf.dist * 1.15, 700);
   if (g.camera.far !== cf) { g.camera.far = cf; g.camera.updateProjectionMatrix(); }
   g.hud.gfx = { preset: gf.preset, auto: gf.auto, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom, tex: gf.tex };

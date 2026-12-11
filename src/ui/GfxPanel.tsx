@@ -24,11 +24,19 @@ export function GfxPanel({ game, h }: { game: Game | null; h: HudState }) {
       <Slider label="Çözünürlük ölçeği" v={g.scale} min={0.5} max={1.25} step={0.05} on={(n) => game?.setGfx({ scale: n })} />
       <SectionTitle icon="frame">DOKU KALİTESİ</SectionTitle>
       <div className="flex flex-wrap gap-1.5">
-        {([['Düşük', 256], ['Orta', 512], ['Yüksek', 1024]] as [string, number][]).map(([l, n]) => (
+        {([['Düşük', 256], ['Orta', 512]] as [string, number][]).map(([l, n]) => (
           <Chip key={n} on={g.tex === n} onClick={() => game?.setGfx({ tex: n })}>{l}</Chip>
         ))}
+        {h.touch && <Chip on={false} onClick={() => game?.setGfx({ tex: 512 })}>Yüksek (masaüstü)</Chip>}
+        {!h.touch && (
+          <Chip on={g.tex === 1024} onClick={() => game?.setGfx({ tex: 1024 })}>Yüksek</Chip>
+        )}
       </div>
-      <div className="px-1 text-[11px] leading-snug opacity-60">Düşük = daha az bellek, akıcı oyun (telefon için önerilir). Değişiklik oyunu yeniden açınca tam uygulanır.</div>
+      <div className="px-1 text-[11px] leading-snug opacity-60">
+        {h.touch
+          ? 'Telefonda Yüksek (1024) kapalı: iOS bellek baskısında dokular bozuluyor. Düşük = en akıcı.'
+          : 'Yüksek (1024) yalnız güçlü GPU için. Değişiklik oyunu yeniden açınca tam uygulanır.'}
+      </div>
       <SectionTitle icon="eye">GÖLGE</SectionTitle>
       <div className="flex flex-wrap gap-1.5">
         {SHADOW_LABELS.map(([l, n]) => (

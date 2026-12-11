@@ -64,9 +64,14 @@ function shrinkTex(t: THREE.Texture) {
 export async function loadGlbAssets(onProgress?: (done: number, total: number) => void): Promise<void> {
   if (PACK) return;
   // Doku kalitesi ayarı yüklemeden ÖNCE okunur: shrinkTex yüklem sırasında çalışır.
+  // TELEFONDA 1024 YASAK: iOS WebGL bellek baskısında doku bozulması (mip kaybı,
+  // şeritli/bozuk binalar) yaşanıyor — dokunmatik cihazda 512 ile sınırlandırılır.
   try {
     const s = JSON.parse(localStorage.getItem('neoncoast_gfx_v1') || 'null');
-    if (s && (s.tex === 256 || s.tex === 512 || s.tex === 1024)) TEX.max = s.tex;
+    if (s && (s.tex === 256 || s.tex === 512 || s.tex === 1024)) {
+      const mobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) || ('ontouchstart' in window && window.matchMedia('(pointer: coarse)').matches);
+      TEX.max = mobile ? Math.min(s.tex, 512) : s.tex;
+    }
   } catch { /* */ }
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const total = 2 + Object.keys(Q_URLS).length;
