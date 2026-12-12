@@ -74,7 +74,8 @@ function buildingsList(): Building[] {
   const spots: [number, number][] = [];
   const L = WM.locs;
   for (const k of Object.keys(L) as (keyof typeof L)[]) {
-    const v = L[k] as [number, number] | [number, number][];
+    const v = L[k] as [number, number] | [number, number][] | number;
+    if (typeof v === 'number') continue;
     if (typeof v[0] === 'number') spots.push(v as [number, number]);
     else for (const q of v as [number, number][]) spots.push(q);
   }

@@ -1,6 +1,7 @@
 import type { Game } from './Game';
 import { LOC } from './world';
-import { roadC } from './physics';
+import { ROADS, type RoadSpot } from './roadgraph';
+import { WM } from './worldmap';
 import type { Car } from './types';
 
 export interface Step {
@@ -31,7 +32,17 @@ export function buildMissions(g: Game): Mission[] {
 
   let casePos0: [number, number] | null = null;
   const casePos = (): [number, number] => (casePos0 ??= g.snapFree(LOC.garage[0], LOC.garage[1] - 4, 1.8));
-  const X = (i: number, j: number): [number, number] => [roadC(i), roadC(j)];
+  const nodeXY = (id: number): [number, number] => [ROADS.nodes[id].x, ROADS.nodes[id].z];
+  const laneAt = (id: number, k = 3): RoadSpot => {
+    const n = WM.roads.nodes[id], eid = n.edges[0], e = WM.roads.edges[eid], dir = e.a === id ? 1 : -1;
+    const i = Math.max(0, Math.min(e.xs.length - 1, (dir > 0 ? 0 : e.xs.length - 1) + dir * k));
+    return ROADS.spotAt(eid, i, dir);
+  };
+  const raceTime = (pts: [number, number][]) => {
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) { const r = ROADS.route(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]); if (r) for (let j = 1; j < r.length; j++) len += Math.hypot(r[j][0] - r[j - 1][0], r[j][1] - r[j - 1][1]); }
+    return Math.max(80, Math.round(len / 13) + 25);
+  };
   const gunmen = (pts: [number, number][], wpn = 1) => pts.map(([x, z], i) => g.spawnPed('gang', x, z, { keep: true, weapon: i % 3 === 0 ? 2 : wpn }));
   // Dalga: saldırganlar farklı yönlerden, aralıklı gelir (hepsi aynı anda değil)
   const trickleStart = (offs: [number, number][], gap: number, base = LOC.gunshop) => { (g.ms as any).q = offs.map(([ox, oz], i) => ({ p: [base[0] + ox, base[1] + oz] as [number, number], t: i * gap })); (g.ms as any).qT = 0; g.ms.gang = []; };
@@ -196,9 +207,9 @@ export function buildMissions(g: Game): Mission[] {
       title: 'Sokak Yarışı', reward: 3000,
       setup: (retry) => {
         if (g.ms.car) g.removeCar(g.ms.car);
-        const [sx, sz] = X(4, 4);
-        g.ms.car = g.spawnCar('sport', 0x1f6fe0, sx + 4.5, sz + 30, 0, 'none', 'idle', true);
-        if (retry) g.teleportPlayer(sx + 8, sz + 36, 0);
+        const sp = laneAt(WM.race.start, 4);
+        g.ms.car = g.spawnCar('sport', 0x1f6fe0, sp.x, sp.z, sp.yaw, 'none', 'idle', true);
+        if (retry) g.teleportPlayer(sp.x - Math.sin(sp.yaw) * 7 + Math.cos(sp.yaw) * 5, sp.z - Math.cos(sp.yaw) * 7 - Math.sin(sp.yaw) * 5, sp.yaw);
       },
       steps: [
         dlg([
@@ -206,7 +217,7 @@ export function buildMissions(g: Game): Mission[] {
           ['Kerem', 'Yarış mı? Kaç tur?'],
           ['Rıza', 'Tek tur. Altı kontrol noktası. Kaybedersen hâlâ yaya.'],
         ], () => [g.player.x, g.player.z]),
-        ...raceSteps([X(4, 5), X(6, 5), X(6, 2), X(3, 2), X(3, 6), X(4, 4)], 80),
+        ...raceSteps(WM.race.points.map(nodeXY), raceTime(WM.race.points.map(nodeXY))),
         dlg([['Rıza', 'Fena değilsin. Sinek, Okyanus Bulvarı’nda siyah bir sedanla geziyor. Defter onda.']], () => [g.player.x, g.player.z]),
       ],
     },
@@ -214,10 +225,11 @@ export function buildMissions(g: Game): Mission[] {
       title: 'Sinek', reward: 3500,
       setup: () => {
         if (g.ms.target) g.removeCar(g.ms.target);
-        const [sx, sz] = X(2, 4);
-        g.ms.target = g.spawnCar('sedan', 0x15151a, sx + 4.5, sz + 10, 0, 'ai', 'traffic', true);
+        const sp = laneAt(WM.race.chase, 3), pp = laneAt(WM.race.chase, 8);
+        g.ms.target = g.spawnCar('sedan', 0x15151a, sp.x, sp.z, sp.yaw, 'ai', 'traffic', true);
+        ROADS.adopt(g.ms.target, sp);
         g.ms.target.fleeing = true;
-        if (!g.ms.car || g.ms.car.dead) g.ms.car = g.spawnCar('sport', 0xd01830, sx - 4.5, sz + 40, 0, 'none', 'idle', true);
+        if (!g.ms.car || g.ms.car.dead) g.ms.car = g.spawnCar('sport', 0xd01830, pp.x, pp.z, pp.yaw + Math.PI, 'none', 'idle', true);
       },
       steps: [
         {
@@ -363,10 +375,11 @@ export function buildMissions(g: Game): Mission[] {
       title: 'Diego’nun Konvoyu', reward: 6000,
       setup: () => {
         for (const c of convoy) g.removeCar(c);
-        const [sx, sz] = X(5, 6);
-        convoy = [g.spawnCar('suv', 0x101014, sx + 4.5, sz + 8, 0, 'ai', 'traffic', true), g.spawnCar('suv', 0x101014, sx + 4.5, sz + 24, 0, 'ai', 'traffic', true), g.spawnCar('sedan', 0x202028, sx + 4.5, sz + 40, 0, 'ai', 'traffic', true)];
+        const sps = [laneAt(WM.race.convoy, 5), laneAt(WM.race.convoy, 3), laneAt(WM.race.convoy, 1)], pp = laneAt(WM.race.convoy, 12);
+        convoy = [g.spawnCar('suv', 0x101014, sps[0].x, sps[0].z, sps[0].yaw, 'ai', 'traffic', true), g.spawnCar('suv', 0x101014, sps[1].x, sps[1].z, sps[1].yaw, 'ai', 'traffic', true), g.spawnCar('sedan', 0x202028, sps[2].x, sps[2].z, sps[2].yaw, 'ai', 'traffic', true)];
+        convoy.forEach((c, i) => ROADS.adopt(c, sps[i]));
         for (const c of convoy) c.fleeing = true;
-        if (!g.ms.car || g.ms.car.dead) g.ms.car = g.spawnCar('sport', 0xd01830, sx - 4.5, sz - 20, 0, 'none', 'idle', true);
+        if (!g.ms.car || g.ms.car.dead) g.ms.car = g.spawnCar('sport', 0xd01830, pp.x, pp.z, pp.yaw + Math.PI, 'none', 'idle', true);
       },
       steps: [
         {
@@ -512,7 +525,7 @@ export function buildMissions(g: Game): Mission[] {
         b.hp = 700; b.maxHp = 700; g.ms.boss = b;
         for (let i = 0; i < 4; i++) g.ms.gang.push(g.spawnPed('gang', -430 + (i % 2) * 8, -112 + i * 7, { keep: true, weapon: i % 2 ? 2 : 1 }));
         if (g.ms.boat) g.removeCar(g.ms.boat);
-        g.ms.boat = g.spawnCar('boat', 0xffffff, -455, -66, Math.PI / 2, 'none', 'idle', true);
+        g.ms.boat = g.spawnCar('boat', 0xffffff, LOC.boats[0][0], LOC.boats[0][1], LOC.boatYaw, 'none', 'idle', true);
       },
       steps: [
         dlg([

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { NB, roadC } from './physics';
+import { ROADS } from './roadgraph';
+import { WM } from './worldmap';
 
 /**
  * Yerdeki çöp: kaldırımda duran teneke kutu, kâğıt ve poşet.
@@ -44,16 +45,17 @@ export class Litter {
 
   private place(i: number) {
     const it = this.items[i];
+    const c = WM.roads.hubs[0];
     for (let tries = 0; tries < 8; tries++) {
-      const a = Math.floor(Math.random() * (NB + 1)), b = Math.floor(Math.random() * (NB + 1));
-      const side = Math.random() < 0.5 ? -1 : 1;
-      const off = 7.2 + Math.random() * 1.6;
-      const x = roadC(a) + side * off, z = roadC(b) + (Math.random() - 0.5) * 26;
-      it.x = x; it.z = z; it.taken = false; it.t = 0;
+      const r = ROADS.randomSpot(c.x, c.z, 0, c.radius * 1.2, 20, false);
+      if (!r) break;
+      const q = ROADS.spotOff(r.edge, r.i, r.dir, ROADS.sidewalkOffset(r.edge, Math.random() < 0.5 ? 1 : -1) + (Math.random() - 0.5));
+      it.x = q.x; it.z = q.z; it.taken = false; it.t = 0;
       this.setMatrix(it);
       return;
     }
-    it.x = roadC(4) + (Math.random() - 0.5) * 40; it.z = roadC(4) + (Math.random() - 0.5) * 40;
+    const n = WM.roads.nodes[Math.floor(Math.random() * WM.roads.nodes.length)];
+    it.x = n.x + (Math.random() - 0.5) * 30; it.z = n.z + (Math.random() - 0.5) * 30;
     it.taken = false; it.t = 0; this.setMatrix(it);
   }
 

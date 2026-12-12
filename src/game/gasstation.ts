@@ -3,8 +3,10 @@
 import * as THREE from 'three';
 import type { Game } from './Game';
 import { groundHeight } from './physics';
+import { WM } from './worldmap';
 
-export const GAS = { x: 176, z: -104, spotX: 176.8, spotZ: -101.6 };
+const gasPos = WM.locs.gas;
+export const GAS = { x: gasPos[0], z: gasPos[1], spotX: gasPos[0] + 0.8, spotZ: gasPos[1] + 2.4 };
 
 function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);

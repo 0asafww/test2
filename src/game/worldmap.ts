@@ -6,11 +6,11 @@ export const WORLD_SEED = 1337;
 const map: MapData = generateMap(WORLD_SEED);
 const roads: RoadNet = generateRoads(map, 1);
 
-const waterDist = (() => {
+function chamfer(fromLand: boolean) {
   const n = MAP_N;
   const d = new Float32Array(n * n);
   const INF = 1e6;
-  for (let k = 0; k < n * n; k++) d[k] = map.heights[k] < map.waterLevels[k] ? INF : 0;
+  for (let k = 0; k < n * n; k++) { const wet = map.heights[k] < map.waterLevels[k]; d[k] = (fromLand ? wet : !wet) ? INF : 0; }
   const a = MAP_CELL, b = MAP_CELL * 1.4142;
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
@@ -38,7 +38,10 @@ const waterDist = (() => {
   }
   for (let k = 0; k < n * n; k++) if (d[k] >= INF) d[k] = 4000;
   return d;
-})();
+}
+
+const waterDist = chamfer(true);
+const inlandDist = chamfer(false);
 
 export function shoreDistAt(x: number, z: number) {
   const H = map.half, n = MAP_N;
@@ -51,6 +54,14 @@ export function shoreDistAt(x: number, z: number) {
 }
 
 export const waterDistGrid = waterDist;
+
+export function inlandDistAt(x: number, z: number) {
+  const H = map.half, n = MAP_N;
+  const fx = Math.max(0, Math.min(n - 1.001, (x + H) / MAP_CELL)), fz = Math.max(0, Math.min(n - 1.001, (z + H) / MAP_CELL));
+  const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j;
+  const a = inlandDist[j * n + i], b = inlandDist[j * n + i + 1], c = inlandDist[(j + 1) * n + i], d = inlandDist[(j + 1) * n + i + 1];
+  return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
+}
 
 const HUB_NAMES: Record<string, string[]> = {
   city: ['Neon Merkez'],
@@ -86,6 +97,9 @@ export function areaNameAt(x: number, z: number): string {
 }
 
 export interface LocMap {
+  gas: [number, number];
+  boats: [number, number][];
+  boatYaw: number;
   start: [number, number];
   lale: [number, number];
   car: [number, number];
@@ -142,6 +156,43 @@ function findCoast(x: number, z: number) {
   return best;
 }
 
+function nearestLand(x: number, z: number): [number, number] {
+  for (let r = 0; r < 400; r += 6) {
+    for (let a = 0; a < 16; a++) {
+      const px = x + Math.cos((a / 16) * Math.PI * 2) * r, pz = z + Math.sin((a / 16) * Math.PI * 2) * r;
+      if (!map.isWater(px, pz) && map.inBounds(px, pz) && map.heightAt(px, pz) > 0.4 && shoreDistAt(px, pz) === 0 && inlandDistAt(px, pz) > 6) return [px, pz];
+    }
+  }
+  return [x, z];
+}
+
+function findGas(avoid: [number, number][]): [number, number] {
+  const city = roads.hubs[0];
+  let best: [number, number] | null = null, bs = 1e9;
+  for (const e of roads.edges) {
+    if (e.cls === RC.Highway) continue;
+    for (let i = 4; i < e.xs.length - 4; i += 2) {
+      if (e.deck[i] !== 0) continue;
+      const dx = e.xs[i + 1] - e.xs[i - 1], dz = e.zs[i + 1] - e.zs[i - 1], l = Math.hypot(dx, dz) || 1;
+      for (const side of [1, -1]) {
+        const off = side * (e.width * 0.5 + 13);
+        const x = e.xs[i] - (dz / l) * off, z = e.zs[i] + (dx / l) * off;
+        if (Math.hypot(x - city.x, z - city.z) > city.radius * 0.9) continue;
+        if (map.isWater(x, z) || !map.inBounds(x, z)) continue;
+        let lo = 1e9, hi = -1e9;
+        for (const [ox, oz] of [[-9, -7], [9, -7], [-9, 7], [9, 7], [0, 0]]) { const h = roads.groundAt(x + ox, z + oz); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+        if (hi - lo > 1.6) continue;
+        const hit = roads.nearest(x, z, 40, false);
+        if (hit && hit.d < e.width * 0.5 + 9.5) continue;
+        if (avoid.some(([ax, az]) => Math.hypot(ax - x, az - z) < 40)) continue;
+        const sc = Math.hypot(x - city.x, z - city.z) * 0.2 + (hi - lo) * 40;
+        if (sc < bs) { bs = sc; best = [x, z]; }
+      }
+    }
+  }
+  return best ?? roadside(roads.hubs[0].node, 40, 1);
+}
+
 function computeLocs(): LocMap {
   const city = roads.hubs[0];
   const nodes = roads.nodes;
@@ -177,11 +228,24 @@ function computeLocs(): LocMap {
   const safeNode = otherHub(['coast', 'lake', 'mountain'], 2);
   const dockPt: [number, number] = coast ? [coast.x - coast.dz * 90, coast.z + coast.dx * 90] : [pier[0] + 60, pier[1] + 60];
   const dockLand = findCoast(dockPt[0], dockPt[1]);
+  const boats: [number, number][] = [];
+  const lat: [number, number] = [-seaDir[1], seaDir[0]];
+  for (const off of [0, 24, -24]) {
+    for (let r = 14; r < 260; r += 6) {
+      const bx = pier[0] + seaDir[0] * r + lat[0] * off, bz = pier[1] + seaDir[1] * r + lat[1] * off;
+      if (map.isWater(bx, bz) && map.waterDepthAt(bx, bz) > 1.8 && map.inBounds(bx, bz)) { boats.push([bx, bz]); break; }
+    }
+  }
+  while (boats.length < 3) boats.push([sg[0] + boats.length * 20, sg[1]]);
+  const gas = findGas([start, bank, at(1), at(2), at(3), at(4), at(5), at(6)]);
   return {
+    gas,
+    boats,
+    boatYaw: Math.atan2(seaDir[0], seaDir[1]),
     start,
     lale: roadside(startNode, 95, -1),
     car: roadside(startNode, 60, 1),
-    dock: dockLand ? [dockLand.x, dockLand.z] : dockPt,
+    dock: nearestLand(dockLand ? dockLand.x : dockPt[0], dockLand ? dockLand.z : dockPt[1]),
     yard: roadside(yardNode, 18, 1),
     caseP: roadside(yardNode, 18, -1),
     bank,
@@ -199,4 +263,43 @@ function computeLocs(): LocMap {
   };
 }
 
-export const WM = { map, roads, locs: computeLocs(), RC };
+const cityList = roads.nodes.filter((n) => Math.hypot(n.x - roads.hubs[0].x, n.z - roads.hubs[0].z) < roads.hubs[0].radius && n.edges.length >= 2).map((n) => n.id);
+
+export function cityRoadside(k: number, along = 14, side = 1): [number, number] {
+  return roadside(cityList[((k % cityList.length) + cityList.length) % cityList.length], along, side);
+}
+
+export function hubRoadside(i: number, along = 16, side = 1): [number, number] {
+  const hubs = roads.hubs;
+  return roadside(hubs[((i % hubs.length) + hubs.length) % hubs.length].node, along, side);
+}
+
+export interface RaceMap { start: number; points: number[]; chase: number; convoy: number }
+
+function computeRace(): RaceMap {
+  const city = roads.hubs[0], nodes = roads.nodes;
+  const dist = (n: { x: number; z: number }) => Math.hypot(n.x - city.x, n.z - city.z);
+  const inner = nodes.filter((n) => dist(n) < city.radius && n.edges.length >= 2).sort((a, b) => dist(a) - dist(b));
+  const start = (inner.find((n) => n.edges.length >= 3) ?? inner[0]).id;
+  const ring = inner.filter((n) => dist(n) > city.radius * 0.4);
+  const ang = (n: { x: number; z: number }) => Math.atan2(n.z - city.z, n.x - city.x);
+  const pickAt = (a: number, used: number[]) => {
+    let best = ring[0], bd = 1e9;
+    for (const n of ring) {
+      if (used.includes(n.id)) continue;
+      const d = Math.abs(Math.atan2(Math.sin(ang(n) - a), Math.cos(ang(n) - a)));
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best.id;
+  };
+  const a0 = ang(nodes[start]) + 0.8;
+  const used: number[] = [];
+  const points: number[] = [];
+  for (let k = 0; k < 5; k++) { const id = pickAt(a0 + (k * Math.PI * 2) / 5, used); used.push(id); points.push(id); }
+  points.push(start);
+  const chase = pickAt(a0 + Math.PI, used);
+  const convoy = pickAt(a0 + Math.PI * 0.5, [...used, chase]);
+  return { start, points, chase, convoy };
+}
+
+export const WM = { map, roads, locs: computeLocs(), race: computeRace(), RC };
