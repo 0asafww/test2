@@ -37,6 +37,10 @@ export class RoadNet {
   edges: REdge[] = [];
   hubs: Hub[] = [];
   private grid = new Map<number, number[]>();
+  private deckGrid = new Map<number, number[]>();
+  private ground: Float32Array | null = null;
+  private gn = 0;
+  readonly gres = 4;
   private map: MapData;
   constructor(map: MapData) { this.map = map; }
 
@@ -50,8 +54,69 @@ export class RoadNet {
         let a = this.grid.get(k);
         if (!a) this.grid.set(k, (a = []));
         a.push(e.id * 4096 + i);
+        if (e.deck[i]) {
+          let d = this.deckGrid.get(k);
+          if (!d) this.deckGrid.set(k, (d = []));
+          d.push(e.id * 4096 + i);
+        }
       }
     }
+    this.bake();
+  }
+
+  private bake() {
+    const H = this.map.half, R = this.gres;
+    const n = Math.floor((H * 2) / R) + 1;
+    const ground = new Float32Array(n * n);
+    const best = new Float32Array(n * n).fill(1e9);
+    const by = new Float32Array(n * n);
+    const bh = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) ground[j * n + i] = this.map.heightAt(i * R - H, j * R - H);
+    for (const e of this.edges) {
+      const half = e.width * 0.5 + 2.5;
+      const reach = half + 16;
+      for (let s = 0; s < e.xs.length; s++) {
+        if (e.deck[s] === DECK.Bridge) continue;
+        const cx = (e.xs[s] + H) / R, cz = (e.zs[s] + H) / R, rc = Math.ceil(reach / R);
+        const i0 = Math.max(0, Math.floor(cx - rc)), i1 = Math.min(n - 1, Math.ceil(cx + rc));
+        const j0 = Math.max(0, Math.floor(cz - rc)), j1 = Math.min(n - 1, Math.ceil(cz + rc));
+        for (let j = j0; j <= j1; j++) {
+          for (let i = i0; i <= i1; i++) {
+            const d = Math.hypot(i * R - H - e.xs[s], j * R - H - e.zs[s]);
+            if (d > reach) continue;
+            const k = j * n + i;
+            if (d < best[k]) { best[k] = d; by[k] = e.ys[s]; bh[k] = half; }
+          }
+        }
+      }
+    }
+    for (let k = 0; k < n * n; k++) {
+      if (best[k] >= 1e8) continue;
+      const d = best[k], h = bh[k];
+      ground[k] = d <= h ? by[k] : lerp(by[k], ground[k], smooth(h, h + 16, d));
+    }
+    this.ground = ground;
+    this.gn = n;
+  }
+
+  deckAt(x: number, z: number, refY?: number): number | null {
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+    let best: number | null = null, bd = 1e9;
+    for (let i = cx - 1; i <= cx + 1; i++) {
+      for (let j = cz - 1; j <= cz + 1; j++) {
+        const list = this.deckGrid.get(this.key(i, j));
+        if (!list) continue;
+        for (const ref of list) {
+          const e = this.edges[(ref / 4096) | 0], si = ref % 4096;
+          const d = Math.hypot(e.xs[si] - x, e.zs[si] - z);
+          if (d > e.width * 0.5 + 1 || d >= bd) continue;
+          if (e.deck[si] === DECK.Overpass && (refY === undefined || Math.abs(refY - e.ys[si]) > 2.6)) continue;
+          bd = d;
+          best = e.ys[si];
+        }
+      }
+    }
+    return best;
   }
 
   nearest(x: number, z: number, maxR = 40, skipDeck = false): RoadHit | null {
@@ -77,6 +142,17 @@ export class RoadNet {
   }
 
   groundAt(x: number, z: number) {
+    const g = this.ground;
+    if (!g) return this.groundAtExact(x, z);
+    const n = this.gn, R = this.gres, H = this.map.half;
+    const fx = (x + H) / R, fz = (z + H) / R;
+    const i0 = Math.max(0, Math.min(n - 2, Math.floor(fx))), j0 = Math.max(0, Math.min(n - 2, Math.floor(fz)));
+    const tx = Math.max(0, Math.min(1, fx - i0)), tz = Math.max(0, Math.min(1, fz - j0));
+    const a = g[j0 * n + i0], b = g[j0 * n + i0 + 1], c = g[(j0 + 1) * n + i0], d = g[(j0 + 1) * n + i0 + 1];
+    return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
+  }
+
+  groundAtExact(x: number, z: number) {
     const nat = this.map.heightAt(x, z);
     const hit = this.nearest(x, z, 26, true);
     if (!hit) return nat;
