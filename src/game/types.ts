@@ -9,7 +9,7 @@ export interface Car {
   mode: 'traffic' | 'chase' | 'idle' | 'dispatch';
   throttle: number; steer: number; brake: number; hand: boolean; steerCur: number;
   pitch: number; roll: number; rollV: number; lastVF: number;
-  nodeA: number; nodeB: number; prevA: number; prevB: number;
+  nodeA: number; prevA: number; edge: number; edgeDir: number; pi: number;
   burn: number; dead: boolean; exploded: boolean; halfLen: number; halfW: number; keep: boolean;
   stuck: number; reverse: number; revSteer: number; police: boolean; mass: number; accel: number; maxSpeed: number;
   smokeT: number; copsSpawned: boolean; shootCd: number; thinkT: number; skid: number; clear: boolean; blocked: number;
@@ -31,11 +31,11 @@ export interface Ped {
   /** Ekip görevi: hedefe yürü, varınca pose ile çalış (IncidentManager yönetir) */
   script?: { x: number; z: number; spd: number; r: number; pose?: 'cower' | 'phone' | 'aim' | 'none'; face?: number; arrived: boolean };
   // günlük rutin
-  sched?: { homeU: number; homeV: number; workU: number; workV: number; lunch: boolean; night: boolean };
-  goalU?: number; goalV?: number; goalName?: string; goalHold?: number; schedT?: number;
+  sched?: { home: number; work: number; lunch: boolean; night: boolean };
+  goalN?: number; goalName?: string; goalHold?: number; schedT?: number;
   x: number; y: number; z: number; yaw: number; vx: number; vz: number; vy: number;
   hp: number; maxHp: number; state: PedState;
-  tu: number; tv: number; pu: number; pv: number; fear: number; thx: number; thz: number;
+  edge: number; edgeDir: number; pi: number; prevA: number; nodeA: number; side: number; fear: number; thx: number; thz: number;
   shootCd: number; keep: boolean; phase: number; deadT: number; hostile: boolean; speedMul: number;
   weapon: number; dmg: number; strafe: number; strafeT: number; fallT: number; losT: number; los: boolean;
   tough: boolean; dropped: boolean; aimPitch: number;

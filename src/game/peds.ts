@@ -1,82 +1,37 @@
 import type { Game } from './Game';
 import type { Ped } from './types';
-import { sideX, clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
+import { ROADS } from './roadgraph';
+import { clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
 import { setShadow } from './glbmodels';
 
 const hit = { nx: 0, nz: 0, pen: 0 };
 const pt = { x: 0, z: 0 };
-const NB4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-const NN = 18;
 let DT = 1 / 60;
 const mv = { x: 0, z: 0, s: 0 };
 
-export function nearestSide(v: number) {
-  let best = 0, bd = 1e9;
-  for (let u = 0; u < NN; u++) { const d = Math.abs(sideX(u) - v); if (d < bd) { bd = d; best = u; } }
-  return best;
+export function pedPlace(p: Ped) {
+  ROADS.place(p);
+  p.side = Math.random() < 0.5 ? 1 : -1;
 }
 
 export function pickPedNext(p: Ped) {
-  const opts: [number, number][] = [];
-  for (const [du, dv] of NB4) {
-    const u = p.tu + du, v = p.tv + dv;
-    if (u < 0 || u > 17 || v < 0 || v > 17) continue;
-    opts.push([u, v]);
-  }
-  let ch = opts[Math.floor(Math.random() * opts.length)];
-  if (p.goalU !== undefined && p.goalV !== undefined && p.fear <= 0 && Math.random() > 0.08) {
-    const d = navMap(p.goalU, p.goalV); let best = 1e9;
-    for (const o of opts) { const dd = d[o[0] * NN + o[1]]; if (dd < best) { best = dd; ch = o; } }
-  } else if (p.fear > 0) {
-    let best = -1;
-    for (const o of opts) {
-      const d = Math.hypot(sideX(o[0]) - p.thx, sideX(o[1]) - p.thz) + Math.random() * 8;
-      if (d > best) { best = d; ch = o; }
-    }
-  } else {
-    const back = opts.find((o) => o[0] === p.pu && o[1] === p.pv);
-    if (back && opts.length > 1 && Math.random() < 0.85) {
-      const rest = opts.filter((o) => o !== back);
-      ch = rest[Math.floor(Math.random() * rest.length)];
-    }
-  }
-  p.pu = p.tu; p.pv = p.tv; p.tu = ch[0]; p.tv = ch[1];
+  if (p.fear > 0) { ROADS.pickNext(p, undefined, [p.thx, p.thz]); return; }
+  if (p.goalN !== undefined && Math.random() > 0.08) { ROADS.pickNext(p, p.goalN); return; }
+  ROADS.pickNext(p);
 }
 
-// ---------- yol bulma (kaldırım ağı üzerinde BFS) ----------
-const navCache = new Map<number, Int16Array>();
-function navMap(tu: number, tv: number) {
-  const key = tu * NN + tv;
-  let d = navCache.get(key);
-  if (d) return d;
-  if (navCache.size > 10) navCache.clear();
-  d = new Int16Array(NN * NN).fill(32767);
-  const q = [key]; d[key] = 0;
-  for (let h = 0; h < q.length; h++) {
-    const k = q[h], u = (k / NN) | 0, v = k % NN;
-    for (const [du, dv] of NB4) {
-      const nu = u + du, nv = v + dv;
-      if (nu < 0 || nu >= NN || nv < 0 || nv >= NN) continue;
-      const nk = nu * NN + nv;
-      if (d[nk] === 32767) { d[nk] = d[k] + 1; q.push(nk); }
-    }
-  }
-  navCache.set(key, d);
-  return d;
+export function pedTarget(p: Ped): [number, number, number] {
+  return ROADS.advanceOff(p, 5, ROADS.sidewalkOffset(p.edge, p.side));
 }
+
 function navNext(p: Ped, tx: number, tz: number): [number, number] {
-  const tu = nearestSide(tx), tv = nearestSide(tz), cu = nearestSide(p.x), cv = nearestSide(p.z);
-  if (tu === cu && tv === cv) return [tx, tz];
-  const d = navMap(tu, tv);
-  let best = d[cu * NN + cv], bu = cu, bv = cv;
-  for (const [du, dv] of NB4) {
-    const nu = cu + du, nv = cv + dv;
-    if (nu < 0 || nu >= NN || nv < 0 || nv >= NN) continue;
-    const dd = d[nu * NN + nv];
-    if (dd < best) { best = dd; bu = nu; bv = nv; }
-  }
-  if (bu === cu && bv === cv) return [tx, tz];
-  return [sideX(bu), sideX(bv)];
+  const from = ROADS.nearest(p.x, p.z), to = ROADS.nearest(tx, tz);
+  if (from === to) return [tx, tz];
+  const path = ROADS.path(from, to);
+  if (!path || path.length < 2) return [tx, tz];
+  const n0 = ROADS.nodes[path[0]], n1 = ROADS.nodes[path[1]];
+  const next = Math.hypot(n0.x - p.x, n0.z - p.z) > 6 ? n0 : n1;
+  return [next.x, next.z];
 }
 
 // ---------- hareket yardımcıları ----------
@@ -139,14 +94,15 @@ function updateRoutine(g: Game, p: Ped, dt: number) {
   p.schedT = (p.schedT ?? 0) - dt; if (p.goalHold) p.goalHold = Math.max(0, p.goalHold - dt);
   if (p.schedT > 0) return;
   p.schedT = 4;
-  const h = g.hour; let goal: [number, number] | null = null, name = '';
-  if (h >= 6.5 && h < 9.5) { goal = [sc.workU, sc.workV]; name = 'iş'; }
-  else if (h >= 12 && h < 13.5 && sc.lunch) { const sp = g.spots.find((s) => s.id === 'cafe'); if (sp) { goal = [nearestSide(sp.x), nearestSide(sp.z)]; name = 'öğle yemeği'; } }
-  else if (h >= 17.5 && h < 21) { const sp = g.spots.find((s) => s.id === (sc.lunch ? 'arcade' : 'cafe')); if (sp) { goal = [nearestSide(sp.x), nearestSide(sp.z)]; name = 'akşam'; } }
-  else if (h >= 21.5 || h < 5.5) { goal = [sc.homeU, sc.homeV]; name = 'ev'; }
-  if (!goal || p.goalHold) { p.goalU = undefined; p.goalV = undefined; p.goalName = undefined; return; }
-  p.goalU = goal[0]; p.goalV = goal[1]; p.goalName = name;
-  if (nearestSide(p.x) === goal[0] && nearestSide(p.z) === goal[1]) {
+  const h = g.hour; let goal: number | null = null, name = '';
+  if (h >= 6.5 && h < 9.5) { goal = sc.work; name = 'iş'; }
+  else if (h >= 12 && h < 13.5 && sc.lunch) { const sp = g.spots.find((s) => s.id === 'cafe'); if (sp) { goal = ROADS.nearest(sp.x, sp.z); name = 'öğle yemeği'; } }
+  else if (h >= 17.5 && h < 21) { const sp = g.spots.find((s) => s.id === (sc.lunch ? 'arcade' : 'cafe')); if (sp) { goal = ROADS.nearest(sp.x, sp.z); name = 'akşam'; } }
+  else if (h >= 21.5 || h < 5.5) { goal = sc.home; name = 'ev'; }
+  if (goal === null || p.goalHold) { p.goalN = undefined; p.goalName = undefined; return; }
+  p.goalN = goal; p.goalName = name;
+  const gn = ROADS.nodes[goal];
+  if (Math.hypot(gn.x - p.x, gn.z - p.z) < 14) {
     if (name === 'ev' && Math.hypot(p.x - g.pl.x, p.z - g.pl.z) > 30) { g.removePed(p); return; }   // eve girdi
     if (name !== 'iş' && Math.hypot(p.x - g.pl.x, p.z - g.pl.z) > 25) { g.stats.venueVisits = (g.stats.venueVisits ?? 0) + 1; g.removePed(p); return; }   // kafeye/salona girdi
     p.state = 'chat'; p.stateT = rand(15, 40); p.goalHold = rand(50, 100);
@@ -373,7 +329,7 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     if (p.kind === 'sunbather') {
       if (p.state === 'flee') {
         goTo(g, p, p.x + (p.x - p.thx) * 2, p.z + (p.z - p.thz) * 2, 5.4);
-        if (p.fear <= 0) { p.kind = 'civ'; p.state = 'walk'; p.tu = nearestSide(p.x); p.tv = nearestSide(p.z); p.pu = p.tu; p.pv = p.tv; pickPedNext(p); }
+        if (p.fear <= 0) { p.kind = 'civ'; p.state = 'walk'; pedPlace(p); }
       }
     } else if (p.kind === 'swimmer') {
       p.stateT -= dt;
@@ -396,9 +352,9 @@ export function stepPed(g: Game, p: Ped, dt: number) {
         if (g.weather && g.weather.k > 0.5 && p.stateT > 0.5) p.stateT = 0.5;
       } else if (p.state === 'walk' || p.state === 'flee') {
         if (p.state === 'walk' && p.kind === 'civ') updateRoutine(g, p, dt);
-        const tx = sideX(p.tu), tz = sideX(p.tv);
-        const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
-        if (d < 0.6) {
+        const [tx, tz, de] = pedTarget(p);
+        const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz) || 1;
+        if (de < 2.4) {
           if (p.state === 'walk' && Math.random() < 0.16) { p.state = 'chat'; p.stateT = rand(3, 9); const r = Math.random(); p.idleKind = r < 0.35 ? 'phone' : r < 0.6 ? 'look' : r < 0.8 ? 'stretch' : 'talk'; p.lookYaw = p.yaw + (Math.random() < 0.5 ? 1 : -1) * rand(0.6, 2.4); }
           pickPedNext(p);
         } else {

@@ -6,19 +6,19 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { AudioEngine } from './audio';
 import { WM } from './worldmap';
-import { RC } from './roadnet';
+import { MAP_HALF } from './mapgen';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
   Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, shoreDist,
-  roadC, ISLAND, CITY_HALF, WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE, SHORE,
+  roadC, CITY_HALF, WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE, SHORE,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
 import { Particles, Tracers, softTexture } from './fx';
-import { stepCar, carVsCar, rayCar, circlesOf, nearestNode, pickNext } from './vehicles';
-import { stepPed, nearestSide, pickPedNext, civReact, hearGun } from './peds';
+import { stepCar, carVsCar, rayCar, circlesOf } from './vehicles';
+import { stepPed, pedPlace, civReact, hearGun } from './peds';
 import { buildActivity } from './activities';
 import { IncidentManager } from './incidents';
 import { CityEvents } from './events';
@@ -294,7 +294,7 @@ export class Game {
   private headSpots: THREE.SpotLight[] = [];
   mapCanvas: HTMLCanvasElement;
   mapCtx: CanvasRenderingContext2D | null = null;
-  mapS = 0.6; mapR = 2;
+  mapS = 0.6; mapR = 0.6;
   pointerLocked = false;
   private disposed = false;
   private raycasterDir = new THREE.Vector3();
@@ -376,8 +376,8 @@ export class Game {
 
     // minimap harita
     this.mapCanvas = document.createElement('canvas');
-    this.mapCanvas.width = Math.ceil((ISLAND.maxX - ISLAND.minX + 120) * this.mapS * this.mapR);
-    this.mapCanvas.height = Math.ceil((ISLAND.maxZ - ISLAND.minZ) * this.mapS * this.mapR);
+    this.mapCanvas.width = Math.ceil((MAP_HALF * 2 + 120) * this.mapS * this.mapR);
+    this.mapCanvas.height = Math.ceil(MAP_HALF * 2 * this.mapS * this.mapR);
     this.buildMapCanvas(); this.loadDisc(); this.loadOpts(); this.audio.loadVol();
 
     this.missions = buildMissions(this);
@@ -560,7 +560,7 @@ export class Game {
     const c: Car = {
       id: this.nextId++, type, model, color, x, y: type === 'boat' ? WATER_Y - 0.12 : groundHeight(x, z), z, yaw, vx: 0, vz: 0, vy: 0, yawRate: 0,
       hp: spec.hp, maxHp: spec.hp, driver, mode, throttle: 0, steer: 0, brake: 0, hand: false, steerCur: 0, pitch: 0, roll: 0, rollV: 0, lastVF: 0,
-      nodeA: 0, nodeB: 0, prevA: 0, prevB: 0, burn: 0, dead: false, exploded: false, halfLen: spec.len / 2, halfW: spec.wid / 2, keep,
+      nodeA: 0, prevA: 0, edge: 0, edgeDir: 1, pi: 0, burn: 0, dead: false, exploded: false, halfLen: spec.len / 2, halfW: spec.wid / 2, keep,
       stuck: 0, reverse: 0, revSteer: 1, police: type === 'police', mass: spec.mass, accel: spec.accel * rand(0.9, 1.05), maxSpeed: spec.maxSpeed * rand(0.92, 1.05),
       smokeT: 0, copsSpawned: false, shootCd: 1, thinkT: 0, skid: 0, clear: false, blocked: 0, lastHit: 0,
       fuel: keep ? 1 : rand(0.35, 1),
@@ -636,7 +636,7 @@ export class Game {
     const startState: Ped['state'] = kind === 'civ' || ambientCop ? 'walk' : kind === 'cop' ? 'attack' : kind === 'swimmer' ? 'swim' : kind === 'sunbather' ? 'lie' : kind === 'hostage' ? 'cower' : 'idle';
     const p: Ped = {
       id: this.nextId++, kind, model, x, y: groundHeight(x, z), z, yaw: o.yaw ?? Math.random() * 6.28, vx: 0, vz: 0, vy: 0, hp: maxHp, maxHp,
-      state: startState, tu: 0, tv: 0, pu: 0, pv: 0, fear: 0, thx: 0, thz: 0,
+      state: startState, edge: 0, edgeDir: 1, pi: 0, prevA: 0, nodeA: 0, side: 1, fear: 0, thx: 0, thz: 0,
       shootCd: rand(0.5, 1.5), keep: !!o.keep, phase: Math.random() * 10, deadT: 0, hostile: kind === 'gang' || kind === 'boss' || (kind === 'cop' && !ambientCop), speedMul: rand(0.8, 1.25),
       weapon: o.weapon ?? 1, dmg: kind === 'cop' ? 6 : kind === 'boss' ? 9 : 7, strafe: Math.random() < 0.5 ? -1 : 1, strafeT: 1, fallT: 0, losT: 0, los: false, tough: false, dropped: false, aimPitch: 0,
       homeX: x, homeZ: z, lkx: x, lkz: z, reactT: 0, stateT: rand(0, 3), role: kind === 'boss' ? 1 : Math.floor(Math.random() * 3),
@@ -645,7 +645,7 @@ export class Game {
       callT: 0, witness: false, name: o.name, warned: false, waveId: 0,
       wpx: x, wpz: z, wpT: 0, riding: false, follow: false, decided: false, barkT: 0, dodgeT: Math.random(),
     };
-    if (kind === 'civ' || ambientCop) { p.tu = nearestSide(x); p.tv = nearestSide(z); p.pu = p.tu; p.pv = p.tv; pickPedNext(p); }
+    if (kind === 'civ' || ambientCop) pedPlace(p);
     this.peds.push(p);
     return p;
   }
@@ -758,27 +758,36 @@ export class Game {
   }
   pkgPos: [number, number][] = [];
   private splashT = 0;
-  spawnAmbientCop(_minD = 70, _maxD = 180) {
+  private sidewalkSpot(minD: number, maxD: number) {
+    for (let t = 0; t < 6; t++) {
+      const r = ROADS.randomSpot(this.pl.x, this.pl.z, minD, maxD, 30, false);
+      if (!r) return null;
+      const q = ROADS.spotOff(r.edge, r.i, r.dir, ROADS.sidewalkOffset(r.edge, Math.random() < 0.5 ? 1 : -1));
+      const x = q.x, z = q.z;
+      if (waterDepth(x, z) > 0 || !inBounds(x, z)) continue;
+      return { x, z, node: r.dir > 0 ? WM.roads.edges[r.edge].b : WM.roads.edges[r.edge].a };
+    }
     return null;
+  }
+  private nodeNear(x: number, z: number, r: number) {
+    for (let t = 0; t < 20; t++) {
+      const n = ROADS.nodes[Math.floor(Math.random() * ROADS.nodes.length)];
+      if (Math.hypot(n.x - x, n.z - z) < r) return n.id;
+    }
+    return ROADS.nearest(x, z);
+  }
+  spawnAmbientCop(minD = 70, maxD = 180) {
+    const s = this.sidewalkSpot(minD, maxD);
+    return s ? this.spawnPed('cop', s.x, s.z, { ambient: true }) : null;
   }
 
   private roadPoint(minD: number, maxD: number) {
-    const px = this.pl.x, pz = this.pl.z, edges = WM.roads.edges;
-    for (let tries = 0; tries < 24; tries++) {
-      const e = edges[Math.floor(Math.random() * edges.length)];
-      if (e.cls === RC.Highway && Math.random() < 0.5) continue;
-      const i = 1 + Math.floor(Math.random() * (e.xs.length - 2));
-      if (e.deck[i] !== 0) continue;
-      let dx = e.xs[i + 1] - e.xs[i - 1], dz = e.zs[i + 1] - e.zs[i - 1];
-      const l = Math.hypot(dx, dz) || 1;
-      dx /= l; dz /= l;
-      const off = e.width * 0.25;
-      const x = e.xs[i] - dz * off, z = e.zs[i] + dx * off;
-      const d = Math.hypot(x - px, z - pz);
-      if (d < minD || d > maxD) continue;
-      if (waterDepth(x, z) > 0) continue;
-      if (this.cars.some((c) => Math.hypot(c.x - x, c.z - z) < 9)) continue;
-      return { x, z, yaw: Math.atan2(dx, dz), dx, dz };
+    for (let t = 0; t < 8; t++) {
+      const r = ROADS.randomSpot(this.pl.x, this.pl.z, minD, maxD);
+      if (!r) return null;
+      if (waterDepth(r.x, r.z) > 0) continue;
+      if (this.cars.some((c) => Math.hypot(c.x - r.x, c.z - r.z) < 9)) continue;
+      return r;
     }
     return null;
   }
@@ -788,10 +797,18 @@ export class Game {
     const roll = Math.random();
     const type: CarType = roll < 0.4 ? 'sedan' : roll < 0.6 ? 'suv' : roll < 0.72 ? 'taxi' : roll < 0.8 ? 'van' : roll < 0.9 ? 'sport' : 'police';
     const color = type === 'taxi' ? 0xf0b020 : type === 'police' ? 0x15151a : pick(CAR_COLORS);
-    return this.spawnCar(type, color, r.x, r.z, r.yaw, 'none', 'idle');
+    if (Math.random() < 0.2 && type !== 'police') return this.spawnCar(type, color, r.x, r.z, r.yaw, 'none', 'idle');
+    const c = this.spawnCar(type, color, r.x, r.z, r.yaw, 'ai', 'traffic');
+    ROADS.adopt(c, r);
+    const sp = rand(5, 10); c.vx = Math.sin(r.yaw) * sp; c.vz = Math.cos(r.yaw) * sp;
+    return c;
   }
-  spawnAmbientPed(_minD = 55, _maxD = 150) {
-    return null;
+  spawnAmbientPed(minD = 55, maxD = 150) {
+    const s = this.sidewalkSpot(minD, maxD);
+    if (!s) return null;
+    const p = this.spawnPed('civ', s.x, s.z);
+    if (p) p.sched = { home: this.nodeNear(s.x, s.z, 450), work: this.nodeNear(s.x, s.z, 450), lunch: Math.random() < 0.55, night: Math.random() < 0.3 };
+    return p;
   }
 
   // ---------------------------------------------------------------- ana döngü
@@ -1945,7 +1962,7 @@ export class Game {
         const r = this.roadPoint(170, 260);
         if (r) {
           const c = this.spawnCar('police', 0x15151a, r.x, r.z, r.yaw, 'cop', 'chase');
-          c.accel *= 1.1;
+          ROADS.adopt(c, r); c.accel *= 1.1;
           c.vx = Math.sin(r.yaw) * 12; c.vz = Math.cos(r.yaw) * 12;
         }
       }
@@ -1990,10 +2007,10 @@ export class Game {
         if (this.stars <= 0) { this.stars = 0; this.toast('Polisten kurtuldun!'); }
       }
     } else if (this.stars === 0) {
-      for (const c of cops) { c.driver = 'ai'; c.mode = 'traffic'; const na = nearestNode(c.x), nb = nearestNode(c.z); c.prevA = na; c.prevB = nb; c.nodeA = na; c.nodeB = nb; pickNext(c); }
+      for (const c of cops) { c.driver = 'ai'; c.mode = 'traffic'; ROADS.place(c); }
       for (const p of this.peds) {
         if (p.kind === 'cop' && p.state !== 'dead' && p.hostile) {
-          p.hostile = false; p.state = 'walk'; p.tu = nearestSide(p.x); p.tv = nearestSide(p.z); p.pu = p.tu; p.pv = p.tv; pickPedNext(p);
+          p.hostile = false; p.state = 'walk'; pedPlace(p);
         }
       }
     }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Game } from './Game';
 import type { Car, Ped } from './types';
-import { nearestNode, pickNext } from './vehicles';
+import { ROADS } from './roadgraph';
 import { groundHeight } from './physics';
 
 export type IncidentKind = 'police' | 'ambulance' | 'taxi' | 'fire';
@@ -46,7 +46,7 @@ export class IncidentManager {
     if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : 0xf4f6f8, sx, sz, 0, 'ai', 'dispatch');
     const inc: Incident = { id: this.nid++, kind, label: kind === 'police' ? 'Polis' : kind === 'ambulance' ? 'Ambulans' : 'Taksi', status: 'yolda', x: pl.x, z: pl.z, car, t: 0, stage: 0, crew: [] };
     car.driver = 'ai'; car.mode = 'dispatch'; car.dest = { x: pl.x, z: pl.z };
-    const na = nearestNode(car.x), nb = nearestNode(car.z); car.prevA = na; car.prevB = nb; car.nodeA = na; car.nodeB = nb; pickNext(car);
+    ROADS.place(car);
     this.list.push(inc);
     return kind === 'police' ? 'Polis yönlendirildi.' : kind === 'ambulance' ? 'Ambulans yola çıktı.' : 'Taksi yola çıktı.';
   }
@@ -56,7 +56,7 @@ export class IncidentManager {
     const sx = spot ? spot.x - 14 : x + 160, sz = spot ? spot.z - 3 : z;
     const car = g.spawnCar('firetruck', 0xd8262c, sx, sz, 0, 'ai', 'dispatch');
     car.dest = { x, z }; car.driver = 'ai'; car.mode = 'dispatch';
-    const na = nearestNode(car.x), nb = nearestNode(car.z); car.prevA = na; car.prevB = nb; car.nodeA = na; car.nodeB = nb; pickNext(car);
+    ROADS.place(car);
     this.list.push({ id: this.nid++, kind: 'fire', label: 'İtfaiye', status: 'yolda', x, z, car, t: 0, stage: 0, crew: [], fireId });
     return 'İtfaiye yola çıktı.';
   }
@@ -69,7 +69,7 @@ export class IncidentManager {
   private release(i: Incident) {
     const c = i.car; if (!c || c.dead) return;
     c.dest = undefined; c.mode = 'traffic'; c.driver = 'ai';
-    const na = nearestNode(c.x), nb = nearestNode(c.z); c.prevA = na; c.prevB = nb; c.nodeA = na; c.nodeB = nb; pickNext(c);
+    ROADS.place(c);
     c.keep = false;
   }
 
