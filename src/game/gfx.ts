@@ -7,13 +7,13 @@ import { emitHud, OUTFITS } from './hudstate';
 import { SAVE_KEY, GFX_KEY } from './Game';
 import { TEX } from './glbmodels';
 
-import { GFX_PRESETS, type Gfx } from './gfxpresets';
+import { GFX_PRESETS, GFX_VER, MAX_DPR, wantsComposer, type Gfx } from './gfxpresets';
 export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
 
 export function loadGfx(g: Game) {
   try {
     const raw = localStorage.getItem(GFX_KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { delete s.auto; const base = s.preset in GFX_PRESETS ? GFX_PRESETS[s.preset as 'low' | 'medium' | 'high'] : GFX_PRESETS.high; g.gfx = { ...g.gfx, ...base, ...s }; if (!g.gfx.tex) g.gfx.tex = 512; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
+    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { delete s.auto; const base = s.preset in GFX_PRESETS ? GFX_PRESETS[s.preset as 'low' | 'medium' | 'high'] : GFX_PRESETS.high; g.gfx = { ...g.gfx, ...base, ...(s.gv === GFX_VER ? s : { preset: s.preset }), gv: GFX_VER }; if (!g.gfx.tex) g.gfx.tex = 512; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
     g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length);
   } catch { /* */ }
   // ilk açılış: donanım tahmini
@@ -31,7 +31,7 @@ export function loadGfx(g: Game) {
 }
 export function setPreset(g: Game, p: 'low' | 'medium' | 'high') {
   const pr = GFX_PRESETS[p];
-  g.gfx = { ...g.gfx, ...pr, preset: p };
+  g.gfx = { ...g.gfx, ...pr, preset: p, gv: GFX_VER };
   applyGfx(g); saveGfx(g); emitHud(g, true);
 }
 export function setGfx(g: Game, part: Partial<Gfx>) {
@@ -43,7 +43,7 @@ export function applyGfx(g: Game) {
   const gf = g.gfx, w = window.innerWidth, h = window.innerHeight;
   g.renderer.shadowMap.autoUpdate = false;
   g.renderer.shadowMap.needsUpdate = true;
-  const pr = (g.isTouch ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)) * gf.scale;
+  const pr = (g.isTouch ? 1 : Math.min(window.devicePixelRatio || 1, MAX_DPR)) * gf.scale;
   // Yalnız gerçekten değişen boyut/oran için render hedeflerini yeniden kur (ucuz yol: sık çağrılar atlanır)
   if (pr !== g.lastPr || w !== g.lastW || h !== g.lastH) {
     g.lastPr = pr; g.lastW = w; g.lastH = h;
@@ -57,6 +57,8 @@ export function applyGfx(g: Game) {
   }
   if (g.composerOk) for (const rt of [g.composer.renderTarget1, g.composer.renderTarget2]) if (rt.samples !== gf.msaa) { try { rt.samples = gf.msaa; rt.dispose(); } catch { g.composerOk = false; break; } }
   g.bloom.enabled = gf.bloom;
+  g.fxaa.enabled = gf.fxaa;
+  g.useComposer = wantsComposer(gf);
   const sun = g.world.sun;
   sun.castShadow = gf.shadows > 0;
   const ms = gf.shadows >= 3 ? 4096 : gf.shadows === 2 ? 2048 : 1024;
