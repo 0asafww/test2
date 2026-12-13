@@ -787,10 +787,21 @@ export class OpenWorld {
     return g;
   }
 
+  // Chunk sıralama önbelleği: her karede 36 chunk için yeni obje + sort yapmak
+  // GC baskısı ve CPU yükü yaratıyordu. Yalnız oyuncu 60 m'den fazla hareket
+  // ettiyse yeniden sırala.
+  private _chunkOrder: Chunk[] = [];
+  private _sortPx = NaN; private _sortPz = NaN;
   update(px: number, pz: number, detailRadius = this.detailRadius, budget = 2) {
     let ops = 0;
-    const order = this.chunks.map((c) => ({ c, d: Math.hypot(c.cx - px, c.cz - pz) })).sort((a, b) => a.d - b.d);
-    for (const { c, d } of order) {
+    if (this._chunkOrder.length !== this.chunks.length ||
+        Math.abs(px - this._sortPx) > 60 || Math.abs(pz - this._sortPz) > 60) {
+      this._chunkOrder = this.chunks.slice().sort((a, b) =>
+        Math.hypot(a.cx - px, a.cz - pz) - Math.hypot(b.cx - px, b.cz - pz));
+      this._sortPx = px; this._sortPz = pz;
+    }
+    for (const c of this._chunkOrder) {
+      const d = Math.hypot(c.cx - px, c.cz - pz);
       const lod = this.lodFor(d);
       if (c.lod !== lod && ops < budget) {
         if (c.terrain) { this.group.remove(c.terrain); c.terrain.geometry.dispose(); this.stats.terrainTris = Math.max(0, this.stats.terrainTris - (c.terrain.geometry.index?.count ?? 0) / 3); }

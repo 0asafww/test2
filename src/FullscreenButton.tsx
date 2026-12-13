@@ -1,5 +1,5 @@
-// Tam ekran düğmesi: telefonda tarayıcı çubuklarını gizler, yatayda kilit dener.
-// Aynı düğme tam ekranda "ÇIK" olur. Desteklenmeyen tarayıcıda hiç çizilmez.
+// Mobil tam ekran düğmesi: tarayıcı çubuklarını gizler, yatay kilidi dener.
+// Aynı düğme tam ekranda "ÇIK" olur. Hatalar yutulur, hiçbir zaman çökmez.
 import { useEffect, useState } from 'react';
 
 type FsDoc = Document & {
@@ -16,10 +16,9 @@ type FsEl = HTMLElement & {
   mozRequestFullScreen?: () => Promise<void> | void;
 };
 
-const supported = () => {
-  if (typeof document === 'undefined') return false;
-  const el = document.documentElement as FsEl;
-  return !!(el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen || el.mozRequestFullScreen);
+const isMobile = () => {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints ?? 0) > 1;
 };
 
 const isOn = () => {
@@ -29,21 +28,18 @@ const isOn = () => {
 
 export function FullscreenButton() {
   const [on, setOn] = useState(false);
-  const [ok] = useState(supported);
+  const [ok] = useState(() => isMobile());
 
   useEffect(() => {
     if (!ok) return;
-    const sync = () => setOn(isOn());
+    const sync = () => { try { setOn(isOn()); } catch { /* */ } };
     sync();
-    document.addEventListener('fullscreenchange', sync);
-    document.addEventListener('webkitfullscreenchange', sync);
-    document.addEventListener('msfullscreenchange', sync);
-    document.addEventListener('mozfullscreenchange', sync);
+    const events = ['fullscreenchange', 'webkitfullscreenchange', 'msfullscreenchange', 'mozfullscreenchange'];
+    for (const ev of events) document.addEventListener(ev, sync);
+    window.addEventListener('orientationchange', sync);
     return () => {
-      document.removeEventListener('fullscreenchange', sync);
-      document.removeEventListener('webkitfullscreenchange', sync);
-      document.removeEventListener('msfullscreenchange', sync);
-      document.removeEventListener('mozfullscreenchange', sync);
+      for (const ev of events) document.removeEventListener(ev, sync);
+      window.removeEventListener('orientationchange', sync);
     };
   }, [ok]);
 
@@ -52,27 +48,31 @@ export function FullscreenButton() {
     try {
       if (el.requestFullscreen) {
         try { await el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions); }
-        catch { await el.requestFullscreen(); }
-      } else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
-      else if (el.msRequestFullscreen) await el.msRequestFullscreen();
-      else if (el.mozRequestFullScreen) await el.mozRequestFullScreen();
+        catch { try { await el.requestFullscreen(); } catch { /* */ } }
+      } else if (el.webkitRequestFullscreen) { try { await el.webkitRequestFullscreen(); } catch { /* */ } }
+      else if (el.msRequestFullscreen) { try { await el.msRequestFullscreen(); } catch { /* */ } }
+      else if (el.mozRequestFullScreen) { try { await el.mozRequestFullScreen(); } catch { /* */ } }
     } catch { /* kullanıcı reddetti veya tarayıcı izin vermedi */ }
     try {
       const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-      if (o?.lock) await o.lock('landscape').catch(() => { /* */ });
-    } catch { /* yön kilidi desteklenmiyor */ }
-    setOn(isOn());
+      if (o?.lock) { try { await o.lock('landscape'); } catch { /* */ } }
+    } catch { /* */ }
+    try { setOn(isOn()); } catch { /* */ }
   };
 
   const exit = async () => {
     const d = document as FsDoc;
     try {
-      if (document.exitFullscreen) await document.exitFullscreen();
-      else if (d.webkitExitFullscreen) await d.webkitExitFullscreen();
-      else if (d.msExitFullscreen) await d.msExitFullscreen();
-      else if (d.mozCancelFullScreen) await d.mozCancelFullScreen();
+      if (document.exitFullscreen) { try { await document.exitFullscreen(); } catch { /* */ } }
+      else if (d.webkitExitFullscreen) { try { await d.webkitExitFullscreen(); } catch { /* */ } }
+      else if (d.msExitFullscreen) { try { await d.msExitFullscreen(); } catch { /* */ } }
+      else if (d.mozCancelFullScreen) { try { await d.mozCancelFullScreen(); } catch { /* */ } }
     } catch { /* zaten çıkılmış */ }
-    setOn(isOn());
+    try {
+      const o = screen.orientation as ScreenOrientation & { unlock?: () => void };
+      if (o?.unlock) o.unlock();
+    } catch { /* */ }
+    try { setOn(isOn()); } catch { /* */ }
   };
 
   if (!ok) return null;
@@ -83,19 +83,19 @@ export function FullscreenButton() {
       onClick={on ? exit : enter}
       aria-label={on ? 'Tam ekrandan çık' : 'Tam ekran'}
       title={on ? 'Tam ekrandan çık' : 'Tam ekran'}
-      className="pointer-events-auto absolute right-3 top-3 z-[60] flex h-10 items-center gap-1.5 rounded-full border border-white/25 bg-black/55 px-3 text-[12px] font-bold tracking-wider text-white/90 backdrop-blur-sm transition active:scale-95 hover:bg-white/15"
-      style={{ top: 'max(10px, env(safe-area-inset-top))', right: 'max(10px, env(safe-area-inset-right))' }}
+      className="pointer-events-auto absolute right-3 top-3 z-[60] flex h-11 min-w-[44px] items-center gap-1.5 rounded-full border border-white/30 bg-black/70 px-3.5 text-[12px] font-bold tracking-wider text-white shadow-lg backdrop-blur-sm transition active:scale-95 hover:bg-white/20"
+      style={{ top: 'max(12px, env(safe-area-inset-top))', right: 'max(12px, env(safe-area-inset-right))' }}
     >
       {on ? (
         <>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <path d="M9 3H3v6M15 3h6v6M9 21H3v-6M15 21h6v-6" />
           </svg>
           ÇIK
         </>
       ) : (
         <>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <path d="M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6" />
           </svg>
           TAM EKRAN
