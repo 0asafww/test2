@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { Game } from './Game';
 import { makeAnimal, type AnimalRig } from './glbmodels';
 import { ROADS } from './roadgraph';
+import { WM } from './worldmap';
 import { waterDepth, groundHeight } from './physics';
 
 interface Animal { rig: AnimalRig; edge: number; edgeDir: number; pi: number; prevA: number; nodeA: number; side: number; x: number; z: number; yaw: number; speed: number; wait: number; cat: boolean; friend?: boolean; love?: number; petT?: number; name?: string; eatT?: number; len?: number }
@@ -129,6 +130,7 @@ export class AnimalManager {
       }
       if (a.wait > 0) { a.wait -= dt; a.rig.play('idle'); }
       else {
+        if (!WM.roads.edges[a.edge] || a.nodeA < 0 || a.nodeA >= ROADS.nodes.length) ROADS.place(a);
         const [tx, tz, de] = ROADS.advanceOff(a, 4, ROADS.sidewalkOffset(a.edge, a.side)), dx = tx - a.x, dz = tz - a.z;
         if (de < 2.4) {
           ROADS.pickNext(a);

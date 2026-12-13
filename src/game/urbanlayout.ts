@@ -31,7 +31,7 @@ export const sidewalkWidth = (cls: number, street?: StreetKind) => cls === 0 ? 0
     street === 'close' || street === 'service' ? 1.7 : 2.2;
 
 export function districtAt(districts: readonly District[], x: number, z: number) {
-  let best: District | undefined, score = 1.13;
+  let best: District | undefined, score = Infinity;
   for (const d of districts) {
     const s = Math.hypot(x - d.x, z - d.z) / d.radius;
     if (s < score) { best = d; score = s; }

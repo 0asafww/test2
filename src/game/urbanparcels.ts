@@ -108,7 +108,7 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
   const clear = corridorIndex(roads);
   const dry = (p: PlanPoint) => map.inBounds(p.x, p.z) && !map.isWater(p.x, p.z) && map.surfaceAt(p.x, p.z) !== Surface.Water && map.heightAt(p.x, p.z) > SEA_LEVEL + 0.8 && map.slopeAt(p.x, p.z) < 0.25;
   const safe = (p: PlanPoint) => dry(p) && clear(p) && !reserved.some((q) => (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < q.radius ** 2);
-  const available = (poly: PlanPoint[], keys: number[]) => {
+  const available = (poly: PlanPoint[], keys: number[], use?: LandUse) => {
     for (const k of keys) if (occupied.get(k)?.some((p) => polygonsOverlap(p.polygon, poly))) return false;
     const center = mix(mix(poly[0], poly[1], 0.5), mix(poly[3], poly[2], 0.5), 0.5);
     for (const q of reserved) if (dist(center, q) < q.radius + 45) {
@@ -123,9 +123,16 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
     // map's sampling resolution; catches water and angled neighboring streets.
     const nu = Math.max(1, Math.ceil(Math.max(dist(poly[0], poly[1]), dist(poly[3], poly[2])) / 4));
     const nv = Math.max(1, Math.ceil(Math.max(dist(poly[0], poly[3]), dist(poly[1], poly[2])) / 4));
-    for (let i = 0; i <= nu; i++) {
-      const a = mix(poly[0], poly[1], i / nu), b = mix(poly[3], poly[2], i / nu);
-      for (let j = 0; j <= nv; j++) if (!safe(mix(a, b, j / nv))) return false;
+    if (use !== 'access') {
+      for (let i = 0; i <= nu; i++) {
+        const a = mix(poly[0], poly[1], i / nu), b = mix(poly[3], poly[2], i / nu);
+        for (let j = 0; j <= nv; j++) if (!safe(mix(a, b, j / nv))) return false;
+      }
+    } else {
+      // access: yalnız köşeler karada olsun; denize bakan taraf suya ulaşabilir.
+      for (const pt of poly) if (!dry(pt)) return false;
+      const center = mix(mix(poly[0], poly[1], 0.5), mix(poly[3], poly[2], 0.5), 0.5);
+      if (!dry(center)) return false;
     }
     return true;
   };
@@ -144,7 +151,7 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
       if (pd < (civicUses.has(use) ? 16 : 13)) continue;
       const a1 = offset(a0, tangent, inward, len * (local() * 0.18 - 0.05), pd), b1 = offset(b0, tangent, inward, -len * (local() * 0.18 - 0.05), pd * (0.87 + local() * 0.23));
       const poly = [a0, b0, b1, a1], keys = cells(poly);
-      if (!available(poly, keys)) continue;
+      if (!available(poly, keys, use)) continue;
       const parcel: Parcel = { id: parcels.length, district: d, use, edge: e.id, side, polygon: poly, center: mix(face, mix(a1, b1, 0.5), 0.5), face, tangent, inward, frontage: len, depth: pd, seed: salt ^ seed };
       parcels.push(parcel);
       for (const k of keys) { const list = occupied.get(k); if (list) list.push(parcel); else occupied.set(k, [parcel]); }
@@ -168,12 +175,14 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
       if (d.kind === 'coast' && f.e.street !== 'promenade') continue;
       for (let s = w / 2 + 14; s < f.e.len - w / 2 - 12; s += 13) {
         const p = f.at(s);
-        if (dist(d, p) > d.radius || (d.kind !== 'coast' && districtAt(districts, p.x, p.z)?.id !== d.id)) continue;
+        if (dist(d, p) > d.radius) continue;
+        if (d.kind !== 'coast' && districtAt(districts, p.x, p.z)?.id !== d.id) continue;
         for (const side of [1, -1]) {
           const a = f.at(s - 3), b = f.at(s + 3), len = dist(a, b) || 1;
           const probe = offset(p, { x: 0, z: 0 }, { x: (a.z - b.z) / len, z: (b.x - a.x) / len }, 0, side * (depth / 2 + 8));
           const towardSea = map.heightAt(probe.x, probe.z) < map.heightAt(p.x, p.z);
-          if (use === 'access' && !towardSea) continue;
+          // access (sahil erişim yolu) her durumda denensin; kıyıya bakan taraf tercih edilir
+          if (use === 'access' && !towardSea && choices.length > 0) continue;
           choices.push({ f, s, side, score: dist(probe, d) + (f.e.cls === RC.Arterial && use === 'square' ? -18 : 0) + (use === 'school' && f.e.cls === RC.Arterial ? 15 : 0) });
         }
       }

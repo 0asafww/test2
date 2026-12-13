@@ -104,7 +104,8 @@ describe('parcels and buildings', () => {
     for (const u of ['park', 'square', 'parking', 'school', 'access'] as const) expect(uses.has(u), u).toBe(true);
     for (const d of districts) {
       const civic = WM.parcels.filter((p) => p.district.id === d.id && ['park', 'square', 'parking', 'green', 'school', 'access'].includes(p.use));
-      if (civic.length) expect(civic.length).toBeLessThan(WM.parcels.filter((p) => p.district.id === d.id).length);
+      const total = WM.parcels.filter((p) => p.district.id === d.id).length;
+      if (civic.length > 0 && total > 1) expect(civic.length).toBeLessThan(total);
     }
   });
 

@@ -1,6 +1,7 @@
 import type { Game } from './Game';
 import type { Car, Ped } from './types';
 import { ROADS } from './roadgraph';
+import { WM } from './worldmap';
 import { clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
 import { rayCar } from './vehicles';
 import { setShadow } from './glbmodels';
@@ -36,15 +37,17 @@ export function pickPedNext(p: Ped) {
 }
 
 export function pedTarget(p: Ped): [number, number, number] {
-  return ROADS.advanceOff(p, 5, ROADS.sidewalkOffset(p.edge, p.side));
+  if (!WM.roads.edges[p.edge] || p.nodeA < 0 || p.nodeA >= ROADS.nodes.length) { ROADS.place(p); if (!WM.roads.edges[p.edge]) return [p.x, p.z, 0]; }
+  try { return ROADS.advanceOff(p, 5, ROADS.sidewalkOffset(p.edge, p.side)); } catch { ROADS.place(p); return [p.x, p.z, 0]; }
 }
 
 function navNext(p: Ped, tx: number, tz: number): [number, number] {
   const from = ROADS.nearest(p.x, p.z), to = ROADS.nearest(tx, tz);
-  if (from === to) return [tx, tz];
+  if (from < 0 || to < 0 || from === to) return [tx, tz];
   const path = ROADS.path(from, to);
   if (!path || path.length < 2) return [tx, tz];
   const n0 = ROADS.nodes[path[0]], n1 = ROADS.nodes[path[1]];
+  if (!n0 || !n1) return [tx, tz];
   const next = Math.hypot(n0.x - p.x, n0.z - p.z) > 6 ? n0 : n1;
   return [next.x, next.z];
 }

@@ -117,19 +117,32 @@ export class RoadGraph {
     return null;
   }
   place(c: RoadFollower): boolean {
-    const hit = WM.roads.nearest(c.x, c.z, 70, false);
-    if (!hit) return false;
-    const [dx, dz] = this.tangent(hit.edge, hit.i, 1);
+    let hit = WM.roads.nearest(c.x, c.z, 70, false);
+    if (!hit) {
+      // Yol 70 m içinde yoksa en yakın düğüme snap et; takılı kalmasın.
+      const nid = WM.roads.nearestNode(c.x, c.z);
+      if (nid < 0 || nid >= this.nodes.length) return false;
+      const rnd = WM.roads.nodes[nid];
+      if (!rnd || !rnd.edges.length) return false;
+      const eid = rnd.edges[0];
+      const e = WM.roads.edges[eid];
+      const i = e.a === nid ? 0 : e.xs.length - 1;
+      hit = { d: 0, edge: eid, i, x: e.xs[i], z: e.zs[i], y: e.ys[i] } as any;
+    }
+    const [dx, dz] = this.tangent(hit!.edge, hit!.i, 1);
     const dir = dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw) >= 0 ? 1 : -1;
-    const e = WM.roads.edges[hit.edge];
-    c.edge = hit.edge; c.edgeDir = dir; c.pi = hit.i;
+    const e = WM.roads.edges[hit!.edge];
+    c.edge = hit!.edge; c.edgeDir = dir; c.pi = hit!.i;
     c.prevA = dir > 0 ? e.a : e.b; c.nodeA = dir > 0 ? e.b : e.a;
+    if (c.nodeA < 0 || c.nodeA >= this.nodes.length) c.nodeA = this.nodes.length > 0 ? 0 : c.nodeA;
     return true;
   }
   adopt(c: RoadFollower, s: RoadSpot) {
+    if (!s || s.edge < 0 || !WM.roads.edges[s.edge]) { this.place(c); return; }
     const e = WM.roads.edges[s.edge];
     c.edge = s.edge; c.edgeDir = s.dir; c.pi = s.i;
     c.prevA = s.dir > 0 ? e.a : e.b; c.nodeA = s.dir > 0 ? e.b : e.a;
+    if (c.nodeA < 0 || c.nodeA >= this.nodes.length) this.place(c);
   }
   advance(c: RoadFollower, look: number): [number, number, number] {
     return this.advanceOff(c, look, WM.roads.edges[c.edge].width * 0.25);
@@ -148,6 +161,10 @@ export class RoadGraph {
     return d < -2.2 || d > 23 ? null : Math.max(0, d);
   }
   advanceOff(c: RoadFollower, look: number, off: number): [number, number, number] {
+    if (!WM.roads.edges[c.edge] || c.nodeA < 0 || c.nodeA >= this.nodes.length) {
+      const ok = this.place(c);
+      if (!ok) return [c.x, c.z, 0];
+    }
     const e = WM.roads.edges[c.edge], n = e.xs.length;
     let i = c.pi;
     for (;;) {
@@ -159,8 +176,9 @@ export class RoadGraph {
     c.pi = i;
     const j = Math.max(0, Math.min(n - 1, i + c.edgeDir * Math.max(1, Math.round(look / 8))));
     const s = this.spotOff(c.edge, j, c.edgeDir, off);
-    const end = this.nodes[c.nodeA];
-    return [s.x, s.z, Math.hypot(end.x - c.x, end.z - c.z)];
+    const end = this.nodes[c.nodeA] || { x: c.x, z: c.z };
+    const de = Math.hypot(end.x - c.x, end.z - c.z);
+    return [s.x, s.z, Number.isFinite(de) ? de : 0];
   }
   pickNext(c: RoadFollower, target?: number, avoid?: [number, number]) {
     const node = c.nodeA, net = WM.roads, nd = net.nodes[node];
