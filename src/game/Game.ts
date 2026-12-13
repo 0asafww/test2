@@ -297,7 +297,7 @@ export class Game {
   private headSpots: THREE.SpotLight[] = [];
   mapCanvas: HTMLCanvasElement;
   /** Minimap için yarı çözünürlüklü kopya: her tick büyük haritayı çekmek pahalı. */
-  miniCanvas: HTMLCanvasElement;
+  miniCanvas: HTMLCanvasElement = document.createElement('canvas');
   /** Keşif sisi katmanı (53×53): açılışta/keşif değişince yenilenir. */
   fogCanvas: HTMLCanvasElement | null = null;
   fogCount = -1;
