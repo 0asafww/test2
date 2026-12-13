@@ -170,7 +170,7 @@ export class Game {
     this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · -$40`);
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42 };
+  gfx: Gfx = { preset: 'high', scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, detail: 520, trees: 1 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -181,7 +181,7 @@ export class Game {
   packagesFound = new Set<number>();
   ownedOutfits = [true, false, false, false, false];
   outfit = 0;
-  perfOn = false; perfT = 0; perfText = ''; ftAcc = 0; ftN = 0; adaptT = 0; goodT = 0; slowN = 0;
+  perfOn = false; perfT = 0; perfText = ''; ftAcc = 0; ftN = 0; perfWinT = 0; rCalls = 0; rTris = 0;
   private lastBark = 0; private autoReloadT = 0;
   dialog: Dialog = { active: false, lines: [], i: 0, t: 0, blocking: true, blipT: 0 };
   hud: HudState;
@@ -865,6 +865,7 @@ export class Game {
     } catch (e) {
       if (this.composerOk) { this.composerOk = false; this.renderer.render(this.scene, this.camera); } else throw e;
     }
+    this.rCalls = this.renderer.info.render.calls; this.rTris = this.renderer.info.render.triangles;
     if (probeOn) { const tEnd = performance.now(); probe.record(dt, tRender0 - tFrame0, tEnd - tRender0, this.renderer, doShadow); }
     this.hudT += dt;
     if (this.hudT > 0.09) { this.hudT = 0; this.emitHud(); }
@@ -1413,10 +1414,8 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- grafik ayarları
-  baseScale = 1;
-  viewK = 1;
   private loadGfx() { gfxLoadGfx(this); }
-  setPreset(p: 'low' | 'medium' | 'high', keepAuto = false) { gfxSetPreset(this, p, keepAuto); }
+  setPreset(p: 'low' | 'medium' | 'high') { gfxSetPreset(this, p); }
   setGfx(part: Partial<Gfx>) { gfxSetGfx(this, part); }
   private applyGfx() { gfxApplyGfx(this); }
   lastPr = -1; lastW = -1; lastH = -1;

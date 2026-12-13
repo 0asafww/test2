@@ -99,6 +99,7 @@ export class World {
   private scene: THREE.Scene;
   indoor = false;
   viewNear = 150; viewFar = 300;
+  detailRadius = 520;
   /** Çarpınca devrilen sokak lambaları ve trafik ışıkları (örnek indeksi + çarpışma dairesi). */
   private breakables: { kind: 'lamp' | 'signal'; i: number; x: number; z: number; c: Circ; dead: boolean }[] = [];
   private lampMeshes: THREE.InstancedMesh[] = [];
@@ -451,13 +452,18 @@ export class World {
     }
   }
 
+  setDetail(radius: number, trees: number) {
+    this.detailRadius = radius;
+    this.open.setTrees(trees);
+  }
+
   update(dt: number, time: number, cam: THREE.Camera, target: THREE.Vector3) {
     this.updateDebris(dt);
     this.applyWet();
     { const su = this.skyMat.uniforms; su.uTime.value += dt; su.uCover.value = 0.38 + 0.6 * this.wet; su.uOver.value = this.wet; }
     if (!this.indoor) { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
     this.sky.position.copy(cam.position);
-    this.open.update(target.x, target.z, Math.min(this.viewFar * 1.4, 520));
+    this.open.update(target.x, target.z, this.detailRadius);
     this.waterMat.uniforms.uTime.value = time;
     this.focusX = target.x; this.focusZ = target.z;
     this.sun.target.position.copy(target);

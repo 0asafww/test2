@@ -37,7 +37,7 @@ export function makeHud(): HudState {
     clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
     prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '', intro: 0,
     shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: EMPTY_PHONE, map: false, gps: null, mini: null,
-    gfx: { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true },
+    gfx: { preset: 'high', scale: 1, shadows: 2, bloom: true },
   };
 }
 export function emitHud(g: Game, force = false) {

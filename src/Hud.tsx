@@ -323,9 +323,9 @@ export function Shop({ s, money, onBuy, onClose }: { s: NonNullable<HudState['sh
   );
 }
 
-export function Pause({ onResume, muted, onMute, gfx, onPreset, onAuto, onScale, onShadows, onBloom }: {
+export function Pause({ onResume, muted, onMute, gfx, onPreset, onScale, onShadows, onBloom }: {
   onResume: () => void; muted: boolean; onMute: () => void; gfx: HudState['gfx'];
-  onPreset: (p: 'low' | 'medium' | 'high') => void; onAuto: () => void; onScale: (v: number) => void; onShadows: (v: number) => void; onBloom: () => void;
+  onPreset: (p: 'low' | 'medium' | 'high') => void; onScale: (v: number) => void; onShadows: (v: number) => void; onBloom: () => void;
 }) {
   const b = (on: boolean) => `rounded-sm border px-3 py-1 text-lg tracking-widest ${on ? 'border-pink-400 bg-pink-500/40' : 'border-white/30 hover:bg-white/15'}`;
   return (
@@ -339,7 +339,6 @@ export function Pause({ onResume, muted, onMute, gfx, onPreset, onAuto, onScale,
             <button className={b(gfx.preset === 'low')} onClick={() => onPreset('low')}>DÜŞÜK</button>
             <button className={b(gfx.preset === 'medium')} onClick={() => onPreset('medium')}>ORTA</button>
             <button className={b(gfx.preset === 'high')} onClick={() => onPreset('high')}>YÜKSEK</button>
-            <button className={b(gfx.auto)} onClick={onAuto}>OTOMATİK ÖLÇEK: {gfx.auto ? 'AÇIK' : 'KAPALI'}</button>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-3 text-base">
             <label>Çözünürlük {Math.round(gfx.scale * 100)}%

@@ -99,7 +99,7 @@ export default function App() {
       )}
       {hud && mode === 'paused' && !hud.shop && (
         <Pause onResume={() => gameRef.current?.resume()} muted={hud.muted} onMute={() => gameRef.current?.setMuted(!hud.muted)} gfx={hud.gfx}
-          onPreset={(p) => gameRef.current?.setPreset(p)} onAuto={() => gameRef.current?.setGfx({ auto: !hud.gfx.auto })}
+          onPreset={(p) => gameRef.current?.setPreset(p)}
           onScale={(v) => gameRef.current?.setGfx({ scale: v })} onShadows={(v) => gameRef.current?.setGfx({ shadows: v })}
           onBloom={() => gameRef.current?.setGfx({ bloom: !hud.gfx.bloom })} />
       )}

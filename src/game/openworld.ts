@@ -5,10 +5,10 @@ import { SEA_LEVEL, Surface } from './mapgen';
 import { DECK, RC, type REdge } from './roadnet';
 import type { Colliders } from './physics';
 
-const CH = 200;
+export const CH = 200;
 const HALF = WM.map.half;
 const NCH = Math.round((HALF * 2) / CH);
-const LOD_RES = [4, 8, 16, 32];
+export const LOD_RES = [4, 8, 20, 40];
 const LOD_DIST = [330, 700, 1250];
 
 export interface Building {
@@ -20,6 +20,7 @@ interface Chunk {
   ci: number; cj: number; cx: number; cz: number;
   terrain: THREE.Mesh | null; lod: number;
   detail: THREE.Group | null;
+  nb: number; nt: number;
 }
 
 function hash2(a: number, b: number) {
@@ -339,7 +340,7 @@ export class OpenWorld {
       if (arr) arr.push(b); else this.byChunk.set(kk, [b]);
     }
     for (let cj = 0; cj < NCH; cj++) for (let ci = 0; ci < NCH; ci++) {
-      this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null });
+      this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null, nb: 0, nt: 0 });
     }
     this.buildWater();
   }
@@ -563,6 +564,7 @@ export class OpenWorld {
       rm.castShadow = true; rm.receiveShadow = true; rm.matrixAutoUpdate = false;
       g.add(wm, rm);
       this.stats.buildings += bl.length;
+      ch.nb = bl.length;
     }
     this.addTrees(ch, g, roads, map);
     this.group.add(g);
@@ -643,6 +645,7 @@ export class OpenWorld {
       im.computeBoundingSphere();
       g.add(im);
       this.stats.trees += trees.length;
+      ch.nt += trees.length;
     }
     if (rocks.length) {
       const im = new THREE.InstancedMesh(this.rockGeo, this.treeMat, rocks.length);
@@ -700,6 +703,15 @@ export class OpenWorld {
     });
     c.detail = null;
     this.stats.detailChunks = Math.max(0, this.stats.detailChunks - 1);
+    this.stats.buildings = Math.max(0, this.stats.buildings - c.nb);
+    this.stats.trees = Math.max(0, this.stats.trees - c.nt);
+    c.nb = 0; c.nt = 0;
+  }
+
+  setTrees(scale: number) {
+    if (scale === this.treeScale) return;
+    this.treeScale = scale;
+    for (const c of this.chunks) this.disposeDetail(c);
   }
 
   wetMaterials() { return [this.roadMat]; }
