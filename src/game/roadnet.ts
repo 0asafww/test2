@@ -1,5 +1,6 @@
 import { MinHeap } from './minheap';
 import type { MapData } from './mapgen';
+import { surveyCity, sidewalkWidth, streetWidths, type CityPlan, type StreetKind } from './urbanlayout';
 
 export const RC = { Highway: 0, Arterial: 1, Street: 2 } as const;
 export const DECK = { None: 0, Bridge: 1, Overpass: 2 } as const;
@@ -8,8 +9,14 @@ export type HubKind = 'city' | 'coast' | 'lake' | 'mountain' | 'plain';
 export interface Hub { id: number; kind: HubKind; x: number; z: number; radius: number; node: number }
 export interface RNode { id: number; x: number; z: number; y: number; edges: number[] }
 export interface REdge {
-  id: number; a: number; b: number; cls: number; width: number; len: number;
+  id: number; a: number; b: number; cls: number; width: number; len: number; street?: StreetKind;
   xs: Float32Array; zs: Float32Array; ys: Float32Array; deck: Uint8Array;
+}
+export interface SignalApproach { edge: number; group: 0 | 1; tx: number; tz: number; stop: number }
+export interface Signal { node: number; offset: number; approaches: SignalApproach[] }
+export function signalPhase(s: Signal, group: number, time: number) {
+  const t = (time + s.offset + (group ? 12 : 0)) % 24;
+  return t < 9 ? 2 : t < 11 ? 1 : 0;
 }
 export interface RoadHit { d: number; edge: number; i: number; x: number; z: number; y: number }
 
@@ -36,6 +43,8 @@ export class RoadNet {
   nodes: RNode[] = [];
   edges: REdge[] = [];
   hubs: Hub[] = [];
+  city: CityPlan | null = null;
+  signals = new Map<number, Signal>();
   private grid = new Map<number, number[]>();
   private deckGrid = new Map<number, number[]>();
   private ground: Float32Array | null = null;
@@ -48,6 +57,7 @@ export class RoadNet {
 
   index() {
     this.grid.clear();
+    this.deckGrid.clear();
     for (const e of this.edges) {
       for (let i = 0; i < e.xs.length; i++) {
         const k = this.key(Math.floor(e.xs[i] / 16), Math.floor(e.zs[i] / 16));
@@ -73,7 +83,7 @@ export class RoadNet {
     const bh = new Float32Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) ground[j * n + i] = this.map.heightAt(i * R - H, j * R - H);
     for (const e of this.edges) {
-      const half = e.width * 0.5 + 2.5;
+      const half = e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3;
       const reach = half + 16;
       for (let s = 0; s < e.xs.length; s++) {
         if (e.deck[s] === DECK.Bridge) continue;
@@ -157,7 +167,7 @@ export class RoadNet {
     const hit = this.nearest(x, z, 26, true);
     if (!hit) return nat;
     const e = this.edges[hit.edge];
-    const half = e.width * 0.5 + 2.5;
+    const half = e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3;
     if (hit.d <= half) return hit.y;
     return lerp(hit.y, nat, smooth(half, half + 16, hit.d));
   }
@@ -206,12 +216,12 @@ export class RoadNet {
   }
 }
 
-interface Poly { pts: { x: number; z: number }[]; cls: number; s: number[]; total: number; overs: number[] }
+interface Poly { pts: { x: number; z: number }[]; cls: number; s: number[]; total: number; overs: number[]; street?: StreetKind }
 
-function makePoly(pts: { x: number; z: number }[], cls: number): Poly {
+function makePoly(pts: { x: number; z: number }[], cls: number, street?: StreetKind): Poly {
   const s = [0];
   for (let i = 1; i < pts.length; i++) s.push(s[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
-  return { pts, cls, s, total: s[s.length - 1], overs: [] };
+  return { pts, cls, s, total: s[s.length - 1], overs: [], street };
 }
 
 function pointAt(p: Poly, d: number) {
@@ -351,6 +361,9 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     villages++;
   }
 
+  const planned = hubs[0]?.kind === 'city' ? surveyCity(map, hubs[0], seed) : null;
+  net.city = planned;
+
   const sx: number[] = [], sz: number[] = [], sh: number[] = [];
   const nodeGrid = new Map<number, number[]>();
   const NC = 48;
@@ -379,7 +392,9 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     for (const [ox, oz] of [[9, 0], [-9, 0], [0, 9], [0, -9]]) if (map.isWater(x + ox, z + oz)) return false;
     return true;
   };
+  const cityNodes = planned?.anchors.map((p) => addSNode(p.x, p.z, 0));
   for (const hub of hubs) {
+    if (hub.kind === 'city' && planned) continue;
     const tries = hub.kind === 'city' ? 5000 : 1400;
     for (let t = 0; t < tries; t++) {
       const r = hub.radius * Math.sqrt(rand());
@@ -395,6 +410,11 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
 
   const polys: Poly[] = [];
   const pairSeen = new Set<number>();
+  if (planned && cityNodes) for (const s of planned.streets) {
+    const a = cityNodes[s.a], b = cityNodes[s.b];
+    pairSeen.add(Math.min(a, b) * 65536 + Math.max(a, b));
+    polys.push(makePoly(s.points, ['boulevard', 'collector', 'promenade', 'parkway'].includes(s.kind) ? RC.Arterial : RC.Street, s.kind));
+  }
   const checkPoly = (pts: { x: number; z: number }[], maxWaterRun: number, maxGrade: number) => {
     const n = pts.length;
     const wetA = new Array<boolean>(n), hh = new Array<number>(n);
@@ -445,7 +465,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
 
   for (let a = 0; a < sx.length; a++) {
     for (const b of near(sx[a], sz[a], 175)) {
-      if (b <= a) continue;
+      if (b <= a || (planned && (sh[a] === 0 || sh[b] === 0))) continue;
       const mx = (sx[a] + sx[b]) / 2, mz = (sz[a] + sz[b]) / 2;
       const rr = Math.hypot(sx[a] - sx[b], sz[a] - sz[b]) / 2;
       let blocked = false;
@@ -463,6 +483,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
   }
 
   const hubNode = (hub: Hub) => {
+    if (hub.kind === 'city' && cityNodes && planned) return cityNodes[planned.gateway];
     let best = -1, bd = 1e18;
     for (let i = 0; i < sx.length; i++) {
       if (sh[i] !== hub.id) continue;
@@ -560,8 +581,10 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     link(a, b);
   }
 
+  const activeCity = new Set(planned?.streets.flatMap((s) => [s.a, s.b]) ?? []);
   const comps = new Map<number, number[]>();
   for (let i = 0; i < sx.length; i++) {
+    if (planned && sh[i] === 0 && !activeCity.has(i) && i !== planned.gateway) continue;
     if (!live.some((h) => h.id === sh[i])) continue;
     const r = find(i);
     const arr = comps.get(r);
@@ -622,13 +645,18 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
         if (Math.abs(den) < 1e-9) continue;
         const t = ((c.x - a.x) * r2z - (c.z - a.z) * r2x) / den;
         const w = ((c.x - a.x) * r1z - (c.z - a.z) * r1x) / den;
-        if (t <= 0.001 || t >= 0.999 || w <= 0.001 || w >= 0.999) continue;
+        if (t < -1e-6 || t > 1 + 1e-6 || w < -1e-6 || w > 1 + 1e-6) continue;
+        const atEnd = (p: Poly, i: number, v: number) => (i === 0 && v < 0.001) || (i === p.pts.length - 2 && v > 0.999);
+        if (atEnd(p1, s1.i, t) && atEnd(p2, s2.i, w)) continue;
         const x = a.x + r1x * t, z = a.z + r1z * t;
         if (map.isWater(x, z)) continue;
         const s1d = p1.s[s1.i] + t * (p1.s[s1.i + 1] - p1.s[s1.i]);
         const s2d = p2.s[s2.i] + w * (p2.s[s2.i + 1] - p2.s[s2.i]);
         const hi = p1.cls === RC.Highway || p2.cls === RC.Highway;
         const bothHi = p1.cls === RC.Highway && p2.cls === RC.Highway;
+        if (p1.street === 'circle' || p2.street === 'circle' || atEnd(p1, s1.i, t) || atEnd(p2, s2.i, w)) {
+          splits[s1.p].push(s1d); splits[s2.p].push(s2d); continue;
+        }
         const angle = Math.abs(den) / (Math.hypot(r1x, r1z) * Math.hypot(r2x, r2z));
         if (bothHi || (hi && angle > 0.5 && hashBit(s1.p, s2.p) < 40)) {
           const over = p1.cls === RC.Highway ? s1.p : s2.p;
@@ -751,7 +779,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
       }
     }
     net.edges.push({
-      id: net.edges.length, a, b, cls: r.cls, width: WIDTH[r.cls], len: 0,
+      id: net.edges.length, a, b, cls: r.cls, width: poly.street ? streetWidths[poly.street] : WIDTH[r.cls], len: 0, street: poly.street,
       xs: Float32Array.from(r.xs), zs: Float32Array.from(r.zs), ys: Float32Array.from(y), deck,
     });
   }
@@ -825,6 +853,26 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
       h.node = nd;
       net.hubs.push(h);
     }
+  }
+  // Only major, non-circular junctions get signals. Opposing approaches
+  // share a phase based on their actual tangent, not the global X/Z axes.
+  for (const nd of net.nodes) {
+    if (nd.edges.length < 3 || nd.edges.some((id) => net.edges[id].street === 'circle')) continue;
+    const main = nd.edges.find((id) => net.edges[id].cls === RC.Arterial && net.edges[id].street);
+    if (main === undefined || !nd.edges.some((id) => id !== main && net.edges[id].cls === RC.Arterial && net.edges[id].len > 25)) continue;
+    if (nd.edges.some((id) => net.edges[id].len < 24 || net.edges[id].deck.some(Boolean))) continue;
+    if ([...net.signals.keys()].some((id) => Math.hypot(net.nodes[id].x - nd.x, net.nodes[id].z - nd.z) < 62)) continue;
+    const tangent = (id: number) => {
+      const e = net.edges[id], i = e.a === nd.id ? 1 : e.xs.length - 2;
+      const dx = e.xs[i] - nd.x, dz = e.zs[i] - nd.z, length = Math.hypot(dx, dz) || 1;
+      return [dx / length, dz / length];
+    };
+    const [mx, mz] = tangent(main);
+    const approaches: SignalApproach[] = nd.edges.map((id) => {
+      const e = net.edges[id], [tx, tz] = tangent(id);
+      return { edge: id, tx, tz, group: Math.abs(mx * tx + mz * tz) > 0.72 ? 0 : 1, stop: Math.max(...nd.edges.map((k) => net.edges[k].width / 2)) + 3.9 + sidewalkWidth(e.cls, e.street) * 0.25 };
+    });
+    if (approaches.some((a) => a.group === 1)) net.signals.set(nd.id, { node: nd.id, offset: (nd.id * 7) % 24, approaches });
   }
   net.index();
   return net;

@@ -465,6 +465,7 @@ export class World {
     if (!this.indoor) { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
     this.sky.position.copy(cam.position);
     this.open.update(target.x, target.z, this.detailRadius);
+    this.open.updateSignals(time);
     this.waterMat.uniforms.uTime.value = time;
     this.focusX = target.x; this.focusZ = target.z;
     this.sun.target.position.copy(target);

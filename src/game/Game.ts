@@ -9,7 +9,7 @@ import { WM, inlandDistAt, cityRoadside, hubRoadside } from './worldmap';
 import { MAP_HALF } from './mapgen';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
-  Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, shoreDist,
+  Colliders, boxContains, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, shoreDist,
   WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarType, type HumanModel } from './models';
@@ -611,7 +611,7 @@ export class Game {
 
   /** Verilen noktayı bina çarpışma kutularının ve suyun dışındaki en yakın serbest noktaya taşır. */
   snapFree(x: number, z: number, r = 1.2): [number, number] {
-    const blocked = (px: number, pz: number) => !inBounds(px, pz) || waterDepth(px, pz) > 0.05 || this.col.nearBoxes(px, pz, r + 1).some((b) => px > b.minX - r && px < b.maxX + r && pz > b.minZ - r && pz < b.maxZ + r);
+    const blocked = (px: number, pz: number) => !inBounds(px, pz) || waterDepth(px, pz) > 0.05 || this.col.nearBoxes(px, pz, r + 1).some((b) => boxContains(b, px, pz, r));
     if (!blocked(x, z)) return [x, z];
     for (let rad = 2; rad <= 48; rad += 2) for (let a = 0; a < 16; a++) { const px = x + Math.cos((a / 16) * 6.2832) * rad, pz = z + Math.sin((a / 16) * 6.2832) * rad; if (!blocked(px, pz)) return [px, pz]; }
     return [x, z];

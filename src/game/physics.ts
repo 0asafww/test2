@@ -116,7 +116,13 @@ export function areaName(x: number, z: number) {
 }
 
 // ---- Çarpışma ----
-export interface Box { minX: number; maxX: number; minZ: number; maxZ: number; h: number }
+export interface Box { minX: number; maxX: number; minZ: number; maxZ: number; h: number; rotation?: { x: number; z: number; c: number; s: number; w: number; d: number; base: number } }
+export function boxContains(b: Box, x: number, z: number, pad = 0) {
+  const a = b.rotation;
+  if (!a) return x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad;
+  const dx = x - a.x, dz = z - a.z;
+  return Math.abs(dx * a.c - dz * a.s) < a.w + pad && Math.abs(dx * a.s + dz * a.c) < a.d + pad;
+}
 export interface Circ { x: number; z: number; r: number; h: number }
 
 export class Colliders {
@@ -168,25 +174,27 @@ export interface Hit { nx: number; nz: number; pen: number }
 export function resolveCircle(col: Colliders, p: { x: number; z: number }, r: number, res: Hit) {
   res.pen = 0; res.nx = 0; res.nz = 0;
   for (const b of col.nearBoxes(p.x, p.z, r + 1)) {
-    const cx = clamp(p.x, b.minX, b.maxX), cz = clamp(p.z, b.minZ, b.maxZ);
-    let dx = p.x - cx, dz = p.z - cz;
+    const a = b.rotation;
+    const lx = a ? (p.x - a.x) * a.c - (p.z - a.z) * a.s : p.x;
+    const lz = a ? (p.x - a.x) * a.s + (p.z - a.z) * a.c : p.z;
+    const minX = a ? -a.w : b.minX, maxX = a ? a.w : b.maxX, minZ = a ? -a.d : b.minZ, maxZ = a ? a.d : b.maxZ;
+    const x = clamp(lx, minX, maxX), z = clamp(lz, minZ, maxZ);
+    let dx = lx - x, dz = lz - z;
     const d2 = dx * dx + dz * dz;
-    if (d2 < r * r) {
-      if (d2 > 1e-8) {
-        const d = Math.sqrt(d2), pen = r - d;
-        dx /= d; dz /= d;
-        p.x += dx * pen; p.z += dz * pen;
-        res.nx = dx; res.nz = dz; res.pen = Math.max(res.pen, pen);
-      } else {
-        const l = p.x - b.minX, rr = b.maxX - p.x, t = p.z - b.minZ, bt = b.maxZ - p.z;
-        const m = Math.min(l, rr, t, bt);
-        if (m === l) { p.x = b.minX - r; res.nx = -1; res.nz = 0; }
-        else if (m === rr) { p.x = b.maxX + r; res.nx = 1; res.nz = 0; }
-        else if (m === t) { p.z = b.minZ - r; res.nx = 0; res.nz = -1; }
-        else { p.z = b.maxZ + r; res.nx = 0; res.nz = 1; }
-        res.pen = Math.max(res.pen, r);
-      }
+    if (d2 >= r * r) continue;
+    let pen: number;
+    if (d2 > 1e-8) {
+      const d = Math.sqrt(d2); pen = r - d; dx /= d; dz /= d;
+    } else {
+      const l = lx - minX, rr = maxX - lx, t = lz - minZ, bt = maxZ - lz;
+      const m = Math.min(l, rr, t, bt);
+      dx = m === l ? -1 : m === rr ? 1 : 0;
+      dz = dx ? 0 : m === t ? -1 : 1;
+      pen = m + r;
     }
+    const nx = a ? dx * a.c + dz * a.s : dx, nz = a ? -dx * a.s + dz * a.c : dz;
+    p.x += nx * pen; p.z += nz * pen;
+    res.nx = nx; res.nz = nz; res.pen = Math.max(res.pen, pen);
   }
   for (const c of col.nearCircs(p.x, p.z, r + 2)) {
     const dx = p.x - c.x, dz = p.z - c.z, rr = r + c.r;
@@ -210,9 +218,15 @@ export function rayBox(ox: number, oy: number, oz: number, dx: number, dy: numbe
     tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
     return tmin <= tmax;
   };
-  if (!slab(ox, dx, b.minX, b.maxX)) return Infinity;
-  if (!slab(oy, dy, 0, b.h)) return Infinity;
-  if (!slab(oz, dz, b.minZ, b.maxZ)) return Infinity;
+  const a = b.rotation;
+  if (a) {
+    const x = ox - a.x, z = oz - a.z, rx = dx;
+    ox = x * a.c - z * a.s; oz = x * a.s + z * a.c;
+    dx = rx * a.c - dz * a.s; dz = rx * a.s + dz * a.c;
+  }
+  if (!slab(ox, dx, a ? -a.w : b.minX, a ? a.w : b.maxX)) return Infinity;
+  if (!slab(oy, dy, a?.base ?? 0, b.h)) return Infinity;
+  if (!slab(oz, dz, a ? -a.d : b.minZ, a ? a.d : b.maxZ)) return Infinity;
   return tmin;
 }
 export function raySphere(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, cx: number, cy: number, cz: number, r: number): number {
