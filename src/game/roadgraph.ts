@@ -87,7 +87,7 @@ export class RoadGraph {
   private tangent(edge: number, i: number, dir: number): [number, number] {
     const e = WM.roads.edges[edge], n = e.xs.length;
     const i0 = Math.max(0, Math.min(n - 1, i)), i1 = Math.max(0, Math.min(n - 1, i + dir));
-    let dx = (e.xs[i1] - e.xs[i0]) * dir, dz = (e.zs[i1] - e.zs[i0]) * dir;
+    let dx = e.xs[i1] - e.xs[i0], dz = e.zs[i1] - e.zs[i0];
     if (dx === 0 && dz === 0) { dx = e.xs[n - 1] - e.xs[0]; dz = e.zs[n - 1] - e.zs[0]; if (dir < 0) { dx = -dx; dz = -dz; } }
     const l = Math.hypot(dx, dz) || 1;
     return [dx / l, dz / l];
@@ -98,10 +98,7 @@ export class RoadGraph {
   spotOff(edge: number, i: number, dir: number, off: number): RoadSpot {
     const e = WM.roads.edges[edge];
     const [dx, dz] = this.tangent(edge, i, dir);
-    // Şerit ofseti gidiş yönüne göre sağda kalır: iki yönlü trafik aynı
-    // dünya tarafına şeritlenip kafa kafaya gelmesin.
-    const sgn = dir < 0 ? -1 : 1;
-    return { x: e.xs[i] - dz * off * sgn, z: e.zs[i] + dx * off * sgn, yaw: Math.atan2(dx, dz), edge, i, dir };
+    return { x: e.xs[i] - dz * off, z: e.zs[i] + dx * off, yaw: Math.atan2(dx, dz), edge, i, dir };
   }
   randomSpot(px: number, pz: number, minD: number, maxD: number, tries = 30, allowDeck = false): RoadSpot | null {
     const edges = WM.roads.edges;
@@ -134,6 +131,12 @@ export class RoadGraph {
   advance(c: RoadFollower, look: number): [number, number, number] {
     return this.advanceOff(c, look, WM.roads.edges[c.edge].width * 0.25);
   }
+  sideOf(c: RoadFollower): number {
+    const e = WM.roads.edges[c.edge];
+    const i = Math.max(0, Math.min(e.xs.length - 1, c.pi));
+    const [tx, tz] = this.tangent(c.edge, i, c.edgeDir);
+    return (c.x - e.xs[i]) * -tz + (c.z - e.zs[i]) * tx >= 0 ? 1 : -1;
+  }
   sidewalkOffset(edge: number, side: number) {
     const e = WM.roads.edges[edge];
     return side * (e.width * 0.5 + (sidewalkWidth(e.cls, e.street) || 1.8) * 0.63);
@@ -157,7 +160,13 @@ export class RoadGraph {
       if (d1 <= d0) i = ni; else break;
     }
     c.pi = i;
-    const j = Math.max(0, Math.min(n - 1, i + c.edgeDir * Math.max(1, Math.round(look / 8))));
+    let j = i, acc = 0;
+    while (acc < look) {
+      const nj = j + c.edgeDir;
+      if (nj < 0 || nj >= n) break;
+      acc += Math.hypot(e.xs[nj] - e.xs[j], e.zs[nj] - e.zs[j]);
+      j = nj;
+    }
     const s = this.spotOff(c.edge, j, c.edgeDir, off);
     const end = this.nodes[c.nodeA];
     return [s.x, s.z, Math.hypot(end.x - c.x, end.z - c.z)];

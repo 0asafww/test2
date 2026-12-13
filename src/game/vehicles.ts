@@ -172,6 +172,7 @@ export function stepCar(g: Game, c: Car, dt: number) {
   // Hava direnci hızın karesiyle artar; yüksek hızda gaz kesince araç kendi kendine yavaşlar.
   vF -= Math.sign(vF) * Math.min(Math.abs(vF), 0.0016 * vF * vF) * dt;
   vF *= Math.exp(-0.03 * dt);
+  if (c.vy > -2 && c.y - (c.lastGh ?? c.y) < 0.35) vF -= Math.sin(c.gPitch ?? 0) * 9.81 * 0.4 * dt;
   // Islak asfalt tutuşu düşürür: yağmurda araç daha kolay kayar.
   const wet = g.weather ? g.weather.k : 0;
   let skid = 0;
@@ -217,7 +218,7 @@ export function stepCar(g: Game, c: Car, dt: number) {
   c.yaw += c.yawRate * dt;
   c.x += c.vx * dt; c.z += c.vz * dt;
   // dikey
-  const gh = groundHeight(c.x, c.z);
+  const gh = groundHeight(c.x, c.z, c.y);
   const wd = waterDepth(c.x, c.z);
   if (wd > 0.8 && c.y < 0.5) {
     c.sink = (c.sink ?? 0) + dt;
@@ -228,9 +229,19 @@ export function stepCar(g: Game, c: Car, dt: number) {
     if (c.sink > 2.2 && !c.dead) g.damageCar(c, 99999, false);
   } else {
     c.sink = 0;
-    c.vy -= 26 * dt; c.y += c.vy * dt;
-    if (c.y <= gh) { if (c.vy < -6) c.rollV += (Math.random() - 0.5) * 2; c.y += (gh - c.y) * Math.min(1, 20 * dt); c.vy = 0; if (c.y < gh - 0.01) c.y = gh; }
+    const prevGh = c.lastGh ?? gh;
+    const grounded = c.y - gh <= 0.5 && c.vy <= 2 && Math.abs(gh - prevGh) < 1.6;
+    if (grounded) {
+      c.y += gh - prevGh;
+      c.y += (gh - c.y) * Math.min(1, 14 * dt);
+      if (c.y < gh - 0.01) c.y = gh;
+      c.vy = 0;
+    } else {
+      c.vy -= 26 * dt; c.y += c.vy * dt;
+      if (c.y <= gh) { if (c.vy < -6) c.rollV += (Math.random() - 0.5) * 2; c.y += (gh - c.y) * Math.min(1, 20 * dt); c.vy = 0; if (c.y < gh - 0.01) c.y = gh; }
+    }
   }
+  c.lastGh = gh;
   // çarpışmalar
   const fx2 = Math.sin(c.yaw), fz2 = Math.cos(c.yaw), rx2 = -fz2, rz2 = fx2;
   for (const o of circlesOf(c)) {
@@ -259,10 +270,12 @@ export function stepCar(g: Game, c: Car, dt: number) {
   m.group.position.set(c.x, c.y, c.z);
   const fx3 = Math.sin(c.yaw), fz3 = Math.cos(c.yaw), rx3 = -fz3, rz3 = fx3;
   const halfLen = c.halfLen * 0.82, halfW = c.halfW * 0.82;
-  const frontH = groundHeight(c.x + fx3 * halfLen, c.z + fz3 * halfLen), rearH = groundHeight(c.x - fx3 * halfLen, c.z - fz3 * halfLen);
-  const leftH = groundHeight(c.x - rx3 * halfW, c.z - rz3 * halfW), rightH = groundHeight(c.x + rx3 * halfW, c.z + rz3 * halfW);
-  const terrainPitch = Math.atan2(frontH - rearH, halfLen * 2), terrainRoll = Math.atan2(leftH - rightH, halfW * 2);
-  m.group.rotation.set(-terrainPitch, c.yaw, terrainRoll, 'YXZ');
+  const frontH = groundHeight(c.x + fx3 * halfLen, c.z + fz3 * halfLen, c.y), rearH = groundHeight(c.x - fx3 * halfLen, c.z - fz3 * halfLen, c.y);
+  const leftH = groundHeight(c.x - rx3 * halfW, c.z - rz3 * halfW, c.y), rightH = groundHeight(c.x + rx3 * halfW, c.z + rz3 * halfW, c.y);
+  const rawPitch = clamp(Math.atan2(frontH - rearH, halfLen * 2), -0.5, 0.5), rawRoll = clamp(Math.atan2(leftH - rightH, halfW * 2), -0.4, 0.4);
+  c.gPitch = c.gPitch === undefined ? rawPitch : damp(c.gPitch, rawPitch, 8, dt);
+  c.gRoll = c.gRoll === undefined ? rawRoll : damp(c.gRoll, rawRoll, 8, dt);
+  m.group.rotation.set(-c.gPitch, c.yaw, c.gRoll, 'YXZ');
   m.body.rotation.set(c.pitch, 0, c.roll + c.rollV * 0.15);
   for (const s of m.spins) s.rotation.x += (vF * dt) / m.spec.wheelR;
   for (const s of m.steers) s.rotation.y = -c.steerCur;

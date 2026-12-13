@@ -118,11 +118,17 @@ export class RoadNet {
         if (!list) continue;
         for (const ref of list) {
           const e = this.edges[(ref / 4096) | 0], si = ref % 4096;
-          const d = Math.hypot(e.xs[si] - x, e.zs[si] - z);
-          if (d > e.width * 0.5 + 1 || d >= bd) continue;
-          if (e.deck[si] === DECK.Overpass && (refY === undefined || Math.abs(refY - e.ys[si]) > 2.6)) continue;
-          bd = d;
-          best = e.ys[si];
+          for (let sj = si - 1; sj <= si; sj++) {
+            if (sj < 0 || sj + 1 >= e.xs.length) continue;
+            const ax = e.xs[sj], az = e.zs[sj], dx = e.xs[sj + 1] - ax, dz = e.zs[sj + 1] - az;
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+            const d = Math.hypot(ax + dx * t - x, az + dz * t - z);
+            if (d > e.width * 0.5 + 1 || d >= bd) continue;
+            const y = e.ys[sj] + (e.ys[sj + 1] - e.ys[sj]) * t;
+            if (e.deck[si] === DECK.Overpass && (refY === undefined || Math.abs(refY - y) > 2.6)) continue;
+            bd = d;
+            best = y;
+          }
         }
       }
     }

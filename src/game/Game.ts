@@ -199,7 +199,6 @@ export class Game {
   camSide = 1;
   private camPos = new THREE.Vector3();
   private worldTarget = new THREE.Vector3();
-  introT = 0;
   private cineA = Math.PI / 2;
   private cineFocus = new THREE.Vector3();
   private raf = 0;
@@ -439,7 +438,6 @@ export class Game {
         // Kare hatası döngüyü ve açılış perdesini kilitlemesin (siyah ekranda takılma buydu).
         this.frameErr++;
         if (this.frameErr <= 3) console.error('[frame]', e);
-        this.introT = Math.max(0, this.introT - dt);
         if (this.composerOk && this.frameErr >= 3) { this.composerOk = false; this.frameErr = 0; try { this.toast('Grafik sade moda alındı'); } catch { /* */ } }
         // Tekrarlayan kare hatası EKRANDA görünür olsun: eskiden hata sessizce yutuluyor,
         // oyun "donmuş" görünüyordu ve neden hiçbir yerde görünmüyordu.
@@ -512,7 +510,6 @@ export class Game {
     this.mode = 'playing'; this.paused = false; this.bustedT = 0; this.arrestT = 0;
     this.hour = 17.6; this.world.setHour(this.hour);
     this.camYaw = -Math.PI / 2; this.camPitch = -0.1;
-    this.introT = 0; // açılış yakınlaştırma animasyonu kaldırıldı
     this.startMission(0);
     this.startAtHome();
     this.snapCamera();
@@ -859,8 +856,6 @@ export class Game {
 
   // ---------------------------------------------------------------- ana döngü
   private frame(dt: number) {
-    // Açılış perdesi her şeyden önce azalır: karede hata olsa bile siyah perde kalıcı olamaz.
-    this.introT = Math.max(0, this.introT - dt);
     const probeOn = probe.on;
     const tFrame0 = probeOn ? performance.now() : 0;
     this.renderer.info.reset();
@@ -1123,7 +1118,7 @@ export class Game {
       pl.x = ox; pl.z = oz;
     }
     // dikey: coyote time + zıplama tamponu + değişken zıplama yüksekliği
-    const gh = this.swimming ? WATER_Y - 0.22 : groundHeight(pl.x, pl.z);
+    const gh = this.swimming ? WATER_Y - 0.22 : groundHeight(pl.x, pl.z, pl.y);
     // HAVADA TAKILMA KURTARMASI: yaya modunda yerden 8 m+ yukarıda 1.5 sn takılı kalırsan
     // (bozuk durum / fırlatma / yüklenmeyen zemin) zemine bırakılır — "havadayım" kilitmesi.
     this.floatT = pl.y > gh + 8 ? this.floatT + dt : 0;
@@ -2512,13 +2507,14 @@ export class Game {
     const k = this.keys;
     if (dlg) {
       const f = this.dialog.focus ? this.dialog.focus() : [pl.x, pl.z];
-      this.cineFocus.lerp(_camLook.set(f[0], pl.y + 1.4, f[1]), Math.min(1, 3 * dt));
+      if (!this.cam0) this.cineFocus.set(f[0], pl.y + 1.4, f[1]);
+      else this.cineFocus.lerp(_camLook.set(f[0], pl.y + 1.4, f[1]), Math.min(1, 3 * dt));
       this.cineA += dt * 0.1;
       const r = 4.6, desired = new THREE.Vector3(this.cineFocus.x + Math.sin(this.cineA) * r, this.cineFocus.y + 0.4 + Math.sin(this.cineA * 0.7) * 0.4, this.cineFocus.z + Math.cos(this.cineA) * r);
       if (this.cam0) { this.cam0.lerp(desired, Math.min(1, 2.5 * dt)); } else this.cam0 = desired.clone();
       cam.position.copy(this.cam0);
       cam.lookAt(this.cineFocus);
-      cam.fov = 48; cam.updateProjectionMatrix();
+      cam.fov = 62; cam.updateProjectionMatrix();
       return;
     } else {
       if (this.cam0) { this.cineA = Math.atan2(cam.position.x - pl.x, cam.position.z - pl.z); }
@@ -2596,14 +2592,10 @@ export class Game {
     }
     desired.y = Math.max(desired.y, 0.5 + groundHeight(desired.x, desired.z), WATER_Y + 0.55);
     if (indoor) desired.y = Math.min(desired.y, indoorCeilCam - 0.2);
-    if (this.introT > 0) {
-      const k = clamp(1 - this.introT / 1.6, 0, 1), e = k * k * (3 - 2 * k);
-      desired.set(this.pl.x + 55 * (1 - e), desired.y + 26 * (1 - e), this.pl.z + 55 * (1 - e));
-    }
     // ASILI KAMERA BEKÇİSİ: normal kamera modunda (kesme sahne/romans/ölüm/ açılış
     // animasyonu yokken) kamera oyuncudan yatay 18 m+ / dikey 14 m+ kopmussa 2 sn
     // sonra oyuncuya çakılır — kamera hangi bozuk durumda olursa olsun kurtulur.
-    if (this.introT > 0 || this.dialog.active || this.romance?.busy || pl.dead) this.camFarT = 0;
+    if (this.dialog.active || this.romance?.busy || pl.dead) this.camFarT = 0;
     else if (Math.abs(this.camPos.x - pivot.x) > 18 || Math.abs(this.camPos.z - pivot.z) > 18 || Math.abs(this.camPos.y - pivot.y) > 14) {
       this.camFarT += dt;
       if (this.camFarT > 2) { this.camPos.copy(desired); this.camFarT = 0; }

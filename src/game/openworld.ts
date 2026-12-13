@@ -66,7 +66,7 @@ function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, li
   const n = i1 - i0;
   for (let k = 0; k < n; k++) {
     const a = base + k * 2;
-    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
   }
 }
 
@@ -82,7 +82,6 @@ export class OpenWorld {
   private treeMat: THREE.MeshStandardMaterial;
   private lakeMat: THREE.MeshStandardMaterial;
   private lampMat: THREE.MeshBasicMaterial;
-  private waterMat: THREE.Material;
   private treeGeo: THREE.BufferGeometry;
   private rockGeo: THREE.BufferGeometry;
   private lampGeo: THREE.BufferGeometry;
@@ -93,18 +92,13 @@ export class OpenWorld {
   private signalHeads: { mesh: THREE.InstancedMesh; node: number; groups: number[]; phase: number[] }[] = [];
   private signalGeo = new THREE.SphereGeometry(0.14, 6, 4);
   private signalMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-  private focusX = Infinity;
-  private focusZ = Infinity;
-  private lastRadius = 0;
-  private lastLod = 0;
   detailRadius = 420;
   lodScale = 1;
   stats = { terrainTris: 0, detailChunks: 0, buildings: 0, trees: 0 };
   readonly windowMat: THREE.MeshStandardMaterial;
   private river: THREE.Mesh | null = null;
 
-  constructor(private scene: THREE.Scene, private col: Colliders, waterMat: THREE.Material, lampMat: THREE.MeshBasicMaterial) {
-    this.waterMat = waterMat;
+  constructor(private scene: THREE.Scene, private col: Colliders, _waterMat: THREE.Material, lampMat: THREE.MeshBasicMaterial) {
     this.lampMat = lampMat;
     this.scene.add(this.group);
     const grain = canvasTexture(128, 128, (g) => {
@@ -587,8 +581,6 @@ export class OpenWorld {
 
   update(px: number, pz: number, detailRadius = this.detailRadius, budget = 2) {
     let ops = 0;
-    this.focusX = px; this.focusZ = pz;
-    this.lastRadius = detailRadius;
     const order = this.chunks.map((c) => ({ c, d: Math.hypot(c.cx - px, c.cz - pz) })).sort((a, b) => a.d - b.d);
     for (const { c, d } of order) {
       const lod = this.lodFor(d);
