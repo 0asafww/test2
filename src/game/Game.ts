@@ -9,7 +9,7 @@ import { WM, inlandDistAt, cityRoadside, hubRoadside } from './worldmap';
 import { MAP_HALF } from './mapgen';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
-  Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, shoreDist,
+  Colliders, boxContains, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, shoreDist,
   WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarType, type HumanModel } from './models';
@@ -56,10 +56,10 @@ const GradeShader = {
       float l=dot(col,vec3(0.299,0.587,0.114));
       col=mix(vec3(l),col,0.93);
       col=col/(1.0+max(col-0.85,0.0)*0.25);
-      col=(col-0.5)*1.1+0.5;
-      col=mix(col,col*col*(3.0-2.0*col),0.22);
-      col*=mix(vec3(0.99,0.97,1.04),vec3(1.04,1.0,0.95),smoothstep(0.2,0.8,l));
-      col*=1.0-smoothstep(0.12,0.6,r2)*0.5;
+      col=(col-0.5)*1.14+0.5;
+      col=mix(col,col*col*(3.0-2.0*col),0.3);
+      col*=mix(vec3(0.99,0.97,1.05),vec3(1.05,1.0,0.94),smoothstep(0.2,0.8,l));
+      col*=1.0-smoothstep(0.08,0.62,r2)*0.58;
       col+=(h(uv*vec2(1000.0,700.0)+time)-0.5)*0.03;
       col=mix(col,col*vec3(1.25,0.55,0.55),hurt*0.55);
       col=mix(col,vec3(l)*vec3(1.0,0.82,0.8),dead*0.92);
@@ -89,7 +89,7 @@ import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, slotKey, type SaveData, type SlotInfo } from './save';
 import { Ledger } from './economy';
 import { money as fmtMoney } from '../ui/format';
-export const SAVE_KEY = 'neoncoast_save_v2', GFX_KEY = 'neoncoast_gfx_v1';
+export const SAVE_KEY = 'neoncoast_save_v3', GFX_KEY = 'neoncoast_gfx_v1';
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
     const m = c as THREE.Mesh & { isSprite?: boolean };
@@ -297,6 +297,11 @@ export class Game {
   private copLights: THREE.PointLight[] = [];
   private headSpots: THREE.SpotLight[] = [];
   mapCanvas: HTMLCanvasElement;
+  /** Minimap için yarı çözünürlüklü kopya: her tick büyük haritayı çekmek pahalı. */
+  miniCanvas: HTMLCanvasElement = document.createElement('canvas');
+  /** Keşif sisi katmanı (53×53): açılışta/keşif değişince yenilenir. */
+  fogCanvas: HTMLCanvasElement | null = null;
+  fogCount = -1;
   mapCtx: CanvasRenderingContext2D | null = null;
   mapS = 0.6; mapR = 0.6;
   pointerLocked = false;
@@ -514,6 +519,7 @@ export class Game {
     this.cam0 = null;    // görev diyaloğu kamerası da menüdeki konumdan kaymasın
     this.startMission(0);
     this.startAtHome();
+    this.snapCamera();
     this.requestLock();
     this.hud.mode = 'playing';
     this.emitHud(true);
@@ -618,7 +624,7 @@ export class Game {
 
   /** Verilen noktayı bina çarpışma kutularının ve suyun dışındaki en yakın serbest noktaya taşır. */
   snapFree(x: number, z: number, r = 1.2): [number, number] {
-    const blocked = (px: number, pz: number) => !inBounds(px, pz) || waterDepth(px, pz) > 0.05 || this.col.nearBoxes(px, pz, r + 1).some((b) => px > b.minX - r && px < b.maxX + r && pz > b.minZ - r && pz < b.maxZ + r);
+    const blocked = (px: number, pz: number) => !inBounds(px, pz) || waterDepth(px, pz) > 0.05 || this.col.nearBoxes(px, pz, r + 1).some((b) => boxContains(b, px, pz, r));
     if (!blocked(x, z)) return [x, z];
     for (let rad = 2; rad <= 48; rad += 2) for (let a = 0; a < 16; a++) { const px = x + Math.cos((a / 16) * 6.2832) * rad, pz = z + Math.sin((a / 16) * 6.2832) * rad; if (!blocked(px, pz)) return [px, pz]; }
     return [x, z];
@@ -1595,7 +1601,17 @@ export class Game {
       this.teleportPlayer(sv ? sv.x : LOC.safe[0], sv ? sv.z : LOC.safe[1], 0);
       this.hud.mission = 'Serbest Dolaşım'; this.hud.objective = 'Şehir senin! Araç çal, tekne sür, görevlere katıl.';
     } else this.startMission(this.mIdx, true);
+    this.startAtHome(); // kayıttan devam da evinden başlar
+    this.snapCamera();
     this.requestLock(); this.hud.mode = 'playing'; this.emitHud(true);
+  }
+
+  /** Kamerayı oyuncunun yanına çak: açılışta uzaktan süzülme animasyonu yok. */
+  snapCamera() {
+    const pl = this.pl;
+    this.camPos.set(pl.x, pl.y + 1.75, pl.z);
+    this.camera.position.copy(this.camPos);
+    this.camFarT = 0;
   }
 
   // ---------------------------------------------------------------- grafik ayarları

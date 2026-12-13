@@ -100,13 +100,25 @@ export function drawFullMap(gm: Game, c: HTMLCanvasElement) {
   g.imageSmoothingEnabled = true; g.drawImage(gm.mapCanvas, 0, 0, gm.mapCanvas.width / gm.mapR, gm.mapCanvas.height / gm.mapR); g.restore();
   const tr = (x: number, z: number): [number, number] => [W / 2 + (x - v.x) * v.z0, H / 2 + (z - v.z) * v.z0];
   const dpr = Math.max(1, W / Math.max(1, c.clientWidth));
-  // keşif sisi: gezilmemiş 50 m'lik hücreler gölgeli
-  g.fillStyle = 'rgba(70,84,110,0.42)'; g.save(); try { g.filter = `blur(${Math.round(9 * v.z0)}px)`; } catch { /* */ }
-  const c0 = Math.floor((v.x - W / 2 / v.z0 + 200 - MIN) / 50) - 1, c1 = Math.ceil((v.x + W / 2 / v.z0 + 200 - MIN) / 50) + 1, r0 = Math.floor((v.z - H / 2 / v.z0 + 200 - MIN) / 50) - 1, r1 = Math.ceil((v.z + H / 2 / v.z0 + 200 - MIN) / 50) + 1;
-  for (let cx2 = Math.max(0, c0); cx2 <= Math.min(52, c1); cx2++) for (let cz2 = Math.max(0, r0); cz2 <= Math.min(52, r1); cz2++) {
-    if (gm.disc.has(cx2 + 100 * cz2)) continue;
-    const [x, y] = tr(MIN - 200 + cx2 * 50, MIN - 200 + cz2 * 50); g.fillRect(x - 0.5, y - 0.5, 50 * v.z0 + 1, 50 * v.z0 + 1);
+  // keşif sisi: gezilmemiş 50 m'lik hücreler. Hücre hücre blur pahalı:
+  // katman bir kez üretilir (keşif değişince), sonra tek drawImage çizilir.
+  if (!gm.fogCanvas || gm.fogCount !== gm.disc.size) {
+    gm.fogCount = gm.disc.size;
+    const fc = gm.fogCanvas ?? (gm.fogCanvas = document.createElement('canvas'));
+    fc.width = 53; fc.height = 53;
+    const fg = fc.getContext('2d')!;
+    fg.clearRect(0, 0, 53, 53);
+    fg.fillStyle = '#46546e';
+    for (let cx2 = 0; cx2 <= 52; cx2++) for (let cz2 = 0; cz2 <= 52; cz2++) {
+      if (gm.disc.has(cx2 + 100 * cz2)) continue;
+      fg.fillRect(cx2, cz2, 1, 1);
+    }
   }
+  g.save();
+  g.translate(W / 2, H / 2); g.scale(v.z0 / s, v.z0 / s); g.translate(-(v.x - ox) * s, -(v.z - oz) * s);
+  try { g.filter = `blur(${Math.round(9 * v.z0)}px)`; } catch { /* */ }
+  g.globalAlpha = 0.42;
+  g.drawImage(gm.fogCanvas, MIN - 200, MIN - 200, 53 * 50, 53 * 50);
   g.restore();
   // bölge isimleri
   if (v.z0 < 2.4) { g.font = `700 ${13 * dpr}px Rajdhani, sans-serif`; g.textAlign = 'center'; g.fillStyle = 'rgba(40,50,70,0.55)'; for (const [n, rx, rz] of REGIONS) { const [x, y] = tr(rx, rz); g.fillText(n.split('').join(' '), x, y); } }
@@ -184,6 +196,12 @@ export function buildMapCanvas(gm: Game) {
   stroke('#ffffff', 3.2, (_k, d) => d === DECK.Bridge);
   g.fillStyle = '#4c6455'; g.font = `bold ${14 * s}px Rajdhani, sans-serif`; g.textAlign = 'center';
   WM.roads.hubs.forEach((h, i) => g.fillText(hubNameOf(i).toUpperCase(), X(h.x), Z(h.z - h.radius * 0.7)));
+  // Minimap her tick büyük haritayı çekmesin: yarı çözünürlüklü kopya bir kez üretilir.
+  gm.miniCanvas.width = Math.max(64, Math.round(c.width / 2));
+  gm.miniCanvas.height = Math.max(64, Math.round(c.height / 2));
+  const mg = gm.miniCanvas.getContext('2d')!;
+  mg.imageSmoothingEnabled = true;
+  mg.drawImage(c, 0, 0, gm.miniCanvas.width, gm.miniCanvas.height);
 }
 export function toMini(gm: Game, x: number, z: number, cx: number, cy: number, zoom: number, th: number): [number, number] {
   const dx = (x - gm.targetPos.x) * gm.mapS * zoom, dz = (z - gm.targetPos.z) * gm.mapS * zoom;
@@ -242,7 +260,7 @@ export function drawMinimap(gm: Game) {
   g.fillStyle = '#0a2a44'; g.fillRect(0, 0, W, H);
   g.translate(cx, cy); g.rotate(th); g.scale(zoom, zoom);
   g.translate(-(gm.targetPos.x - (MIN - 60)) * gm.mapS, -(gm.targetPos.z - MIN) * gm.mapS);
-  g.drawImage(gm.mapCanvas, 0, 0, gm.mapCanvas.width / gm.mapR, gm.mapCanvas.height / gm.mapR);
+  g.drawImage(gm.miniCanvas, 0, 0, gm.mapCanvas.width / gm.mapR, gm.mapCanvas.height / gm.mapR);
   g.restore();
   g.save();
   g.beginPath(); g.rect(0, 0, W, H); g.clip();

@@ -1,5 +1,7 @@
 import { generateMap, SEA_LEVEL, MAP_N, MAP_CELL, Surface, type MapData } from './mapgen';
 import { generateRoads, RC, type RoadNet } from './roadnet';
+import { districtAt, sidewalkWidth } from './urbanlayout';
+import { makeBuildings, planParcels, type UrbanSite } from './urbanparcels';
 
 export const WORLD_SEED = 1337;
 
@@ -82,6 +84,8 @@ export function hubNameOf(i: number) { return hubNames[i]; }
 export function areaNameAt(x: number, z: number): string {
   if (!map.inBounds(x, z)) return 'Açık Deniz';
   if (map.isWater(x, z)) return map.waterLevelAt(x, z) > SEA_LEVEL + 0.5 ? 'Göl' : shoreDistAt(x, z) > 40 ? 'Açık Deniz' : 'Kıyı Suları';
+  const district = districtAt(roads.city?.districts ?? [], x, z);
+  if (district) return district.name;
   let best = -1, bd = 1e9;
   roads.hubs.forEach((h, i) => {
     const d = Math.hypot(h.x - x, h.z - z) / (h.radius * 1.25);
@@ -134,7 +138,7 @@ function roadside(nodeId: number, along: number, side: number): [number, number]
   const j = Math.max(0, Math.min(n - 1, idx + step)), i = Math.max(0, Math.min(n - 1, idx - step));
   const tx = e.xs[j] - e.xs[i], tz = e.zs[j] - e.zs[i];
   const l = Math.hypot(tx, tz) || 1;
-  const off = side * (e.width * 0.5 + 5);
+  const off = side * (e.width * 0.5 + Math.max(5, sidewalkWidth(e.cls, e.street) + 1.3));
   return [e.xs[idx] - (tz / l) * off, e.zs[idx] + (tx / l) * off];
 }
 
@@ -302,4 +306,15 @@ function computeRace(): RaceMap {
   return { start, points, chase, convoy };
 }
 
-export const WM = { map, roads, locs: computeLocs(), race: computeRace(), RC };
+const locs = computeLocs();
+const reserved: UrbanSite[] = [];
+for (const key of Object.keys(locs) as (keyof LocMap)[]) {
+  const value = locs[key];
+  if (typeof value === 'number' || key === 'seaGoal') continue;
+  const v = value as unknown[];
+  if (typeof v[0] !== 'number' || typeof v[1] !== 'number') continue;
+  reserved.push({ x: v[0], z: v[1], radius: key === 'gas' ? 23 : key === 'yard' || key === 'hospital' || key === 'police' ? 22 : 14 });
+}
+for (const [x, z] of locs.bags) reserved.push({ x, z, radius: 5 });
+const parcels = planParcels(map, roads, reserved, WORLD_SEED);
+export const WM = { map, roads, locs, race: computeRace(), parcels, buildings: makeBuildings(parcels, roads), RC };

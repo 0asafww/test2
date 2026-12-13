@@ -1,6 +1,6 @@
 // Kayıt katmanı: şema doğrulama, sürüm göçü (v1→v2), yedek (.bak) ve bozuk kayıttan kurtarma.
 // Geçersiz durum asla iyi kaydın üzerine yazılmaz; yazmadan önce geri okuma doğrulaması yapılır.
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export interface SaveData {
   v: number; money: number; mIdx: number; storyDone: boolean;
   owned: boolean[]; mag: number[]; reserve: number[]; hour: number;
@@ -67,7 +67,7 @@ export function writeSave(key: string, d: SaveData, nOutfits: number): boolean {
 
 
 // ---- Kayıt slotları (3 adet). Ana anahtar (SAVE_KEY) hızlı kayıt olarak korunur.
-export const slotKey = (slot: number) => `neoncoast_save_v2_s${slot}`;
+export const slotKey = (slot: number) => `neoncoast_save_v3_s${slot}`;
 
 export interface SlotInfo { slot: number; t: number; money: number; mIdx: number }
 

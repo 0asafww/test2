@@ -115,8 +115,8 @@ export class World {
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, col: Colliders) {
     this.scene = scene; this.col = col; this.renderer = renderer;
     this.pmrem = new THREE.PMREMGenerator(renderer);
-    // Sis şehri 60 m'de yutuyordu: binalar soluk/hayalet gibi görünüyordu. Daha uzaktan başlat.
-    scene.fog = new THREE.Fog(0x888888, 130, 1100);
+    // Sis: ufukta gökyüzüyle kaynaşır; yakın plakayı yıkamasın diye yakını ileri alındı
+    scene.fog = new THREE.Fog(0x888888, 120, 1100);
 
     // Gökyüzü
     this.skyMat = new THREE.ShaderMaterial({
@@ -373,7 +373,7 @@ export class World {
     this.rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 1000);
     this.scene.environment = this.rt.texture;
     const sc = this.scene as THREE.Scene & { environmentIntensity?: number };
-    sc.environmentIntensity = 0.72;
+    sc.environmentIntensity = 0.7;
     old?.dispose();
   }
 
@@ -468,6 +468,7 @@ export class World {
     if (!this.indoor) { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
     this.sky.position.copy(cam.position);
     this.open.update(target.x, target.z, this.detailRadius);
+    this.open.updateSignals(time);
     this.waterMat.uniforms.uTime.value = time;
     this.focusX = target.x; this.focusZ = target.z;
     this.sun.target.position.copy(target);

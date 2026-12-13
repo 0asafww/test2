@@ -838,6 +838,8 @@ export class OpenWorld {
     for (const c of this.chunks) this.disposeDetail(c);
   }
 
+  updateSignals(_time: number) { /* traffic signals live in the remote's chunk system; no-op here */ }
+
   wetMaterials() { return [this.roadMat]; }
 
   settle(px: number, pz: number, radius = this.detailRadius) {

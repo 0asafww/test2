@@ -7,21 +7,24 @@ type FsDoc = Document & {
   webkitExitFullscreen?: () => Promise<void> | void;
   msFullscreenElement?: Element | null;
   msExitFullscreen?: () => Promise<void> | void;
+  mozFullScreenElement?: Element | null;
+  mozCancelFullScreen?: () => Promise<void> | void;
 };
 type FsEl = HTMLElement & {
   webkitRequestFullscreen?: () => Promise<void> | void;
   msRequestFullscreen?: () => Promise<void> | void;
+  mozRequestFullScreen?: () => Promise<void> | void;
 };
 
 const supported = () => {
   if (typeof document === 'undefined') return false;
   const el = document.documentElement as FsEl;
-  return !!(el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen);
+  return !!(el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen || el.mozRequestFullScreen);
 };
 
 const isOn = () => {
   const d = document as FsDoc;
-  return !!(document.fullscreenElement || d.webkitFullscreenElement || d.msFullscreenElement);
+  return !!(document.fullscreenElement || d.webkitFullscreenElement || d.msFullscreenElement || d.mozFullScreenElement);
 };
 
 export function FullscreenButton({ touch }: { touch?: boolean }) {
@@ -35,28 +38,28 @@ export function FullscreenButton({ touch }: { touch?: boolean }) {
     document.addEventListener('fullscreenchange', sync);
     document.addEventListener('webkitfullscreenchange', sync);
     document.addEventListener('msfullscreenchange', sync);
+    document.addEventListener('mozfullscreenchange', sync);
     return () => {
       document.removeEventListener('fullscreenchange', sync);
       document.removeEventListener('webkitfullscreenchange', sync);
       document.removeEventListener('msfullscreenchange', sync);
+      document.removeEventListener('mozfullscreenchange', sync);
     };
   }, [ok]);
-
-  if (!ok) return null;
 
   const enter = async () => {
     const el = document.documentElement as FsEl;
     try {
-      if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
-      else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+      if (el.requestFullscreen) {
+        try { await el.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions); }
+        catch { await el.requestFullscreen(); }
+      } else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
       else if (el.msRequestFullscreen) await el.msRequestFullscreen();
-    } catch {
-      // Kullanıcı reddetti ya da tarayıcı izin vermedi: düğme durumu değişmesin.
-    }
+      else if (el.mozRequestFullScreen) await el.mozRequestFullScreen();
+    } catch { /* kullanıcı reddetti veya tarayıcı izin vermedi */ }
     try {
-      // Telefonda yatay kilidi (destekleyen tarayıcılarda).
       const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-      if (o?.lock) await o.lock('landscape');
+      if (o?.lock) await o.lock('landscape').catch(() => { /* */ });
     } catch { /* yön kilidi desteklenmiyor */ }
     setOn(isOn());
   };
@@ -67,9 +70,12 @@ export function FullscreenButton({ touch }: { touch?: boolean }) {
       if (document.exitFullscreen) await document.exitFullscreen();
       else if (d.webkitExitFullscreen) await d.webkitExitFullscreen();
       else if (d.msExitFullscreen) await d.msExitFullscreen();
+      else if (d.mozCancelFullScreen) await d.mozCancelFullScreen();
     } catch { /* zaten çıkılmış */ }
     setOn(isOn());
   };
+
+  if (!ok) return null;
 
   return (
     <button
@@ -85,14 +91,14 @@ export function FullscreenButton({ touch }: { touch?: boolean }) {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <path d="M9 3H3v6M15 3h6v6M9 21H3v-6M15 21h6v-6" />
           </svg>
-          {touch ? 'ÇIK' : 'TAM EKRAN'}
+          ÇIK
         </>
       ) : (
         <>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <path d="M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6" />
           </svg>
-          {touch ? 'TAM EKRAN' : 'TAM EKRAN'}
+          TAM EKRAN
         </>
       )}
     </button>

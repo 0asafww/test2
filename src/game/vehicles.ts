@@ -45,10 +45,14 @@ function aiDrive(g: Game, c: Car, dt: number) {
     }
   } else {
     let [ax, az, de] = ROADS.advance(c, 10 + Math.max(0, vF) * 0.6);
-    if (de < 9) { ROADS.pickNext(c); [ax, az] = ROADS.advance(c, 10); }
+    const stop = c.fleeing ? null : ROADS.stopDistance(c, g.time);
+    if (de < 9 && stop === null) { ROADS.pickNext(c); [ax, az] = ROADS.advance(c, 10); }
     tx = ax; tz = az;
-    vt = c.type === 'van' ? 8 : 9.5;
+    const e = ROADS.edges[c.edge];
+    vt = e.lanes >= 4 ? 11.5 : 8.2;
+    if (c.type === 'van') vt *= 0.86;
     if (c.fleeing) vt = 26;
+    if (stop !== null) { c.waitRed = 1; vt = Math.min(vt, Math.sqrt(8 * Math.max(0, stop - c.halfLen - 0.65))); }
   }
   const ang = Math.atan2(tx - c.x, tz - c.z);
   const diff = angleDiff(c.yaw, ang);

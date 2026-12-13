@@ -32,6 +32,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Install tsx (not saved to the project)
+        run: npm install --no-save --no-audit --no-fund tsx
+
       - name: Install Playwright (not saved to the project)
         run: |
           npm install --no-save --no-audit --no-fund playwright
@@ -53,12 +56,16 @@ jobs:
       - name: Probe (mobile UI)
         run: node qa/mobile.cjs http://127.0.0.1:4173 qa/mobile.json
 
+      # Şehir planı raporu: mahalle/sokak/parsel/sinyal sayıları
+      - name: City plan report
+        run: npx tsx qa/cityplan.cjs.ts | tee qa/cityplan.log
+
       - name: Commit results
         run: |
           set -e
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add qa/latest.json qa/mobile.json qa/shots || true
+          git add qa/latest.json qa/mobile.json qa/cityplan.log qa/shots || true
           if git diff --cached --quiet; then
             echo "no changes"
           else

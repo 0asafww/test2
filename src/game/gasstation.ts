@@ -100,6 +100,30 @@ function buildStation(g: Game, st: GasStation) {
     g.col.addBox({ minX: st.x + p.x - 0.5, maxX: st.x + p.x + 0.9, minZ: st.z + p.z - 0.4, maxZ: st.z + p.z + 0.9, h: 2.1 });
   }
 
+  // pompa adaları: sarı boyalı bay kutuları + bollardlar
+  const paint = new THREE.MeshBasicMaterial({ color: 0xe8b923, toneMapped: false });
+  for (const p of pumps) {
+    const bay = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 4.4).rotateX(-Math.PI / 2), paint);
+    bay.position.set(p.x, 0.135, p.z + 2.2); bay.renderOrder = 2; root.add(bay);
+    for (const bx of [-1, 1]) {
+      const boll = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.85, 8), new THREE.MeshStandardMaterial({ color: 0xd8d8d2, roughness: 0.5 }));
+      boll.position.set(p.x + bx * 2.6, 0.48, p.z - 1.1); root.add(boll);
+      g.col.addCirc({ x: st.x + p.x + bx * 2.6, z: st.z + p.z - 1.1, r: 0.2, h: Y + 1 });
+    }
+  }
+  // dış saha: hava-su standı, çöp kutusu, küçük market binası
+  const air = new THREE.Mesh(new THREE.BoxGeometry(0.5, 1.15, 0.5), green); air.position.set(6.4, 0.62, -3.4); air.castShadow = true; root.add(air);
+  const airG = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.3, 0.2), metal); airG.position.set(6.4, 1.32, -3.2); root.add(airG);
+  g.col.addBox({ minX: st.x + 6.1, maxX: st.x + 6.7, minZ: st.z - 3.7, maxZ: st.z - 3.1, h: Y + 1.5 });
+  const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.27, 0.85, 10), metal); bin.position.set(6.5, 0.47, 2.6); root.add(bin);
+  g.col.addCirc({ x: st.x + 6.5, z: st.z + 2.6, r: 0.36, h: Y + 1 });
+  const shopW = 7.2, shopD = 3.4;
+  const shop = new THREE.Mesh(new THREE.BoxGeometry(shopW, 3.1, shopD), white); shop.position.set(0, 1.55, -5.4); shop.castShadow = true; root.add(shop);
+  const shopRoof = new THREE.Mesh(new THREE.BoxGeometry(shopW + 0.7, 0.22, shopD + 0.7), green); shopRoof.position.set(0, 3.2, -5.4); root.add(shopRoof);
+  const shopWin = new THREE.Mesh(new THREE.BoxGeometry(shopW - 1.6, 1.15, 0.08), new THREE.MeshStandardMaterial({ color: 0x27414e, roughness: 0.2, metalness: 0.4 })); shopWin.position.set(0, 1.7, -5.4 + shopD / 2 + 0.02); root.add(shopWin);
+  const shopDoor = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.2, 0.08), new THREE.MeshStandardMaterial({ color: 0x8a4a26, roughness: 0.6 })); shopDoor.position.set(-2.4, 1.1, -5.4 + shopD / 2 + 0.02); root.add(shopDoor);
+  g.col.addBox({ minX: st.x - shopW / 2, maxX: st.x + shopW / 2, minZ: st.z - 5.4 - shopD / 2, maxZ: st.z - 5.4 + shopD / 2, h: Y + 3.2 });
+
   // tabela
   const tex = canvasTex(512, 128, (c) => {
     c.fillStyle = '#0d2b1e'; c.fillRect(0, 0, 512, 128);
@@ -110,6 +134,16 @@ function buildStation(g: Game, st: GasStation) {
   const sign = new THREE.Mesh(new THREE.BoxGeometry(5.4, 1.4, 0.16), new THREE.MeshStandardMaterial({ map: tex, emissive: 0x2f8a5f, emissiveIntensity: 0.5, roughness: 0.6 }));
   sign.position.set(-7.6, 6.1, 4.6); root.add(sign);
   g.col.addBox({ minX: st.x - 7.8, maxX: st.x - 7.4, minZ: st.z + 4.4, maxZ: st.z + 4.8, h: 7 });
+  // fiyat panosu (tabelanın altında)
+  const priceTex = canvasTex(256, 256, (c) => {
+    c.fillStyle = '#101418'; c.fillRect(0, 0, 256, 256);
+    c.fillStyle = '#f2f2ee'; c.font = 'bold 52px system-ui, sans-serif'; c.textAlign = 'center';
+    c.fillText('BENZİN', 128, 62); c.fillText('MOTORİN', 128, 130);
+    c.fillStyle = '#5ef2a5'; c.font = 'bold 46px system-ui, sans-serif';
+    c.fillText('₺41,90', 128, 196); c.fillText('₺39,40', 128, 246);
+  });
+  const price = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.6, 0.14), new THREE.MeshStandardMaterial({ map: priceTex, emissive: 0x102018, emissiveIntensity: 0.35, roughness: 0.55 }));
+  price.position.set(-7.6, 3.6, 4.6); root.add(price);
 
   // Ek ışık yok: kanopi şeritleri emissive, gölgelendirici sayısı artmasın.
 }
