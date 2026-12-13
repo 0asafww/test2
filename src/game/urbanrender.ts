@@ -88,7 +88,19 @@ export function drawBuilding(b: Building, walls: UrbanBatch, trim: UrbanBatch, c
       for (let i = 1; i <= 3; i++) panel(i * h * 0.14, i * h * 0.14 + 0.06, x - w * 0.15, x + w * 0.15, [0.37, 0.41, 0.42], z + b.front * 0.01);
     }
   } else {
+    // kapı + ön pencere çifti
     panel(0, 2.4, -0.6, 0.6, shade(c, 0.38));
+    panel(0.75, 2.15, -w * 0.36, -w * 0.16, [0.1, 0.17, 0.21]);
+    panel(0.75, 2.15, w * 0.16, w * 0.36, [0.1, 0.17, 0.21]);
+    // kapı önü saçak
+    box(1.9, 0.9, 2.4, 2.52, trim, shade(c, 0.9), b.front * (d / 2 + 0.55));
+    if (b.roof === 'gable' || b.roof === 'shed') box(0.6, 0.6, h - 0.35, h + Math.min(w, d) * 0.3 + 0.9, trim, [0.4, 0.26, 0.2], -d * 0.24);
+    // yan cephelerde pencereler
+    for (const sx of [-1, 1]) for (let zz = -d / 2 + 1.6; zz < d / 2 - 1.6; zz += 2.7) {
+      const x = sx * (w / 2 + 0.02);
+      const pts = [pt(x, 0.95, zz), pt(x, 0.95, zz + 1.3), pt(x, 2.35, zz + 1.3), pt(x, 2.35, zz)];
+      trim.face(sx > 0 ? pts : pts.reverse(), [0.11, 0.18, 0.22]);
+    }
     if (use === 'apartment') for (let y = 3.3; y < h - 1.3; y += 3.3) {
       box(w * 0.57, 1.05, y, y + 0.22, trim, shade(c, 1.29), b.front * (d / 2 + 0.35));
       panel(y + 0.20, y + 0.74, -w * 0.285, w * 0.285, [0.26, 0.28, 0.31], b.front * (d / 2 + 0.87));

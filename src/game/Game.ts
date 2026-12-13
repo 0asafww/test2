@@ -88,7 +88,7 @@ import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, slotKey, type SaveData, type SlotInfo } from './save';
 import { Ledger } from './economy';
 import { money as fmtMoney } from '../ui/format';
-export const SAVE_KEY = 'neoncoast_save_v2', GFX_KEY = 'neoncoast_gfx_v1';
+export const SAVE_KEY = 'neoncoast_save_v3', GFX_KEY = 'neoncoast_gfx_v1';
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
     const m = c as THREE.Mesh & { isSprite?: boolean };
@@ -296,6 +296,11 @@ export class Game {
   private copLights: THREE.PointLight[] = [];
   private headSpots: THREE.SpotLight[] = [];
   mapCanvas: HTMLCanvasElement;
+  /** Minimap için yarı çözünürlüklü kopya: her tick büyük haritayı çekmek pahalı. */
+  miniCanvas: HTMLCanvasElement;
+  /** Keşif sisi katmanı (53×53): açılışta/keşif değişince yenilenir. */
+  fogCanvas: HTMLCanvasElement | null = null;
+  fogCount = -1;
   mapCtx: CanvasRenderingContext2D | null = null;
   mapS = 0.6; mapR = 0.6;
   pointerLocked = false;
@@ -510,6 +515,7 @@ export class Game {
     this.introT = 0; // açılış yakınlaştırma animasyonu kaldırıldı
     this.startMission(0);
     this.startAtHome();
+    this.snapCamera();
     this.requestLock();
     this.hud.mode = 'playing';
     this.emitHud(true);
@@ -1534,7 +1540,17 @@ export class Game {
       this.teleportPlayer(sv ? sv.x : LOC.safe[0], sv ? sv.z : LOC.safe[1], 0);
       this.hud.mission = 'Serbest Dolaşım'; this.hud.objective = 'Şehir senin! Araç çal, tekne sür, görevlere katıl.';
     } else this.startMission(this.mIdx, true);
+    this.startAtHome(); // kayıttan devam da evinden başlar
+    this.snapCamera();
     this.requestLock(); this.hud.mode = 'playing'; this.emitHud(true);
+  }
+
+  /** Kamerayı oyuncunun yanına çak: açılışta uzaktan süzülme animasyonu yok. */
+  snapCamera() {
+    const pl = this.pl;
+    this.camPos.set(pl.x, pl.y + 1.75, pl.z);
+    this.camera.position.copy(this.camPos);
+    this.camFarT = 0;
   }
 
   // ---------------------------------------------------------------- grafik ayarları

@@ -80,6 +80,7 @@ export class OpenWorld {
   private wallMat: THREE.MeshStandardMaterial;
   private roofMat: THREE.MeshStandardMaterial;
   private treeMat: THREE.MeshStandardMaterial;
+  private lakeMat: THREE.MeshStandardMaterial;
   private lampMat: THREE.MeshBasicMaterial;
   private waterMat: THREE.Material;
   private treeGeo: THREE.BufferGeometry;
@@ -112,19 +113,20 @@ export class OpenWorld {
     });
     this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.96, metalness: 0 });
     const asphalt = canvasTexture(192, 128, (g) => {
-      g.fillStyle = '#3b3d42'; g.fillRect(0, 0, 192, 128);
-      for (let i = 0; i < 2600; i++) { const v = 40 + Math.floor(Math.random() * 40); g.fillStyle = `rgb(${v},${v},${v + 3})`; g.fillRect(Math.random() * 192, Math.random() * 128, 1.5, 1.5); }
+      g.fillStyle = '#54575e'; g.fillRect(0, 0, 192, 128);
+      for (let i = 0; i < 2600; i++) { const v = 70 + Math.floor(Math.random() * 50); g.fillStyle = `rgb(${v},${v},${v + 3})`; g.fillRect(Math.random() * 192, Math.random() * 128, 2, 2); }
       const band = (x0: number, w: number, fn: (x: (f: number) => number) => void) => fn((f) => x0 + f * w);
       band(0, 64, (x) => {
-        g.fillStyle = '#e8e8e8'; g.fillRect(x(0.06), 0, 2, 128); g.fillRect(x(0.94) - 2, 0, 2, 128);
-        g.fillStyle = '#e3b72a'; g.fillRect(x(0.46), 0, 2, 128); g.fillRect(x(0.54) - 2, 0, 2, 128);
+        g.fillStyle = '#f2f2ee'; g.fillRect(x(0.05), 0, 4, 128); g.fillRect(x(0.95) - 4, 0, 4, 128);
+        g.fillStyle = '#e8b923'; g.fillRect(x(0.45), 0, 3, 128); g.fillRect(x(0.55) - 3, 0, 3, 128);
       });
       band(64, 64, (x) => {
-        g.fillStyle = '#d8d8d8'; g.fillRect(x(0.05), 0, 1.5, 128); g.fillRect(x(0.95) - 1.5, 0, 1.5, 128);
-        g.fillStyle = '#f0f0f0'; g.fillRect(x(0.5) - 1.5, 8, 3, 56);
+        g.fillStyle = '#f2f2ee'; g.fillRect(x(0.05), 0, 3.5, 128); g.fillRect(x(0.95) - 3.5, 0, 3.5, 128);
+        g.fillStyle = '#fafafa'; g.fillRect(x(0.5) - 2, 8, 4, 52);
       });
       band(128, 64, (x) => {
-        g.fillStyle = '#c9c9c9'; g.fillRect(x(0.5) - 1, 10, 2, 44);
+        g.fillStyle = '#f2f2ee'; g.fillRect(x(0.04), 0, 3, 128); g.fillRect(x(0.96) - 3, 0, 3, 128);
+        g.fillStyle = '#fafafa'; g.fillRect(x(0.5) - 1.5, 10, 3, 42);
       });
     });
     asphalt.anisotropy = 8;
@@ -143,6 +145,7 @@ export class OpenWorld {
     this.wallMat = new THREE.MeshStandardMaterial({ map: facade, vertexColors: true, roughness: 0.82, metalness: 0, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });
     this.windowMat = this.wallMat;
     this.roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.lakeMat = new THREE.MeshStandardMaterial({ color: 0x2e7cb5, roughness: 0.14, metalness: 0.5, transparent: true, opacity: 0.94 });
     this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
     const crown = (r: number, h: number, y: number, c: [number, number, number]) => {
       const g = new THREE.ConeGeometry(r, h, 7).translate(0, y + h / 2, 0);
@@ -190,8 +193,8 @@ export class OpenWorld {
     const { map } = WM;
     const g = new THREE.Group();
     for (const lk of map.lakes) {
-      const m = new THREE.Mesh(new THREE.CircleGeometry(lk.r * 1.32, 40).rotateX(-Math.PI / 2), this.waterMat);
-      m.position.set(lk.x, lk.level, lk.z);
+      const m = new THREE.Mesh(new THREE.CircleGeometry(lk.r * 1.32, 48).rotateX(-Math.PI / 2), this.lakeMat);
+      m.position.set(lk.x, lk.level + 0.02, lk.z);
       m.renderOrder = -1;
       g.add(m);
     }
@@ -202,13 +205,13 @@ export class OpenWorld {
         const a = r[Math.max(0, i - 1)], b = r[Math.min(r.length - 1, i + 1)];
         const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1;
         const nx = dz / l, nz = -dx / l, w = r[i].width * 0.62;
-        pos.push(r[i].x + nx * w, r[i].level, r[i].z + nz * w, r[i].x - nx * w, r[i].level, r[i].z - nz * w);
+        pos.push(r[i].x + nx * w, r[i].level + 0.02, r[i].z + nz * w, r[i].x - nx * w, r[i].level + 0.02, r[i].z - nz * w);
       }
       for (let i = 0; i < r.length - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setIndex(idx);
-      this.river = new THREE.Mesh(geo, this.waterMat);
+      this.river = new THREE.Mesh(geo, this.lakeMat);
       this.river.renderOrder = -1;
       this.river.frustumCulled = false;
       g.add(this.river);
@@ -292,6 +295,19 @@ export class OpenWorld {
       case Surface.Water: r = 0.62; g = 0.7; b = 0.62; break;
       default: break;
     }
+    if (s === Surface.Rock || s === Surface.Alpine) {
+      // Bölge tonu: bazı masifler açık granit, bazıları koyu bazalt. Yükseklik
+      // katmanları (strata) ve güneş görmeyen (yağışlı) yamaç ayrımı eklenir.
+      const region = hash2(Math.floor(x / 110) + 7, Math.floor(z / 110) - 3);
+      const dry = (map.heightAt(x, z + 7) - map.heightAt(x, z - 7)) + (map.heightAt(x + 7, z) - map.heightAt(x - 7, z)) * 0.35;
+      const shade = 0.78 + region * 0.42 - Math.max(0, dry) * 0.05;
+      const strata = 1 + Math.sin(y * 0.5 + region * 40) * 0.055;
+      r = r * shade * strata; g = g * shade * strata * 0.98; b = b * shade * strata * 0.95;
+      if (s === Surface.Alpine && y < 108 && hash2(Math.floor(x / 17), Math.floor(z / 17)) > 0.55) {
+        // Alp çayırları: kar üstünde açıkalanlar
+        r = 0.5 + region * 0.14; g = 0.55; b = 0.42;
+      }
+    }
     if (s === Surface.Grass || s === Surface.Forest) {
       const rock = Math.min(1, Math.max(0, (slope - 0.38) / 0.35));
       r += (0.5 - r) * rock; g += (0.47 - g) * rock; b += (0.44 - b) * rock;
@@ -320,12 +336,14 @@ export class OpenWorld {
       let runStart = -1;
       const flush = (iEnd: number) => {
         if (runStart < 0 || iEnd <= runStart) { runStart = -1; return; }
-        ribbon(e, runStart, iEnd, -e.width / 2, e.width / 2, 0.08, rp, ru, rc, ri, tint, bandU, 8, 0);
+        ribbon(e, runStart, iEnd, -e.width / 2, e.width / 2, 0.1, rp, ru, rc, ri, tint, bandU, 8, 0);
         if (e.cls !== RC.Highway) {
           const sw = sidewalkWidth(e.cls, e.street);
-          const curb: [number, number, number] = e.street === 'promenade' ? [0.78, 0.65, 0.49] : [0.68, 0.67, 0.64];
-          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + sw, 0.17, sp, su, sc, si, curb, [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - sw, -e.width / 2, 0.17, sp, su, sc, si, curb, [0, 0], 1, 0);
+          const curb: [number, number, number] = e.street === 'promenade' ? [0.82, 0.7, 0.53] : [0.74, 0.72, 0.68];
+          ribbon(e, runStart, iEnd, e.width / 2 + 0.05, e.width / 2 + sw, 0.2, sp, su, sc, si, curb, [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -e.width / 2 - sw, -e.width / 2 - 0.05, 0.2, sp, su, sc, si, curb, [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 0.32, 0.26, sp, su, sc, si, [0.5, 0.48, 0.45], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -e.width / 2 - 0.32, -e.width / 2, 0.26, sp, su, sc, si, [0.5, 0.48, 0.45], [0, 0], 1, 0);
         } else {
           ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 1.8, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -e.width / 2 - 1.8, -e.width / 2, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
@@ -371,9 +389,9 @@ export class OpenWorld {
       if (!es.length) continue;
       const circle = es.some((e) => e.street === 'circle');
       const size = Math.max(...es.map((e) => e.width / 2)) + (circle ? 0.45 : 1.0);
-      const cg = new THREE.CircleGeometry(size, 14).rotateX(-Math.PI / 2).translate(nd.x, nd.y + 0.105, nd.z);
+      const cg = new THREE.CircleGeometry(size, 14).rotateX(-Math.PI / 2).translate(nd.x, nd.y + 0.12, nd.z);
       const col: number[] = [];
-      for (let k = 0; k < cg.attributes.position.count; k++) col.push(0.062, 0.066, 0.076);
+      for (let k = 0; k < cg.attributes.position.count; k++) col.push(0.33, 0.34, 0.37);
       cg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       structs.push(cg.toNonIndexed()); cg.dispose();
       const signal = roads.signals.get(nd.id);
@@ -398,6 +416,7 @@ export class OpenWorld {
           structs.push(gg.toNonIndexed()); gg.dispose();
         }
         for (let i = 0; i < 3; i++) im.setMatrixAt(k * 3 + i, matrix.makeTranslation(pole[0] + a.tx * 0.23, pole[1] + 3.8 - i * 0.31, pole[2] + a.tz * 0.23));
+        this.col.addCirc({ x: pole[0] + a.tx * 0.23, z: pole[2] + a.tz * 0.23, r: 0.34, h: pole[1] + 4 });
       });
       im.matrixAutoUpdate = false; im.computeBoundingSphere();
       this.signalHeads.push({ mesh: im, node: nd.id, groups: signal.approaches.map((a) => a.group), phase: [] });
@@ -428,7 +447,7 @@ export class OpenWorld {
     if (lampPts.length) {
       const im = new THREE.InstancedMesh(this.lampGeo, this.lampMat, lampPts.length);
       const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc2 = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-      lampPts.forEach((l, k) => { q.setFromAxisAngle(up, -l[3]); p.set(l[0], l[1], l[2]); mat.compose(p, q, sc2); im.setMatrixAt(k, mat); });
+      lampPts.forEach((l, k) => { q.setFromAxisAngle(up, -l[3]); p.set(l[0], l[1], l[2]); mat.compose(p, q, sc2); im.setMatrixAt(k, mat); this.col.addCirc({ x: l[0], z: l[2], r: 0.28, h: l[1] + 6.4 }); });
       im.matrixAutoUpdate = false; im.frustumCulled = true;
       g.add(im);
     }
