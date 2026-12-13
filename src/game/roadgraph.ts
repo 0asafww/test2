@@ -98,7 +98,10 @@ export class RoadGraph {
   spotOff(edge: number, i: number, dir: number, off: number): RoadSpot {
     const e = WM.roads.edges[edge];
     const [dx, dz] = this.tangent(edge, i, dir);
-    return { x: e.xs[i] - dz * off, z: e.zs[i] + dx * off, yaw: Math.atan2(dx, dz), edge, i, dir };
+    // Şerit ofseti gidiş yönüne göre sağda kalır: iki yönlü trafik aynı
+    // dünya tarafına şeritlenip kafa kafaya gelmesin.
+    const sgn = dir < 0 ? -1 : 1;
+    return { x: e.xs[i] - dz * off * sgn, z: e.zs[i] + dx * off * sgn, yaw: Math.atan2(dx, dz), edge, i, dir };
   }
   randomSpot(px: number, pz: number, minD: number, maxD: number, tries = 30, allowDeck = false): RoadSpot | null {
     const edges = WM.roads.edges;
