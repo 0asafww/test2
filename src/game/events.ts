@@ -1,8 +1,6 @@
 import type { Game } from './Game';
 import type { Car, Ped } from './types';
-import { roadC, groundHeight } from './physics';
-import { P } from './physics';
-import { nearestNode } from './vehicles';
+import { groundHeight } from './physics';
 import { ROADS } from './roadgraph';
 
 interface Ev { kind: 'kaza' | 'kavga'; x: number; z: number; t: number; cars: Car[]; peds: Ped[]; called: boolean; hitT?: number }
@@ -118,32 +116,22 @@ export class CityEvents {
 
   private startFire() {
     const g = this.g, pl = g.player;
-    for (let t = 0; t < 12; t++) {
-      const a = nearestNode(pl.x) + Math.floor((Math.random() - 0.5) * 5), b = nearestNode(pl.z) + Math.floor((Math.random() - 0.5) * 5);
-      const x = roadC(a) + (Math.random() < 0.5 ? 1 : -1) * 12, z = roadC(b) + (Math.random() - 0.5) * 50;
-      const d = Math.hypot(x - pl.x, z - pl.z); if (d < 90 || d > 220) continue;
-      g.fires.add(x, z, groundHeight(x, z), 120, 1.3);
-      return;
-    }
+    const r = ROADS.randomSpot(pl.x, pl.z, 90, 220);
+    if (!r) return;
+    const x = r.x + Math.cos(r.yaw) * 12, z = r.z - Math.sin(r.yaw) * 12;
+    g.fires.add(x, z, groundHeight(x, z), 120, 1.3);
   }
   private accident() {
     const g = this.g, pl = g.player;
-    // oyuncuya 90–200 m uzaklıkta, bir yol parçasında
-    for (let tries = 0; tries < 12; tries++) {
-      const a = nearestNode(pl.x) + Math.floor((Math.random() - 0.5) * 5), b = nearestNode(pl.z) + Math.floor((Math.random() - 0.5) * 5);
-      if (a < 0 || a > 7 || b < 0 || b > 7) continue;
-      const ns = Math.random() < 0.5;
-      const x = ns ? roadC(a) + 4.5 : roadC(a) + P / 2, z = ns ? roadC(b) + P / 2 : roadC(b) - 4.5;
-      const d = Math.hypot(x - pl.x, z - pl.z);
-      if (d < 90 || d > 220) continue;
-      const yaw = ns ? 0 : Math.PI / 2;
-      const c1 = g.spawnCar('sedan', 0x8a2a2a, x, z - (ns ? 2.4 : 0) - (ns ? 0 : 0), yaw + 0.25, 'none', 'idle');
-      const c2 = g.spawnCar('suv', 0x2a3a6a, x + (ns ? 0.8 : 2.6), z + (ns ? 3.0 : 0.8), yaw + Math.PI - 0.3, 'none', 'idle');
-      c1.hp = c1.maxHp * 0.12; c2.hp = c2.maxHp * 0.2;
-      const peds = [g.spawnPed('civ', x + 3.2, z + 1.2, {}), g.spawnPed('civ', x - 2.8, z - 1.5, {})];
-      for (const p of peds) { p.state = 'cower'; p.stateT = 40; }
-      this.evs.push({ kind: 'kaza', x, z, t: 0, cars: [c1, c2], peds, called: false });
-      return;
-    }
+    const r = ROADS.randomSpot(pl.x, pl.z, 90, 200);
+    if (!r) return;
+    const fx = Math.sin(r.yaw), fz = Math.cos(r.yaw), rx = fz, rz = -fx;
+    const x = r.x, z = r.z;
+    const c1 = g.spawnCar('sedan', 0x8a2a2a, x, z, r.yaw + 0.25, 'none', 'idle');
+    const c2 = g.spawnCar('suv', 0x2a3a6a, x + fx * 3.4 + rx * 0.8, z + fz * 3.4 + rz * 0.8, r.yaw + Math.PI - 0.3, 'none', 'idle');
+    c1.hp = c1.maxHp * 0.12; c2.hp = c2.maxHp * 0.2;
+    const peds = [g.spawnPed('civ', x + rx * 3.2 + fx, z + rz * 3.2 + fz, {}), g.spawnPed('civ', x - rx * 2.8 - fx, z - rz * 2.8 - fz, {})];
+    for (const p of peds) { p.state = 'cower'; p.stateT = 40; }
+    this.evs.push({ kind: 'kaza', x, z, t: 0, cars: [c1, c2], peds, called: false });
   }
 }

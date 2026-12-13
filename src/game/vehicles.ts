@@ -2,34 +2,14 @@ import * as THREE from 'three';
 import { ROADS } from './roadgraph';
 import type { Game } from './Game';
 import type { Car } from './types';
-import { P, roadC, clamp, angleDiff, damp, resolveCircle, groundHeight, inBounds, lineBlocked, rayBox, lightState, waterDepth, WATER_Y, boatBounds } from './physics';
+import { clamp, angleDiff, damp, resolveCircle, groundHeight, inBounds, lineBlocked, rayBox, waterDepth, WATER_Y, boatBounds } from './physics';
 import { setShadow } from './glbmodels';
 
 const hit = { nx: 0, nz: 0, pen: 0 };
 const pt = { x: 0, z: 0 };
-export const nearestNode = (v: number) => clamp(Math.round(v / P + 4), 0, 8);
-const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const HEAD_ON = new THREE.Color(2.4, 2.1, 1.6), HEAD_OFF = new THREE.Color(0.12, 0.12, 0.13);
 const TAIL_ON = new THREE.Color(3, 0.1, 0.1), TAIL_DIM = new THREE.Color(0.5, 0.03, 0.03), TAIL_OFF = new THREE.Color(0.15, 0.02, 0.02);
 const RED = new THREE.Color(4, 0.1, 0.1), BLUE = new THREE.Color(0.1, 0.3, 4), DARK = new THREE.Color(0.05, 0.05, 0.08);
-
-export function pickNext(c: Car, tA?: number, tB?: number) {
-  const opts: { a: number; b: number; w: number }[] = [];
-  const dA = c.nodeA - c.prevA, dB = c.nodeB - c.prevB;
-  for (const [da, db] of DIRS) {
-    const a = c.nodeA + da, b = c.nodeB + db;
-    if (a < 0 || a > 8 || b < 0 || b > 8) continue;
-    if (a === c.prevA && b === c.prevB) continue;
-    let w = da === dA && db === dB ? 3 : 1;
-    if (tA !== undefined && tB !== undefined) w = 100 / (1 + Math.abs(a - tA) + Math.abs(b - tB)) ** 3 + Math.random() * 0.01;
-    opts.push({ a, b, w });
-  }
-  if (!opts.length) { const t = c.prevA; c.prevA = c.nodeA; c.prevB = c.nodeB; c.nodeA = t; return; }
-  let sum = 0; for (const o of opts) sum += o.w;
-  let r = Math.random() * sum, ch = opts[0];
-  for (const o of opts) { r -= o.w; if (r <= 0) { ch = o; break; } }
-  c.prevA = c.nodeA; c.prevB = c.nodeB; c.nodeA = ch.a; c.nodeB = ch.b;
-}
 
 function aiDrive(g: Game, c: Car, dt: number) {
   const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
@@ -58,38 +38,17 @@ function aiDrive(g: Game, c: Car, dt: number) {
           const nn = ahead ? n0 : n1; tx = nn.x; tz = nn.z;
         } else { tx = tg.x; tz = tg.z; }
       } else {
-        const na = nearestNode(tg.x), nb = nearestNode(tg.z);
-        tx = roadC(c.nodeA); tz = roadC(c.nodeB);
-        if (Math.hypot(tx - c.x, tz - c.z) < 11) { pickNext(c, na, nb); tx = roadC(c.nodeA); tz = roadC(c.nodeB); }
+        let [ax, az, de] = ROADS.advance(c, 12);
+        if (de < 11) { ROADS.pickNext(c, ROADS.nearest(tg.x, tg.z)); [ax, az] = ROADS.advance(c, 12); }
+        tx = ax; tz = az;
       }
     }
   } else {
-    const nx = roadC(c.nodeA), nz = roadC(c.nodeB), px = roadC(c.prevA), pz = roadC(c.prevB);
-    let dx = Math.sign(nx - px), dz = Math.sign(nz - pz);
-    if (dx === 0 && dz === 0) dz = 1;
-    tx = nx + -dz * 4.5; tz = nz + dx * 4.5;
-    if (Math.hypot(tx - c.x, tz - c.z) < 7) {
-      pickNext(c);
-      const nx2 = roadC(c.nodeA), nz2 = roadC(c.nodeB), px2 = roadC(c.prevA), pz2 = roadC(c.prevB);
-      dx = Math.sign(nx2 - px2); dz = Math.sign(nz2 - pz2);
-      tx = nx2 + -dz * 4.5; tz = nz2 + dx * 4.5;
-    }
-    // Şehir içi hız limiti: trafik 40+ km/h ile uçmasın (kavşakta daha da yavaşlar)
+    let [ax, az, de] = ROADS.advance(c, 10 + Math.max(0, vF) * 0.6);
+    if (de < 9) { ROADS.pickNext(c); [ax, az] = ROADS.advance(c, 10); }
+    tx = ax; tz = az;
     vt = c.type === 'van' ? 8 : 9.5;
     if (c.fleeing) vt = 26;
-    else {
-      // trafik ışığı
-      const cnx = roadC(c.nodeA), cnz = roadC(c.nodeB), cpx = roadC(c.prevA), cpz = roadC(c.prevB);
-      const ddx = Math.sign(cnx - cpx), ddz = Math.sign(cnz - cpz);
-      const dn = (cnx - c.x) * ddx + (cnz - c.z) * ddz;
-      if (dn > 11 && dn < 70) {
-        const ax = ddz !== 0 ? 'z' : 'x', st = lightState(ax, g.time), v0 = Math.hypot(c.vx, c.vz);
-        // sarıda: duracak mesafe varsa dur, yoksa geç. Kırmızıda: a=5 m/s² profiliyle dur çizgisine (dn=12) in.
-        const canStop = dn > 10 + v0 * v0 / 10;
-        const nextRed = lightState(ax, g.time + dn / Math.max(4, v0)) === 'r' && st !== 'r';
-        if (st === 'r' || (st === 'y' && canStop) || (st === 'g' && nextRed && canStop && dn < 45)) { vt = Math.min(vt, Math.sqrt(Math.max(0, 2 * 5 * (dn - 12)))); c.waitRed = 1; }
-      }
-    }
   }
   const ang = Math.atan2(tx - c.x, tz - c.z);
   const diff = angleDiff(c.yaw, ang);

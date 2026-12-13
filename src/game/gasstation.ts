@@ -4,29 +4,30 @@
 // Pompa etkileşimi Game.startRefuel(); her istasyonun kendi 'fuel' etkileşim noktası var.
 import * as THREE from 'three';
 import type { Game } from './Game';
-import { groundHeight, roadC, NB } from './physics';
+import { groundHeight } from './physics';
+import { WM, hubRoadside } from './worldmap';
 
 export interface GasStation { x: number; z: number; spotX: number; spotZ: number }
 
-export const GAS: GasStation = { x: 176, z: -104, spotX: 176.8, spotZ: -101.6 };
+const gasPos = WM.locs.gas;
+export const GAS: GasStation = { x: gasPos[0], z: gasPos[1], spotX: gasPos[0] + 0.8, spotZ: gasPos[1] + 2.4 };
 
-/** Ek istasyon adayları: yol koridorundan (±9 m + pay) uzak, blok içi köşeler.
- *  Kurulmadan önce bina kutularına karşı test edilir; çakışan atlanır. */
-const EXTRA_CANDIDATES: [number, number][] = [[-191, 118], [27, 283], [-280, -60], [105, -268]];
-
-function nearAnyRoad(x: number, z: number, minD: number): boolean {
-  for (let k = 0; k <= NB; k++) {
-    const c = roadC(k);
-    if (Math.abs(x - c) < minD || Math.abs(z - c) < minD) return true;
+function siteFlat(x: number, z: number): boolean {
+  if (WM.map.isWater(x, z) || !WM.map.inBounds(x, z)) return false;
+  let lo = 1e9, hi = -1e9;
+  for (const [ox, oz] of [[-9, -7], [9, -7], [-9, 7], [9, 7], [0, 0]]) {
+    const h = WM.roads.groundAt(x + ox, z + oz);
+    lo = Math.min(lo, h); hi = Math.max(hi, h);
   }
-  return false;
+  if (hi - lo > 1.6) return false;
+  const hit = WM.roads.nearest(x, z, 40, false);
+  return !(hit && hit.d < WM.roads.edges[hit.edge].width * 0.5 + 9.5);
 }
 
 function footprintClear(g: Game, x: number, z: number): boolean {
-  // istasyon ayak izi: 15×11 taban + tabela direği; 1.5 m pay
   const boxes = g.col.nearBoxes(x, z, 12);
   for (const b of boxes) {
-    if (b.h < 1) continue;   // alçak zemin/eşya engel değil
+    if (b.h < 1) continue;
     if (b.maxX > x - 9.7 && b.minX < x + 9.7 && b.maxZ > z - 7.7 && b.minZ < z + 7.7) return false;
   }
   return true;
@@ -39,11 +40,10 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
 
 export function buildGasStation(g: Game): GasStation[] {
   const stations: GasStation[] = [GAS];
-  for (const [x, z] of EXTRA_CANDIDATES) {
-    if (stations.length >= 3) break;
-    if (Math.abs(x) > 320 || Math.abs(z) > 320) continue;
-    if (nearAnyRoad(x, z, 10.5)) continue;
-    if (!footprintClear(g, x, z)) continue;
+  for (let i = 1; i < WM.roads.hubs.length && stations.length < 3; i++) {
+    const [x, z] = hubRoadside(i, 26, 1);
+    if (!siteFlat(x, z) || !footprintClear(g, x, z)) continue;
+    if (stations.some((s) => Math.hypot(s.x - x, s.z - z) < 60)) continue;
     stations.push({ x, z, spotX: x + 0.8, spotZ: z + 2.4 });
   }
   for (const s of stations) buildStation(g, s);

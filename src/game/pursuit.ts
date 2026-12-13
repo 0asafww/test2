@@ -6,7 +6,8 @@
 // (koni + zemin havuzu) — görüntü aynı, GPU maliyeti sıfır.
 import * as THREE from 'three';
 import type { Game } from './Game';
-import { P, roadC, clamp, damp, groundHeight, angleDiff } from './physics';
+import { clamp, damp, groundHeight, angleDiff } from './physics';
+import { WM } from './worldmap';
 
 // Kare başına yeniden kullanılan tamponlar (her karede new Vector3 → GC takılması)
 const _desired = new THREE.Vector3();
@@ -181,10 +182,13 @@ export class Pursuit {
     // Oyuncunun önünde, en yakın kavşak yoluna yerleş.
     const ahead = 23 + Math.random() * 9;
     const yaw = g.camYaw;
-    let x = pl.x + Math.sin(yaw) * ahead, z = pl.z + Math.cos(yaw) * ahead;
-    const nx = Math.round(x / P), nz = Math.round(z / P);
-    const onX = Math.abs(x - roadC(nx)) < Math.abs(z - roadC(nz));
-    if (onX) { x = roadC(nx); z = clamp(z, -300, 300); } else { z = roadC(nz); x = clamp(x, -300, 300); }
+    const hit = WM.roads.nearest(pl.x + Math.sin(yaw) * ahead, pl.z + Math.cos(yaw) * ahead, 70, true);
+    if (!hit) return;
+    const re = WM.roads.edges[hit.edge], i0 = Math.max(0, hit.i - 1), i1 = Math.min(re.xs.length - 1, hit.i + 1);
+    let tx = re.xs[i1] - re.xs[i0], tz = re.zs[i1] - re.zs[i0];
+    const tl = Math.hypot(tx, tz) || 1;
+    tx /= tl; tz /= tl;
+    const ax = -tz, az = tx, x = hit.x, z = hit.z, theta = Math.atan2(-az, ax);
     if (Math.hypot(x - pl.x, z - pl.z) < 18) return;
     const grp = new THREE.Group();
     const stripe = (() => {
@@ -199,27 +203,25 @@ export class Pursuit {
     const legs = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.6, metalness: 0.4 });
     const coneG = new THREE.ConeGeometry(0.3, 0.85, 8);
     const coneM = new THREE.MeshStandardMaterial({ color: 0xe8621f, roughness: 0.7 });
-    const across = onX ? 0 : Math.PI / 2;
     for (const off of [-3.2, 0, 3.2]) {
-      const bx = onX ? x : x + off, bz = onX ? z + off : z;
-      const bar = new THREE.Mesh(barrier, stripe); bar.position.set(bx, 0.85, bz); bar.rotation.y = across; grp.add(bar);
+      const bx = x + tx * off, bz = z + tz * off;
+      const bar = new THREE.Mesh(barrier, stripe); bar.position.set(bx, groundHeight(bx, bz) + 0.85, bz); bar.rotation.y = theta; grp.add(bar);
       for (const s of [-2, 2]) {
-        const lx = onX ? bx + s : bx, lz = onX ? bz : bz + s;
-        const leg = new THREE.Mesh(legG, legs); leg.position.set(lx, 0.55, lz); grp.add(leg);
+        const lx = bx + ax * s, lz = bz + az * s;
+        const leg = new THREE.Mesh(legG, legs); leg.position.set(lx, groundHeight(lx, lz) + 0.55, lz); grp.add(leg);
       }
-      const cone = new THREE.Mesh(coneG, coneM); cone.position.set(bx, 0.31, bz + (onX ? 1.3 : 0)); grp.add(cone);
+      const cone = new THREE.Mesh(coneG, coneM); cone.position.set(bx + tx * 1.3, groundHeight(bx, bz) + 0.31, bz + tz * 1.3); grp.add(cone);
     }
     grp.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
     g.scene.add(grp); this.block = grp;
     // İki polis aracı yolu kapatır, iki memur iner.
     for (const s of [-1, 1]) {
-      const cx = onX ? x + s * 4.6 : x + s * 1.2, cz = onX ? z + s * 1.2 : z + s * 4.6;
+      const cx = x + ax * s * 4.6 + tx * s * 1.2, cz = z + az * s * 4.6 + tz * s * 1.2;
       if (Math.hypot(cx - pl.x, cz - pl.z) < 7) continue;
-      // Araç yolu enine kapatır (uzun ekseni yol boyunca değil, yol enine).
-      const car = g.spawnCar('police', 0x15151a, cx, cz, onX ? Math.PI / 2 : 0, 'none', 'dispatch', true);
+      const car = g.spawnCar('police', 0x15151a, cx, cz, Math.atan2(ax, az), 'none', 'dispatch', true);
       car.hand = true; car.brake = 1;
       this.blockCars.push(car);
-      const px = onX ? cx : cx - s * 3, pz = onX ? cz - s * 3 : cz;
+      const px = cx - tx * s * 3, pz = cz - tz * s * 3;
       g.spawnPed('cop', px, pz, { keep: true, yaw: Math.atan2(pl.x - px, pl.z - pz) });
     }
     g.toast('Yol barikatı! Yolu kapatıyorlar', 'danger');

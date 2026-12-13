@@ -4,11 +4,11 @@
 import * as THREE from 'three';
 import type { Game } from './Game';
 import { makeAnimal, type AnimalRig } from './glbmodels';
-import { sideX } from './physics';
+import { ROADS } from './roadgraph';
+import { waterDepth, groundHeight } from './physics';
 
-interface Animal { rig: AnimalRig; u: number; v: number; tu: number; tv: number; x: number; z: number; yaw: number; speed: number; wait: number; axis: 0 | 1; cat: boolean; friend?: boolean; love?: number; petT?: number; name?: string; eatT?: number; len?: number }
+interface Animal { rig: AnimalRig; edge: number; edgeDir: number; pi: number; prevA: number; nodeA: number; side: number; x: number; z: number; yaw: number; speed: number; wait: number; cat: boolean; friend?: boolean; love?: number; petT?: number; name?: string; eatT?: number; len?: number }
 const KINDS: [string, number, number][] = [['k_husky', 1.1, 1.3], ['k_shiba', 0.9, 1.2], ['k_cat', 0.55, 1.0], ['k_pug', 0.6, 0.9]];
-const partner = (u: number) => (u & 1 ? u + 1 : u - 1);
 /** Hayvanın kameraya göre sağ/sol konumu (-1..1) ve uzaklığa göre ses seviyesi. */
 function voice(g: Game, x: number, z: number): { pan: number; volume: number } {
   const cam = g.camera, dx = x - cam.position.x, dz = z - cam.position.z, d = Math.hypot(dx, dz) || 1;
@@ -67,13 +67,18 @@ export class AnimalManager {
   constructor(private g: Game) {}
   private spawn() {
     const g = this.g;
-    for (let i = 0; i < 20; i++) {
-      const u = Math.floor(Math.random() * 18), v = Math.floor(Math.random() * 18), x = sideX(u), z = sideX(v), d = Math.hypot(x - g.pl.x, z - g.pl.z);
-      if (d < 35 || d > 150) continue;
+    for (let i = 0; i < 12; i++) {
+      const r = ROADS.randomSpot(g.pl.x, g.pl.z, 35, 150, 20, false);
+      if (!r) return;
+      const side = Math.random() < 0.5 ? 1 : -1;
+      const q = ROADS.spotOff(r.edge, r.i, r.dir, ROADS.sidewalkOffset(r.edge, side));
+      if (waterDepth(q.x, q.z) > 0) continue;
       const [nm, len, sp] = KINDS[Math.floor(Math.random() * KINDS.length)];
       const rig = makeAnimal(nm, len); if (!rig) return;
-      rig.obj.position.set(x, 0, z); g.scene.add(rig.obj); rig.play('idle');
-      this.list.push({ rig, u, v, tu: u, tv: v, x, z, yaw: 0, speed: sp, wait: Math.random() * 3, axis: Math.random() < 0.5 ? 0 : 1, cat: nm === 'k_cat', len }); return;
+      rig.obj.position.set(q.x, groundHeight(q.x, q.z), q.z); g.scene.add(rig.obj); rig.play('idle');
+      const a: Animal = { rig, edge: 0, edgeDir: 1, pi: 0, prevA: 0, nodeA: 0, side, x: q.x, z: q.z, yaw: q.yaw, speed: sp, wait: Math.random() * 3, cat: nm === 'k_cat', len };
+      ROADS.adopt(a, r);
+      this.list.push(a); return;
     }
   }
   update(dt: number) {
@@ -110,7 +115,7 @@ export class AnimalManager {
       // dost hayvan: oyuncu dururken yanına oturur, arada bir ses verir (konumlu)
       if (a.friend && d < 3.4 && !g.inCar) {
         a.rig.play('idle'); a.yaw = Math.atan2(g.pl.x - a.x, g.pl.z - a.z);
-        a.rig.obj.position.set(a.x, 0, a.z); a.rig.obj.rotation.y = a.yaw; a.rig.update(dt);
+        a.rig.obj.position.set(a.x, groundHeight(a.x, a.z), a.z); a.rig.obj.rotation.y = a.yaw; a.rig.update(dt);
         if (Math.random() < dt * (a.cat ? 0.25 : 0.5)) { const vc = voice(g, a.x, a.z); g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: (a.cat ? 0.18 : 0.28) * vc.volume, cooldown: 1.6, pan: vc.pan }); }
         continue;
       }
@@ -120,15 +125,13 @@ export class AnimalManager {
         if (fd > 2.4 && !g.inCar) { const sp = fd > 9 ? a.speed * 3.2 : fd > 5 ? a.speed * 2.2 : a.speed * 1.3; a.x += Math.sin(a.yaw) * sp * dt; a.z += Math.cos(a.yaw) * sp * dt; a.rig.play(fd > 5 ? 'run' : 'walk'); }
         else a.rig.play('idle');
         if (fd > 60 || g.inCar && fd > 25) { a.friend = false; }
-        a.rig.obj.position.set(a.x, 0, a.z); a.rig.obj.rotation.y = a.yaw; a.rig.update(dt); continue;
+        a.rig.obj.position.set(a.x, groundHeight(a.x, a.z), a.z); a.rig.obj.rotation.y = a.yaw; a.rig.update(dt); continue;
       }
       if (a.wait > 0) { a.wait -= dt; a.rig.play('idle'); }
       else {
-        const tx = sideX(a.tu), tz = sideX(a.tv), dx = tx - a.x, dz = tz - a.z, dist = Math.hypot(dx, dz);
-        if (dist < 0.4) {
-          a.u = a.tu; a.v = a.tv; a.axis = a.axis ? 0 : 1;
-          const nu = a.axis === 0 ? partner(a.u) : a.u, nv = a.axis === 1 ? partner(a.v) : a.v;
-          if (nu < 0 || nu > 17 || nv < 0 || nv > 17) { a.axis = a.axis ? 0 : 1; } else { a.tu = nu; a.tv = nv; }
+        const [tx, tz, de] = ROADS.advanceOff(a, 4, ROADS.sidewalkOffset(a.edge, a.side)), dx = tx - a.x, dz = tz - a.z;
+        if (de < 2.4) {
+          ROADS.pickNext(a);
           a.wait = Math.random() < 0.4 ? 1 + Math.random() * 4 : 0;
         } else {
           const sp = a.speed * (flee ? 3 : 1), want = Math.atan2(dx, dz); let da = want - a.yaw; da = Math.atan2(Math.sin(da), Math.cos(da));
@@ -136,7 +139,7 @@ export class AnimalManager {
           a.rig.play(flee ? 'run' : 'walk');
         }
       }
-      a.rig.obj.position.set(a.x, 0, a.z); a.rig.obj.rotation.y = a.yaw;
+      a.rig.obj.position.set(a.x, groundHeight(a.x, a.z), a.z); a.rig.obj.rotation.y = a.yaw;
       a.rig.update(dt);
       if (d < 14 && a.wait > 0 && Math.random() < dt * 0.04) { const vc = voice(g, a.x, a.z); g.audio.fx2(a.cat ? 'cat-meow' : 'dog-bark', { volume: 0.25 * vc.volume, cooldown: 4, pan: vc.pan }); }
     }

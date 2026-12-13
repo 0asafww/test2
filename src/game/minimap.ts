@@ -1,14 +1,17 @@
 // Harita: keşif sisi, tam harita, waypoint/GPS rotası ve minimap çizimi.
 // Game.ts'den çıkarıldı; Game metotları buradaki işlevlere ince sarmalayıcıyla devreder.
 import type { Game } from './Game';
-import { clamp, inBounds, ISLAND, CITY_HALF, P, NB, roadC, VENUES, INT, CAFE } from './physics';
-import { COASTAL_HILLS, COASTAL_ROAD_SAMPLES } from './coastaldistrict';
+import { clamp, inBounds, VENUES, INT, CAFE } from './physics';
+import { WM, hubNameOf } from './worldmap';
+import { MAP_HALF, MAP_N, Surface, SEA_LEVEL } from './mapgen';
+import { RC, DECK } from './roadnet';
 import { ROADS } from './roadgraph';
 import { NEIGHBOURS, whereAt } from './npcdata';
 import { emitHud } from './hudstate';
 
-export const DISC_KEY = 'neoncoast_disc_v1';
-export const REGIONS: [string, number, number][] = [['MERKEZ', 0, 0], ['SANAYİ', -250, 250], ['SAHİL', -352, -90], ['KUZEY MAHALLE', 0, -270], ['DOĞU MAHALLE', 250, -60], ['GÜNEY MAHALLE', 90, 270], ['BANLİYÖ', 385, 80], ['LİMAN', -455, -100]];
+export const DISC_KEY = 'neoncoast_disc_v2';
+const MIN = -MAP_HALF;
+export const REGIONS: [string, number, number][] = WM.roads.hubs.map((h, i) => [hubNameOf(i).toUpperCase(), h.x, h.z]);
 export const PLACE_LABEL: Record<string, string> = {
   gun: 'Silah Mağazası', clothes: 'Moda Butik', home: 'Evin', hospital: 'Devlet Hastanesi', bank: 'Neon Bank',
   restaurant: 'Ristorante Costa', market: 'Neon Market', barber: 'Berber Salih', gym: 'Iron Coast Gym',
@@ -19,7 +22,7 @@ export const VENUE_NAME: Record<string, string> = {
   restaurant: 'RESTORAN', market: 'MARKET', barber: 'BERBER', gym: 'SPOR SALONU', police: 'KARAKOL', club: 'NEON CLUB',
 };
 
-export function cellOf(gm: Game, x: number, z: number) { void gm; return Math.floor((x - ISLAND.minX + 200) / 50) + 100 * Math.floor((z - ISLAND.minZ + 200) / 50); }
+export function cellOf(gm: Game, x: number, z: number) { void gm; return Math.floor((x - MIN + 200) / 50) + 100 * Math.floor((z - MIN + 200) / 50); }
 export function isDisc(gm: Game, x: number, z: number) { return gm.disc.has(cellOf(gm, x, z)); }
 export function loadDisc(gm: Game) { try { const r = localStorage.getItem(DISC_KEY); if (r) (JSON.parse(r) as number[]).forEach((n) => gm.disc.add(n)); } catch { /* */ } }
 export function updateDisc(gm: Game, dt: number) {
@@ -92,17 +95,17 @@ export function pin(gm: Game, g: CanvasRenderingContext2D, x: number, y: number,
 export function drawFullMap(gm: Game, c: HTMLCanvasElement) {
   const g = c.getContext('2d'); if (!g) return; const W = c.width, H = c.height, v = gm.mapView;
   g.fillStyle = '#0a2a44'; g.fillRect(0, 0, W, H);
-  const ox = ISLAND.minX - 60, oz = ISLAND.minZ, s = gm.mapS;
+  const ox = MIN - 60, oz = MIN, s = gm.mapS;
   g.save(); g.translate(W / 2, H / 2); g.scale(v.z0 / s, v.z0 / s); g.translate(-(v.x - ox) * s, -(v.z - oz) * s);
   g.imageSmoothingEnabled = true; g.drawImage(gm.mapCanvas, 0, 0, gm.mapCanvas.width / gm.mapR, gm.mapCanvas.height / gm.mapR); g.restore();
   const tr = (x: number, z: number): [number, number] => [W / 2 + (x - v.x) * v.z0, H / 2 + (z - v.z) * v.z0];
   const dpr = Math.max(1, W / Math.max(1, c.clientWidth));
   // keşif sisi: gezilmemiş 50 m'lik hücreler gölgeli
   g.fillStyle = 'rgba(70,84,110,0.42)'; g.save(); try { g.filter = `blur(${Math.round(9 * v.z0)}px)`; } catch { /* */ }
-  const c0 = Math.floor((v.x - W / 2 / v.z0 + 200 - ISLAND.minX) / 50) - 1, c1 = Math.ceil((v.x + W / 2 / v.z0 + 200 - ISLAND.minX) / 50) + 1, r0 = Math.floor((v.z - H / 2 / v.z0 + 200 - ISLAND.minZ) / 50) - 1, r1 = Math.ceil((v.z + H / 2 / v.z0 + 200 - ISLAND.minZ) / 50) + 1;
-  for (let cx2 = Math.max(0, c0); cx2 <= Math.min(40, c1); cx2++) for (let cz2 = Math.max(0, r0); cz2 <= Math.min(32, r1); cz2++) {
+  const c0 = Math.floor((v.x - W / 2 / v.z0 + 200 - MIN) / 50) - 1, c1 = Math.ceil((v.x + W / 2 / v.z0 + 200 - MIN) / 50) + 1, r0 = Math.floor((v.z - H / 2 / v.z0 + 200 - MIN) / 50) - 1, r1 = Math.ceil((v.z + H / 2 / v.z0 + 200 - MIN) / 50) + 1;
+  for (let cx2 = Math.max(0, c0); cx2 <= Math.min(52, c1); cx2++) for (let cz2 = Math.max(0, r0); cz2 <= Math.min(52, r1); cz2++) {
     if (gm.disc.has(cx2 + 100 * cz2)) continue;
-    const [x, y] = tr(ISLAND.minX - 200 + cx2 * 50, ISLAND.minZ - 200 + cz2 * 50); g.fillRect(x - 0.5, y - 0.5, 50 * v.z0 + 1, 50 * v.z0 + 1);
+    const [x, y] = tr(MIN - 200 + cx2 * 50, MIN - 200 + cz2 * 50); g.fillRect(x - 0.5, y - 0.5, 50 * v.z0 + 1, 50 * v.z0 + 1);
   }
   g.restore();
   // bölge isimleri
@@ -128,67 +131,59 @@ export function drawFullMap(gm: Game, c: HTMLCanvasElement) {
   g.fillStyle = '#fff'; g.beginPath(); g.moveTo(0, -12 * dpr); g.lineTo(5 * dpr, -6 * dpr); g.lineTo(-5 * dpr, -6 * dpr); g.closePath(); g.fill();
   g.restore();
 }
+const SURF_COL: Record<number, [number, number, number]> = {
+  [Surface.Sand]: [241, 230, 195], [Surface.Rock]: [186, 180, 166], [Surface.Grass]: [207, 227, 176], [Surface.Forest]: [169, 207, 148], [Surface.Alpine]: [236, 238, 232],
+};
 export function buildMapCanvas(gm: Game) {
   const R = gm.mapR, s = gm.mapS * R, c = gm.mapCanvas, g = c.getContext('2d')!;
-  const ox = ISLAND.minX - 60, oz = ISLAND.minZ;
+  const ox = MIN - 60, oz = MIN;
   const X = (x: number) => (x - ox) * s, Z = (z: number) => (z - oz) * s;
-  const rr = (x: number, z: number, w: number, h: number, r: number) => { g.beginPath(); g.roundRect(X(x), Z(z), w * s, h * s, r * s); };
-  // deniz: derin → sığ gradyan
+  const map = WM.map, n = MAP_N, half = map.half, cell = (2 * half) / (n - 1);
   const sea = g.createLinearGradient(0, 0, c.width, 0); sea.addColorStop(0, '#5aa3d6'); sea.addColorStop(0.5, '#86c1e8'); sea.addColorStop(1, '#6db4e0');
   g.fillStyle = sea; g.fillRect(0, 0, c.width, c.height);
-  // sığ su halkası + kıyı
-  g.fillStyle = '#a8d8f0'; rr(ISLAND.minX - 18, ISLAND.minZ - 18, ISLAND.maxX - ISLAND.minX + 36, ISLAND.maxZ - ISLAND.minZ + 36, 40); g.fill();
-  g.fillStyle = '#f1e6c3'; rr(ISLAND.minX, ISLAND.minZ, ISLAND.maxX - ISLAND.minX, ISLAND.maxZ - ISLAND.minZ, 30); g.fill();
-  g.strokeStyle = '#d9c892'; g.lineWidth = 2 * R; g.stroke();
-  // kara ve doğudaki Coastal Heights sırtı
-  g.fillStyle = '#e4e1d4'; rr(-CITY_HALF - 40, -CITY_HALF - 40, CITY_HALF * 2 + 80, CITY_HALF * 2 + 80, 14); g.fill();
-  g.fillStyle = '#d8d8c5'; g.beginPath();
-  g.moveTo(X(322), Z(-193)); g.quadraticCurveTo(X(350), Z(-235), X(398), Z(-226));
-  g.quadraticCurveTo(X(475), Z(-232), X(521), Z(-186)); g.quadraticCurveTo(X(540), Z(-122), X(518), Z(-48));
-  g.quadraticCurveTo(X(541), Z(48), X(516), Z(169)); g.quadraticCurveTo(X(490), Z(228), X(420), Z(218));
-  g.quadraticCurveTo(X(352), Z(231), X(322), Z(188)); g.closePath(); g.fill();
-  g.strokeStyle = '#c0c1ad'; g.lineWidth = 2 * s; g.stroke();
-  for (const hill of COASTAL_HILLS) {
-    g.strokeStyle = '#a7b293'; g.lineWidth = 1.2 * s;
-    for (const f of [0.42, 0.68, 0.9]) { g.beginPath(); g.arc(X(hill.x), Z(hill.z), hill.radius * f * s, 0, Math.PI * 2); g.stroke(); }
-  }
-  // bloklar
-  for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
-    const bx = (i - 3.5) * P, bz = (j - 3.5) * P, w = P - 18;
-    const park = (i === 3 && j === 4) || (i === 6 && j === 2) || (i === 1 && j === 1);
-    const ind = (i <= 1 && j >= 6) || (i === 2 && j === 7) || (i === 0 && j === 5);
-    const dt = i >= 2 && i <= 5 && j >= 2 && j <= 5;
-    g.fillStyle = park ? '#bfe0a8' : ind ? '#d8d0c0' : dt ? '#cdd2de' : '#dedacb';
-    rr(bx - w / 2, bz - w / 2, w, w, 4); g.fill();
-    if (!park) { // bina kümeleri: ince açık gri kutular
-      g.fillStyle = dt ? '#b9c0d0' : ind ? '#c4bba8' : '#cfc9b6';
-      for (let k = 0; k < 5; k++) { const bw = w * 0.2, bh = w * 0.22, px = bx - w / 2 + 4 + ((k * 37 + i * 11 + j * 7) % 5) * (w - bw - 8) / 4, pz = bz - w / 2 + 4 + ((k * 53 + i * 5 + j * 13) % 4) * (w - bh - 8) / 3; g.fillRect(X(px), Z(pz), bw * s, bh * s); }
-    } else { g.fillStyle = '#9ccd86'; for (let k = 0; k < 7; k++) { g.beginPath(); g.arc(X(bx - w / 2 + 8 + ((k * 31) % 7) * (w - 16) / 6), Z(bz - w / 2 + 8 + ((k * 17) % 5) * (w - 16) / 4), 3 * s, 0, 7); g.fill(); } }
-  }
-  // yollar: ince çizgi (kenar çizgisi + beyaz iç)
-  const roadsAt = (fn: (c: number) => void) => { for (let k = 0; k <= NB; k++) fn(roadC(k)); };
-  const len = CITY_HALF + 18;
-  for (const [col, wd] of [['#bdb8a8', 10.5], ['#ffffff', 8]] as const) {
-    g.strokeStyle = col; g.lineWidth = wd * s; g.lineCap = 'butt';
-    roadsAt((cc) => { g.beginPath(); g.moveTo(X(cc), Z(-len)); g.lineTo(X(cc), Z(len)); g.stroke(); g.beginPath(); g.moveTo(X(-len), Z(cc)); g.lineTo(X(len), Z(cc)); g.stroke(); });
-  }
-  // ana arterler: sarı-turuncu çizgi (merkez eksenler)
-  g.strokeStyle = '#f6c667'; g.lineWidth = 3 * s;
-  for (const cc of [roadC(NB / 2), roadC(2), roadC(6)]) { g.beginPath(); g.moveTo(X(cc), Z(-len)); g.lineTo(X(cc), Z(len)); g.stroke(); g.beginPath(); g.moveTo(X(-len), Z(cc)); g.lineTo(X(len), Z(cc)); g.stroke(); }
-  // Coastal Heights'in kıvrımlı switchback yolları
-  for (const [color, width] of [['#aaa99e', 10.5], ['#4b5154', 7.4]] as const) {
-    g.strokeStyle = color; g.lineWidth = width * s; g.lineCap = 'round'; g.lineJoin = 'round';
-    for (const road of COASTAL_ROAD_SAMPLES) {
-      g.beginPath(); road.points.forEach((p, i) => i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z))); g.stroke();
+  const tex = document.createElement('canvas'); tex.width = n; tex.height = n;
+  const tg = tex.getContext('2d')!, img = tg.createImageData(n, n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = -half + i * cell, z = -half + j * cell, k = (j * n + i) * 4;
+    let r: number, gg: number, b: number;
+    if (map.isWater(x, z)) {
+      const d = Math.min(1, map.waterDepthAt(x, z) / 14), lake = map.waterLevelAt(x, z) > SEA_LEVEL + 0.5;
+      r = lake ? 120 - d * 40 : 168 - d * 80; gg = lake ? 190 - d * 50 : 216 - d * 56; b = lake ? 228 - d * 30 : 240 - d * 28;
+    } else {
+      const col = SURF_COL[map.surfaceAt(x, z)] ?? SURF_COL[Surface.Grass];
+      const sh = 1 + (map.heightAt(x - cell, z - cell) - map.heightAt(x + cell, z + cell)) * 0.012;
+      const f = Math.max(0.72, Math.min(1.18, sh));
+      r = col[0] * f; gg = col[1] * f; b = col[2] * f;
     }
+    img.data[k] = r; img.data[k + 1] = gg; img.data[k + 2] = b; img.data[k + 3] = 255;
   }
-  g.strokeStyle = '#e9c96c'; g.lineWidth = 1.5 * s; g.setLineDash([3 * s, 3 * s]);
-  for (const road of COASTAL_ROAD_SAMPLES) { g.beginPath(); road.points.forEach((p, i) => i ? g.lineTo(X(p.x), Z(p.z)) : g.moveTo(X(p.x), Z(p.z))); g.stroke(); }
-  g.setLineDash([]); g.fillStyle = '#4c6455'; g.font = `bold ${10 * s}px Rajdhani, sans-serif`; g.textAlign = 'center';
-  g.fillText('COASTAL HEIGHTS', X(431), Z(-204));
-  // sahil yürüyüşü + iskele
-  g.fillStyle = '#c9a477'; g.fillRect(X(-346), Z(-330), 14 * s, 660 * s); g.fillRect(X(-486), Z(-103), 60 * s, 7 * s);
-  g.fillStyle = '#d9c892'; g.fillRect(X(-486), Z(-103), 60 * s, 7 * s);
+  tg.putImageData(img, 0, 0);
+  g.imageSmoothingEnabled = true;
+  g.drawImage(tex, X(-half - cell / 2), Z(-half - cell / 2), (n * cell) * s, (n * cell) * s);
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  const stroke = (col: string, w: number, filter: (cls: number, deck: number) => boolean) => {
+    g.strokeStyle = col; g.lineWidth = w * s;
+    for (const e of WM.roads.edges) {
+      g.beginPath();
+      let open = false;
+      for (let i = 0; i < e.xs.length; i++) {
+        if (!filter(e.cls, e.deck[i])) { open = false; continue; }
+        if (!open) { g.moveTo(X(e.xs[i]), Z(e.zs[i])); open = true; } else g.lineTo(X(e.xs[i]), Z(e.zs[i]));
+      }
+      g.stroke();
+    }
+  };
+  const W: Record<number, number> = { [RC.Highway]: 14, [RC.Arterial]: 11, [RC.Street]: 8 };
+  for (const cls of [RC.Street, RC.Arterial, RC.Highway]) {
+    stroke('#aaa99e', W[cls] + 3, (k) => k === cls);
+  }
+  for (const cls of [RC.Street, RC.Arterial, RC.Highway]) {
+    stroke(cls === RC.Highway ? '#f6c667' : '#ffffff', W[cls], (k) => k === cls);
+  }
+  stroke('#8d7a5a', 6, (_k, d) => d === DECK.Bridge);
+  stroke('#ffffff', 3.2, (_k, d) => d === DECK.Bridge);
+  g.fillStyle = '#4c6455'; g.font = `bold ${14 * s}px Rajdhani, sans-serif`; g.textAlign = 'center';
+  WM.roads.hubs.forEach((h, i) => g.fillText(hubNameOf(i).toUpperCase(), X(h.x), Z(h.z - h.radius * 0.7)));
 }
 export function toMini(gm: Game, x: number, z: number, cx: number, cy: number, zoom: number, th: number): [number, number] {
   const dx = (x - gm.targetPos.x) * gm.mapS * zoom, dz = (z - gm.targetPos.z) * gm.mapS * zoom;
@@ -243,7 +238,7 @@ export function drawMinimap(gm: Game) {
   g.beginPath(); g.rect(0, 0, W, H); g.clip();
   g.fillStyle = '#0a2a44'; g.fillRect(0, 0, W, H);
   g.translate(cx, cy); g.rotate(th); g.scale(zoom, zoom);
-  g.translate(-(gm.targetPos.x - (ISLAND.minX - 60)) * gm.mapS, -(gm.targetPos.z - ISLAND.minZ) * gm.mapS);
+  g.translate(-(gm.targetPos.x - (MIN - 60)) * gm.mapS, -(gm.targetPos.z - MIN) * gm.mapS);
   g.drawImage(gm.mapCanvas, 0, 0, gm.mapCanvas.width / gm.mapR, gm.mapCanvas.height / gm.mapR);
   g.restore();
   g.save();

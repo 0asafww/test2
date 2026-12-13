@@ -7,18 +7,13 @@ import { emitHud, OUTFITS } from './hudstate';
 import { SAVE_KEY, GFX_KEY } from './Game';
 import { TEX } from './glbmodels';
 
-export type QualityPreset = 'low' | 'medium' | 'high' | 'custom';
-export interface Gfx { preset: QualityPreset; auto: boolean; scale: number; shadows: number; bloom: boolean; msaa: number; dist: number; traffic: number; peds: number; tex: number }
-export const GFX_PRESETS: Record<'low' | 'medium' | 'high', Omit<Gfx, 'preset' | 'auto'>> = {
-  low: { scale: 0.62, shadows: 0, bloom: false, msaa: 0, dist: 520, traffic: 9, peds: 14, tex: 256 },
-  medium: { scale: 0.85, shadows: 1, bloom: true, msaa: 0, dist: 800, traffic: 18, peds: 28, tex: 512 },
-  high: { scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, tex: 1024 },
-};
+import { GFX_PRESETS, type Gfx } from './gfxpresets';
+export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
 
 export function loadGfx(g: Game) {
   try {
     const raw = localStorage.getItem(GFX_KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { g.gfx = { ...g.gfx, ...s }; if (!g.gfx.tex) g.gfx.tex = 512; g.baseScale = g.gfx.scale; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
+    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { delete s.auto; const base = s.preset in GFX_PRESETS ? GFX_PRESETS[s.preset as 'low' | 'medium' | 'high'] : GFX_PRESETS.high; g.gfx = { ...g.gfx, ...base, ...s }; if (!g.gfx.tex) g.gfx.tex = 512; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
     g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length);
   } catch { /* */ }
   // ilk açılış: donanım tahmini
@@ -32,19 +27,18 @@ export function loadGfx(g: Game) {
     if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu) || mem <= 4 || cores <= 2 || g.isTouch) preset = 'low';
     else if (weakGpu || mem <= 8 || cores <= 4) preset = 'medium';
   } catch { /* */ }
-  setPreset(g, preset, true);
+  setPreset(g, preset);
 }
-export function setPreset(g: Game, p: 'low' | 'medium' | 'high', keepAuto = false) {
+export function setPreset(g: Game, p: 'low' | 'medium' | 'high') {
   const pr = GFX_PRESETS[p];
-  g.gfx = { ...g.gfx, ...pr, preset: p, auto: keepAuto ? g.gfx.auto : g.gfx.auto };
-  g.baseScale = pr.scale; applyGfx(g); saveGfx(g);
-}
-export function setGfx(g: Game, part: Partial<Gfx>) {
-  g.gfx = { ...g.gfx, ...part, preset: part.auto !== undefined && Object.keys(part).length === 1 ? g.gfx.preset : 'custom' };
-  if (part.scale !== undefined) g.baseScale = part.scale;
+  g.gfx = { ...g.gfx, ...pr, preset: p };
   applyGfx(g); saveGfx(g); emitHud(g, true);
 }
-export function saveGfx(g: Game) { try { localStorage.setItem(GFX_KEY, JSON.stringify({ ...g.gfx, scale: g.baseScale })); } catch { /* */ } }
+export function setGfx(g: Game, part: Partial<Gfx>) {
+  g.gfx = { ...g.gfx, ...part, preset: 'custom' };
+  applyGfx(g); saveGfx(g); emitHud(g, true);
+}
+export function saveGfx(g: Game) { try { localStorage.setItem(GFX_KEY, JSON.stringify(g.gfx)); } catch { /* */ } }
 export function applyGfx(g: Game) {
   const gf = g.gfx, w = window.innerWidth, h = window.innerHeight;
   g.renderer.shadowMap.autoUpdate = false;
@@ -73,19 +67,20 @@ export function applyGfx(g: Game) {
   // TELEFON: uzak bina LOD'u 0.75×viewFar'da kesilir + sis de orada biter — uzak şehir
   // geometrisi tamamen çizilmez (ağaçlar/binalar/arabalar/toplam FPS yükü düşer).
   const lodK = g.isTouch ? 0.75 : 1.05;
-  { const far = Math.min(640, Math.max(300, gf.dist * 0.92)) * g.viewK; g.world.viewFar = far; g.world.viewNear = far * 0.45; g.world.lodFarK = lodK; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * lodK); }
+  { const far = Math.min(640, Math.max(300, gf.dist * 0.92)); g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * lodK); }
+  g.world.setDetail(gf.detail, gf.trees);
   // Doku kalitesi bütçesi: telefonda 512 ile SINIRLI (1024 = iOS'ta doku bozulması/bellek
   // baskısı). Yeni değer bir SONRAKİ açılışta uygulanır (dokular yüklemede küçültülür).
   TEX.max = Math.min(gf.tex, g.isTouch ? 512 : 1024);
   const cf = Math.max(gf.dist * 1.15, 700);
   if (g.camera.far !== cf) { g.camera.far = cf; g.camera.updateProjectionMatrix(); }
-  g.hud.gfx = { preset: gf.preset, auto: gf.auto, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom, tex: gf.tex };
+  g.hud.gfx = { preset: gf.preset, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom, tex: gf.tex };
 }
 export function perfTick(g: Game, dt: number) {
-  g.ftAcc += dt; g.ftN++; g.adaptT += dt;
-  if (g.adaptT >= 2) {
+  g.ftAcc += dt; g.ftN++; g.perfWinT += dt;
+  if (g.perfWinT >= 2) {
     const avg = (g.ftAcc / g.ftN) * 1000;
-    g.ftAcc = 0; g.ftN = 0; g.adaptT = 0;
+    g.ftAcc = 0; g.ftN = 0; g.perfWinT = 0;
     if (g.updN) {
       g.updWin.push(g.updAcc / g.updN);
       if (g.updWin.length > 60) g.updWin.shift();
@@ -102,6 +97,6 @@ export function perfTick(g: Game, dt: number) {
   if (g.perfOn && g.perfT > 0.4) {
     g.perfT = 0;
     const inf = g.renderer.info, mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
-    g.perfText = `${Math.round(1000 / Math.max(1, g.lastAvg || 16))} FPS · ${(g.lastAvg || 0).toFixed(1)} ms | çizim ${inf.render.calls} · üçgen ${(inf.render.triangles / 1000).toFixed(0)}k | geo ${inf.memory.geometries} · doku ${inf.memory.textures} | ${mem ? `JS ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB | ` : ''}NPC ${g.peds.length} · araç ${g.cars.length} | ölçek ${g.gfx.scale.toFixed(2)} ${g.gfx.preset}`;
+    g.perfText = `${Math.round(1000 / Math.max(1, g.lastAvg || 16))} FPS · ${(g.lastAvg || 0).toFixed(1)} ms | çizim ${g.rCalls} · üçgen ${(g.rTris / 1000).toFixed(0)}k | geo ${inf.memory.geometries} · doku ${inf.memory.textures} | ${mem ? `JS ${(mem.usedJSHeapSize / 1048576).toFixed(0)} MB | ` : ''}NPC ${g.peds.length} · araç ${g.cars.length} | ölçek ${g.gfx.scale.toFixed(2)} ${g.gfx.preset}`;
   }
 }

@@ -1,6 +1,6 @@
 // Şehir sakinleri: kimlik, ev, iş, sevdiği mekân ve saatlik program. Saf veri + saf fonksiyon
 // (render yok, test edilebilir). Telefon "nerede?" uygulaması ve NPC hedef seçimi buradan beslenir.
-import { blockC, roadC } from './physics';
+import { cityRoadside, WM } from './worldmap';
 
 export interface Neighbour {
   id: string;
@@ -16,14 +16,14 @@ export interface Neighbour {
 }
 
 export const NEIGHBOURS: Neighbour[] = [
-  { id: 'ayse', name: 'Ayşe', home: [blockC(2) + 10, blockC(6) - 8], work: [roadC(3) + 7, roadC(2) + 7], spot: { name: 'Café Luna', at: [blockC(5) - 12, blockC(3) + 9] }, shift: [9, 17] },
-  { id: 'mert', name: 'Mert', home: [blockC(6) - 6, blockC(1) + 9], work: [blockC(4) + 4, blockC(4) - 10], spot: { name: 'Neon Arcade', at: [blockC(4) + 6, blockC(4) + 6] }, shift: [12, 20] },
-  { id: 'lale', name: 'Lale', home: [blockC(1) + 8, blockC(2) + 6], work: [roadC(6) - 7, roadC(5) - 7], spot: { name: 'Moda Butik', at: [blockC(3) - 9, blockC(5) + 8] }, shift: [10, 18] },
-  { id: 'kerem', name: 'Kerem', home: [blockC(7) - 9, blockC(7) - 7], work: [roadC(2) + 7, roadC(1) + 7], spot: { name: 'Okyanus Bulvarı', at: [blockC(5), blockC(6)] }, shift: [8, 16] },
-  { id: 'deniz', name: 'Deniz', home: [roadC(4) + 7, blockC(0) + 7], work: [blockC(0) - 8, blockC(4) - 8], spot: { name: 'Gün Batımı Plajı', at: [-370, 20] }, shift: [11, 19] },
-  { id: 'ece', name: 'Ece', home: [blockC(3) - 8, blockC(3) + 8], work: [blockC(6) + 9, blockC(2) - 9], spot: { name: 'Liman', at: [blockC(0) + 6, blockC(6) - 6] }, shift: [7, 15] },
-  { id: 'burak', name: 'Burak', home: [blockC(5) + 7, blockC(0) - 7], work: [roadC(7) + 7, roadC(3) - 7], spot: { name: 'Spor Salonu', at: [blockC(2) + 9, blockC(2) - 9] }, shift: [14, 22] },
-  { id: 'selin', name: 'Selin', home: [blockC(0) + 9, blockC(1) + 9], work: [blockC(5) - 7, blockC(5) + 7], spot: { name: 'Palmiye Caddesi', at: [blockC(7), blockC(4)] }, shift: [21, 1], nightOwl: true },
+  { id: 'ayse', name: 'Ayşe', home: cityRoadside(1, 18, 1), work: cityRoadside(4, 12, -1), spot: { name: 'Café Luna', at: cityRoadside(7, 16, 1) }, shift: [9, 17] },
+  { id: 'mert', name: 'Mert', home: cityRoadside(9, 18, -1), work: cityRoadside(12, 12, 1), spot: { name: 'Neon Arcade', at: cityRoadside(15, 16, -1) }, shift: [12, 20] },
+  { id: 'lale', name: 'Lale', home: cityRoadside(3, 22, 1), work: cityRoadside(6, 12, -1), spot: { name: 'Moda Butik', at: WM.locs.clothes }, shift: [10, 18] },
+  { id: 'kerem', name: 'Kerem', home: WM.locs.start, work: cityRoadside(10, 12, 1), spot: { name: 'Okyanus Bulvarı', at: cityRoadside(13, 30, 1) }, shift: [8, 16] },
+  { id: 'deniz', name: 'Deniz', home: cityRoadside(5, 22, -1), work: cityRoadside(8, 14, 1), spot: { name: 'Gün Batımı Plajı', at: WM.locs.pier }, shift: [11, 19] },
+  { id: 'ece', name: 'Ece', home: cityRoadside(11, 20, 1), work: cityRoadside(14, 14, -1), spot: { name: 'Liman', at: WM.locs.dock }, shift: [7, 15] },
+  { id: 'burak', name: 'Burak', home: cityRoadside(2, 24, -1), work: cityRoadside(16, 12, 1), spot: { name: 'Spor Salonu', at: WM.locs.garage }, shift: [14, 22] },
+  { id: 'selin', name: 'Selin', home: cityRoadside(17, 20, -1), work: cityRoadside(19, 14, 1), spot: { name: 'Palmiye Caddesi', at: cityRoadside(21, 28, 1) }, shift: [21, 1], nightOwl: true },
 ];
 
 export interface Whereabouts { name: string; x: number; z: number; label: string }

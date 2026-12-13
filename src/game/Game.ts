@@ -5,18 +5,20 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { AudioEngine } from './audio';
+import { WM, inlandDistAt, cityRoadside, hubRoadside } from './worldmap';
+import { MAP_HALF } from './mapgen';
 import { World, LOC, type Prop, type Spot } from './world';
 import {
-  Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, lightState, shoreDist,
-  roadC, sideX, ISLAND, CITY_HALF, P, WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE, SHORE,
+  Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, shoreDist,
+  WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE,
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
 import { Particles, Tracers, softTexture } from './fx';
-import { stepCar, carVsCar, rayCar, circlesOf, nearestNode, pickNext } from './vehicles';
-import { stepPed, nearestSide, pickPedNext, civReact, hearGun } from './peds';
+import { stepCar, carVsCar, rayCar, circlesOf } from './vehicles';
+import { stepPed, pedPlace, civReact, hearGun } from './peds';
 import { buildActivity } from './activities';
 import { IncidentManager } from './incidents';
 import { CityEvents } from './events';
@@ -168,7 +170,7 @@ export class Game {
     this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · ${fmtMoney(-40)}`, 'money');
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', auto: false, scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, tex: 512 };
+  gfx: Gfx = { preset: 'high', scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -179,7 +181,7 @@ export class Game {
   packagesFound = new Set<number>();
   ownedOutfits = [true, false, false, false, false];
   outfit = 0;
-  perfOn = false; perfT = 0; perfText = ''; ftAcc = 0; ftN = 0; adaptT = 0; goodT = 0; slowN = 0;
+  perfOn = false; perfT = 0; perfText = ''; ftAcc = 0; ftN = 0; perfWinT = 0; rCalls = 0; rTris = 0;
   private lastBark = 0; private autoReloadT = 0;
   dialog: Dialog = { active: false, lines: [], i: 0, t: 0, blocking: true, blipT: 0 };
   hud: HudState;
@@ -281,7 +283,6 @@ export class Game {
   private shadowCullT = 0;
   /** NPC listesinin kopyası için kalıcı tampon: her karede yeni dizi → GC takılması. */
   private pedScratch: Ped[] = [];
-  private tlPrev = '';
   updAcc = 0; updN = 0; updWin: number[] = [];
   updP95 = 0;
   private gotShotgun = false;
@@ -296,7 +297,7 @@ export class Game {
   private headSpots: THREE.SpotLight[] = [];
   mapCanvas: HTMLCanvasElement;
   mapCtx: CanvasRenderingContext2D | null = null;
-  mapS = 0.6; mapR = 2;
+  mapS = 0.6; mapR = 0.6;
   pointerLocked = false;
   private disposed = false;
   private raycasterDir = new THREE.Vector3();
@@ -388,8 +389,8 @@ export class Game {
 
     // minimap harita
     this.mapCanvas = document.createElement('canvas');
-    this.mapCanvas.width = Math.ceil((ISLAND.maxX - ISLAND.minX + 120) * this.mapS * this.mapR);
-    this.mapCanvas.height = Math.ceil((ISLAND.maxZ - ISLAND.minZ) * this.mapS * this.mapR);
+    this.mapCanvas.width = Math.ceil((MAP_HALF * 2 + 120) * this.mapS * this.mapR);
+    this.mapCanvas.height = Math.ceil(MAP_HALF * 2 * this.mapS * this.mapR);
     this.buildMapCanvas(); this.loadDisc(); this.loadOpts(); this.audio.loadVol();
 
     this.missions = buildMissions(this);
@@ -592,7 +593,7 @@ export class Game {
     const c: Car = {
       id: this.nextId++, type, model, color, x, y: type === 'boat' ? WATER_Y - 0.12 : groundHeight(x, z), z, yaw, vx: 0, vz: 0, vy: 0, yawRate: 0,
       hp: spec.hp, maxHp: spec.hp, driver, mode, throttle: 0, steer: 0, brake: 0, hand: false, steerCur: 0, pitch: 0, roll: 0, rollV: 0, lastVF: 0,
-      nodeA: 0, nodeB: 0, prevA: 0, prevB: 0, burn: 0, dead: false, exploded: false, halfLen: spec.len / 2, halfW: spec.wid / 2, keep,
+      nodeA: 0, prevA: 0, edge: 0, edgeDir: 1, pi: 0, burn: 0, dead: false, exploded: false, halfLen: spec.len / 2, halfW: spec.wid / 2, keep,
       stuck: 0, reverse: 0, revSteer: 1, police: type === 'police', mass: spec.mass, accel: spec.accel * rand(0.9, 1.05), maxSpeed: spec.maxSpeed * rand(0.92, 1.05),
       smokeT: 0, copsSpawned: false, shootCd: 1, thinkT: 0, skid: 0, clear: false, blocked: 0, lastHit: 0,
       fuel: keep ? 1 : rand(0.35, 1),
@@ -675,7 +676,7 @@ export class Game {
     const startState: Ped['state'] = kind === 'civ' || ambientCop ? 'walk' : kind === 'cop' ? 'attack' : kind === 'swimmer' ? 'swim' : kind === 'sunbather' ? 'lie' : kind === 'hostage' ? 'cower' : 'idle';
     const p: Ped = {
       id: this.nextId++, kind, model, x, y: groundHeight(x, z), z, yaw: o.yaw ?? Math.random() * 6.28, vx: 0, vz: 0, vy: 0, hp: maxHp, maxHp,
-      state: startState, tu: 0, tv: 0, pu: 0, pv: 0, fear: 0, thx: 0, thz: 0,
+      state: startState, edge: 0, edgeDir: 1, pi: 0, prevA: 0, nodeA: 0, side: 1, fear: 0, thx: 0, thz: 0,
       shootCd: rand(0.5, 1.5), keep: !!o.keep, phase: Math.random() * 10, deadT: 0, hostile: kind === 'gang' || kind === 'boss' || (kind === 'cop' && !ambientCop), speedMul: rand(0.8, 1.25),
       weapon: o.weapon ?? 1, dmg: kind === 'cop' ? 6 : kind === 'boss' ? 9 : 7, strafe: Math.random() < 0.5 ? -1 : 1, strafeT: 1, fallT: 0, losT: 0, los: false, tough: false, dropped: false, aimPitch: 0,
       homeX: x, homeZ: z, lkx: x, lkz: z, reactT: 0, stateT: rand(0, 3), role: kind === 'boss' ? 1 : Math.floor(Math.random() * 3),
@@ -684,7 +685,7 @@ export class Game {
       callT: 0, witness: false, name: o.name, warned: false, waveId: 0,
       wpx: x, wpz: z, wpT: 0, riding: false, follow: false, decided: false, barkT: 0, dodgeT: Math.random(),
     };
-    if (kind === 'civ' || ambientCop) { p.tu = nearestSide(x); p.tv = nearestSide(z); p.pu = p.tu; p.pv = p.tv; pickPedNext(p); }
+    if (kind === 'civ' || ambientCop) pedPlace(p);
     this.peds.push(p);
     return p;
   }
@@ -734,9 +735,9 @@ export class Game {
     this.spots = [
       ...this.world.spots,
       { id: 'save', x: LOC.motelSave[0], z: LOC.motelSave[1], r: 3, label: 'Motel Palmiye · Kaydet & Dinlen', color: '#38e8ff', icon: '⌂' },
-      { id: 'courier', x: 10, z: -50, r: 2.8, label: 'Kurye İşi', color: '#ffd23f', icon: '▣' },
-      { id: 'race', x: -10, z: 110, r: 2.8, label: 'Sokak Yarışı', color: '#ff3fa4', icon: '⚑' },
-      { id: 'vigilante', x: -170, z: -10, r: 2.8, label: 'Mahalle Temizliği', color: '#ff5050', icon: '✖' },
+      { id: 'courier', x: cityRoadside(3, 26, 1)[0], z: cityRoadside(3, 26, 1)[1], r: 2.8, label: 'Kurye İşi', color: '#ffd23f', icon: '▣' },
+      { id: 'race', x: cityRoadside(6, 28, -1)[0], z: cityRoadside(6, 28, -1)[1], r: 2.8, label: 'Sokak Yarışı', color: '#ff3fa4', icon: '⚑' },
+      { id: 'vigilante', x: cityRoadside(12, 28, 1)[0], z: cityRoadside(12, 28, 1)[1], r: 2.8, label: 'Mahalle Temizliği', color: '#ff5050', icon: '✖' },
       ...this.gasStations.map((s, i) => ({ id: 'fuel', x: s.spotX, z: s.spotZ, r: 3.6, label: i ? 'Yakıt doldur ($30)' : 'Yakıt doldur ($30)', color: '#5ef2a5', icon: '⛽' })),
     ];
     this.interior = new Interior(this); this.cafe = new Cafe(this); this.venues = new Venues(this);
@@ -756,19 +757,17 @@ export class Game {
     for (let i = 0; i < Math.min(24, this.gfx.peds); i++) this.spawnAmbientPed(30, 200);
     for (let i = 0; i < 2; i++) this.spawnAmbientCop(60, 200);
     // park halinde motosikletler (binilebilir)
-    const bikeSpots: [number, number][] = [[LOC.safe[0] + 12, LOC.safe[1] + 6], [-42, 64], [roadC(6) + 6, roadC(2) + 12], [roadC(2) - 7, roadC(6) - 10]];
+    const bikeSpots: [number, number][] = [[LOC.safe[0] + 12, LOC.safe[1] + 6]];
     for (const [bx, bz] of bikeSpots) { const c = this.spawnCar('moto', pick([0xc0392b, 0x1f2937, 0x0e7490, 0xd4a017]), bx, bz, rand(0, 6.28), 'none', 'idle', true); c.hand = true; c.brake = 0.6; }
     this.romance = new Romance(this); this.romance.init();
-    const hp: [number, number][] = [[-10, 10], [150, 10], [-250, -150], [250, 250], [-90, 150], [90, -230], [250, -90]];
+    const hp: [number, number][] = [cityRoadside(2, 30, 1), cityRoadside(9, 30, -1), cityRoadside(15, 30, 1), hubRoadside(1, 20, 1), hubRoadside(2, 20, -1), hubRoadside(3, 20, 1), hubRoadside(4, 20, -1)];
     hp.forEach(([x, z], i) => this.spawnPickup(i % 3 === 0 ? 'armor' : 'health', x, z, 0, true));
-    [[-30, 40, 3], [-362, 140, 4], [30, 250, 2]].forEach(([x, z, w]) => this.spawnPickup('weapon', x, z, w === 3 ? 24 : w === 4 ? 5 : 90, true, w));
-    [[-100, -250], [180, 90], [-300, 90], [120, 300]].forEach(([x, z]) => this.spawnPickup('ammo', x, z, 0, true));
+    [[...cityRoadside(5, 34, 1), 3], [...hubRoadside(5, 24, 1), 4], [...hubRoadside(6, 24, -1), 2]].forEach(([x, z, w]) => this.spawnPickup('weapon', x, z, w === 3 ? 24 : w === 4 ? 5 : 90, true, w));
+    [cityRoadside(11, 34, -1), cityRoadside(18, 34, 1), hubRoadside(1, 30, -1), hubRoadside(2, 30, 1)].forEach(([x, z]) => this.spawnPickup('ammo', x, z, 0, true));
     // gizli paketler (24 adet)
     const rnd = mulberry32(4242);
     this.pkgPos = [];
-    for (let i = 0; i < 16; i++) this.pkgPos.push([sideX(Math.floor(rnd() * 18)), sideX(Math.floor(rnd() * 18))]);
-    for (let i = 0; i < 5; i++) this.pkgPos.push([-380 + rnd() * 30, -240 + rnd() * 480]);
-    for (let i = 0; i < 3; i++) this.pkgPos.push([-474 + rnd() * 40, -100]);
+    for (let i = 0; i < 16; i++) { const e = WM.roads.edges[Math.floor(rnd() * WM.roads.edges.length)]; const k = Math.floor(rnd() * e.xs.length); this.pkgPos.push([e.xs[k] + 5, e.zs[k] + 5]); }
     this.pkgPos.forEach(([x, z], i) => { if (!this.packagesFound.has(i)) this.spawnPickup('package', x, z, i, true); });
     // hizmet binaları çevresi
     const hs = this.spotById('hospital'), ps = this.spotById('police');
@@ -785,8 +784,8 @@ export class Game {
       this.spawnPed('doc', fs.x + 4.8, fs.z - 1.5, { keep: true, yaw: 0, name: 'İtfaiyeci' });
     }
     // iskele tekneleri
-    this.spawnCar('boat', 0xf4f6fa, -455, -89, -Math.PI / 2, 'none', 'idle', true);
-    this.spawnCar('boat', 0xd22030, -455, -111, -Math.PI / 2, 'none', 'idle', true);
+    this.spawnCar('boat', 0xf4f6fa, LOC.boats[1][0], LOC.boats[1][1], LOC.boatYaw, 'none', 'idle', true);
+    this.spawnCar('boat', 0xd22030, LOC.boats[2][0], LOC.boats[2][1], LOC.boatYaw, 'none', 'idle', true);
     // motosikletler: merkez yol ve sahil kenarında park halinde
     this.spawnCar('moto', 0xff3fa4, 7.5, 24, Math.PI / 2, 'none', 'idle', true);
     this.spawnCar('moto', 0x38e8ff, 7.5, 34, Math.PI / 2, 'none', 'idle', true);
@@ -799,31 +798,36 @@ export class Game {
   }
   pkgPos: [number, number][] = [];
   private splashT = 0;
-  spawnAmbientCop(minD = 70, maxD = 180) {
-    for (let i = 0; i < 20; i++) {
-      const u = Math.floor(Math.random() * 18), v = Math.floor(Math.random() * 18);
-      const x = sideX(u), z = sideX(v), d = Math.hypot(x - this.pl.x, z - this.pl.z);
-      if (d < minD || d > maxD) continue;
-      return this.spawnPed('cop', x, z, { ambient: true });
+  private sidewalkSpot(minD: number, maxD: number) {
+    for (let t = 0; t < 6; t++) {
+      const r = ROADS.randomSpot(this.pl.x, this.pl.z, minD, maxD, 30, false);
+      if (!r) return null;
+      const q = ROADS.spotOff(r.edge, r.i, r.dir, ROADS.sidewalkOffset(r.edge, Math.random() < 0.5 ? 1 : -1));
+      const x = q.x, z = q.z;
+      if (waterDepth(x, z) > 0 || !inBounds(x, z)) continue;
+      return { x, z, node: r.dir > 0 ? WM.roads.edges[r.edge].b : WM.roads.edges[r.edge].a };
     }
     return null;
   }
+  private nodeNear(x: number, z: number, r: number) {
+    for (let t = 0; t < 20; t++) {
+      const n = ROADS.nodes[Math.floor(Math.random() * ROADS.nodes.length)];
+      if (Math.hypot(n.x - x, n.z - z) < r) return n.id;
+    }
+    return ROADS.nearest(x, z);
+  }
+  spawnAmbientCop(minD = 70, maxD = 180) {
+    const s = this.sidewalkSpot(minD, maxD);
+    return s ? this.spawnPed('cop', s.x, s.z, { ambient: true }) : null;
+  }
 
   private roadPoint(minD: number, maxD: number) {
-    const px = this.pl.x, pz = this.pl.z;
-    for (let tries = 0; tries < 14; tries++) {
-      const horiz = Math.random() < 0.5, k = Math.floor(Math.random() * 9), a = Math.floor(Math.random() * 8);
-      const fwd = Math.random() < 0.5;
-      let a0 = horiz ? a : k, b0 = horiz ? k : a, a1 = horiz ? a + 1 : k, b1 = horiz ? k : a + 1;
-      if (!fwd) { [a0, a1] = [a1, a0]; [b0, b1] = [b1, b0]; }
-      const t = rand(0.15, 0.85);
-      const x0 = roadC(a0), z0 = roadC(b0), x1 = roadC(a1), z1 = roadC(b1);
-      const dx = Math.sign(x1 - x0), dz = Math.sign(z1 - z0);
-      const x = x0 + (x1 - x0) * t + -dz * 4, z = z0 + (z1 - z0) * t + dx * 4;
-      const d = Math.hypot(x - px, z - pz);
-      if (d < minD || d > maxD) continue;
-      if (this.cars.some((c) => Math.hypot(c.x - x, c.z - z) < 9)) continue;
-      return { x, z, yaw: Math.atan2(dx, dz), a0, b0, a1, b1, dx, dz };
+    for (let t = 0; t < 8; t++) {
+      const r = ROADS.randomSpot(this.pl.x, this.pl.z, minD, maxD);
+      if (!r) return null;
+      if (waterDepth(r.x, r.z) > 0) continue;
+      if (this.cars.some((c) => Math.hypot(c.x - r.x, c.z - r.z) < 9)) continue;
+      return r;
     }
     return null;
   }
@@ -833,28 +837,18 @@ export class Game {
     const roll = Math.random();
     const type: CarType = roll < 0.4 ? 'sedan' : roll < 0.6 ? 'suv' : roll < 0.72 ? 'taxi' : roll < 0.8 ? 'van' : roll < 0.9 ? 'sport' : 'police';
     const color = type === 'taxi' ? 0xf0b020 : type === 'police' ? 0x15151a : pick(CAR_COLORS);
-    if (Math.random() < 0.2 && type !== 'police') { // park halindeki araç (sağ şeritin dışında)
-      const c = this.spawnCar(type, color, r.x - r.dz * 2.7, r.z + r.dx * 2.7, r.yaw, 'none', 'idle');
-      return c;
-    }
+    if (Math.random() < 0.2 && type !== 'police') return this.spawnCar(type, color, r.x, r.z, r.yaw, 'none', 'idle');
     const c = this.spawnCar(type, color, r.x, r.z, r.yaw, 'ai', 'traffic');
-    c.prevA = r.a0; c.prevB = r.b0; c.nodeA = r.a1; c.nodeB = r.b1;
-    const sp = rand(3.5, 6.5); c.vx = Math.sin(r.yaw) * sp; c.vz = Math.cos(r.yaw) * sp;
+    ROADS.adopt(c, r);
+    const sp = rand(5, 10); c.vx = Math.sin(r.yaw) * sp; c.vz = Math.cos(r.yaw) * sp;
     return c;
   }
   spawnAmbientPed(minD = 55, maxD = 150) {
-    for (let i = 0; i < 20; i++) {
-      const u = Math.floor(Math.random() * 18), v = Math.floor(Math.random() * 18);
-      const x = sideX(u), z = sideX(v), d = Math.hypot(x - this.pl.x, z - this.pl.z);
-      if (d < minD || d > maxD) continue;
-      const p = this.spawnPed('civ', x, z);
-      if (p) {
-        const r = () => Math.floor(Math.random() * 18);
-        p.sched = { homeU: r(), homeV: r(), workU: r(), workV: r(), lunch: Math.random() < 0.55, night: Math.random() < 0.3 };
-      }
-      return p;
-    }
-    return null;
+    const s = this.sidewalkSpot(minD, maxD);
+    if (!s) return null;
+    const p = this.spawnPed('civ', s.x, s.z);
+    if (p) p.sched = { home: this.nodeNear(s.x, s.z, 450), work: this.nodeNear(s.x, s.z, 450), lunch: Math.random() < 0.55, night: Math.random() < 0.3 };
+    return p;
   }
 
   // ---------------------------------------------------------------- ana döngü
@@ -913,6 +907,7 @@ export class Game {
     } catch (e) {
       if (this.composerOk) { this.composerOk = false; this.renderer.render(this.scene, this.camera); } else throw e;
     }
+    this.rCalls = this.renderer.info.render.calls; this.rTris = this.renderer.info.render.triangles;
     if (probeOn) { const tEnd = performance.now(); probe.record(dt, tRender0 - tFrame0, tEnd - tRender0, this.renderer, doShadow); }
     this.hudT += dt;
     if (this.hudT > 0.12) { this.hudT = 0; this.emitHud(); }
@@ -945,17 +940,6 @@ export class Game {
     this.toasts = this.toasts.filter((t) => t.t > 0);
     if (this.banner) { this.banner.t -= dt; if (this.banner.t <= 0) this.banner = null; }
     this.world.signalT = this.time;
-    // trafik ışığı değişimi: yakındaki kavşakta röle tıkırtısı (konumlu ses)
-    {
-      const lt = lightState('z', this.time) + lightState('x', this.time);
-      if (lt !== this.tlPrev) {
-        this.tlPrev = lt;
-        const px = this.pl.x, pz = this.pl.z;
-        const nx = Math.round(px / P) * P, nz = Math.round(pz / P) * P;
-        const ax = nx + 11 * (px >= nx ? 1 : -1), az = nz + 11 * (pz >= nz ? 1 : -1);
-        if (Math.hypot(ax - px, az - pz) < 42) this.audio.relay({ x: ax, y: 6.7, z: az });
-      }
-    }
     this.incidents.update(dt);
     this.pursuit.update(dt);
     this.cityEvents.update(dt);
@@ -1554,10 +1538,8 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- grafik ayarları
-  baseScale = 1;
-  viewK = 1;
   private loadGfx() { gfxLoadGfx(this); }
-  setPreset(p: 'low' | 'medium' | 'high', keepAuto = false) { gfxSetPreset(this, p, keepAuto); }
+  setPreset(p: 'low' | 'medium' | 'high') { gfxSetPreset(this, p); }
   setGfx(part: Partial<Gfx>) { gfxSetGfx(this, part); }
   private applyGfx() { gfxApplyGfx(this); }
   lastPr = -1; lastW = -1; lastH = -1;
@@ -2122,7 +2104,7 @@ export class Game {
         const r = this.roadPoint(170, 260);
         if (r) {
           const c = this.spawnCar('police', 0x15151a, r.x, r.z, r.yaw, 'cop', 'chase');
-          c.prevA = r.a0; c.prevB = r.b0; c.nodeA = r.a1; c.nodeB = r.b1; c.accel *= 1.1;
+          ROADS.adopt(c, r); c.accel *= 1.1;
           c.vx = Math.sin(r.yaw) * 12; c.vz = Math.cos(r.yaw) * 12;
         }
       }
@@ -2169,10 +2151,10 @@ export class Game {
         if (this.stars <= 0) { this.stars = 0; this.toast('Polisten kurtuldun!'); }
       }
     } else if (this.stars === 0 && !this.policeResetDone) {
-      for (const c of cops) { c.driver = 'ai'; c.mode = 'traffic'; const na = nearestNode(c.x), nb = nearestNode(c.z); c.prevA = na; c.prevB = nb; c.nodeA = na; c.nodeB = nb; pickNext(c); }
+      for (const c of cops) { c.driver = 'ai'; c.mode = 'traffic'; ROADS.place(c); }
       for (const p of this.peds) {
         if (p.kind === 'cop' && p.state !== 'dead' && p.hostile) {
-          p.hostile = false; p.state = 'walk'; p.tu = nearestSide(p.x); p.tv = nearestSide(p.z); p.pu = p.tu; p.pv = p.tv; pickPedNext(p);
+          p.hostile = false; p.state = 'walk'; pedPlace(p);
         }
       }
       this.policeResetDone = true;
@@ -2737,7 +2719,7 @@ export class Game {
     // deniz sesi yalnız kıyıya yakınken duyulsun: içerde (ada içinde) en yakın kıyı kenarına
     // uzaklık, dışarda ise shoreDist kullanılır. Böylece şehir merkezinde deniz sesi çalmaz.
     let coastD = shoreDist(px, pz);
-    if (coastD === 0) coastD = Math.max(0, Math.min(px - SHORE.minX, SHORE.maxX - px, pz - SHORE.minZ, SHORE.maxZ - pz));
+    if (coastD === 0) coastD = inlandDistAt(px, pz);
     const water = clamp(1 - coastD / 95, 0, 1);
     let nCars = 0, nPeds = 0;
     for (const o of this.cars) if (Math.abs(o.x - cam.position.x) < 60 && Math.abs(o.z - cam.position.z) < 60) nCars++;
@@ -2760,4 +2742,3 @@ export class Game {
   // sahneye eklenen işaret ışınlarını güncelle (her kare)
   private updateBeams() { mmUpdateBeams(this); }
 }
-void CITY_HALF; void roadC;

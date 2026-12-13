@@ -1,4 +1,5 @@
 // Dükkân/ev iç mekanları: Silah dükkânı, Butik, Oyuncunun evi. Mobilya: Kenney Furniture Kit (CC0, GLB). Silah/giysi sergisi prosedürel (kutu geometri).
+import { WM } from './worldmap';
 import * as THREE from 'three';
 import type { Game } from './Game';
 import { VENUES, type VenueId } from './physics';
@@ -126,7 +127,7 @@ export class Venues {
     const g = this.g, V = VENUES[id];
     // Dışarı çıkış noktası: şehirdeki mekân giriş kapısı (su/derin araziye ışınlanmayı önler).
     // Yeni oyunda çıkış noktası şehir merkezine (deniz/derin arazi değil).
-    this.ret = { x: 0, z: 0 };
+    this.ret = { x: WM.locs.start[0], z: WM.locs.start[1] };
     g.teleportPlayer(V.x - 2.0, V.z + V.hz - 4.2, Math.PI);
     this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
     for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
