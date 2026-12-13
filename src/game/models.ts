@@ -108,15 +108,33 @@ function makeBoat(color: number): CarModel {
   group.add(body);
   const bodyMat = new THREE.MeshPhysicalMaterial({ color, metalness: 0.3, roughness: 0.25, clearcoat: 1 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.3 });
-  const hull = new THREE.Mesh(extrude([[-3.2, 0.0], [2.2, 0.0], [2.9, 0.7], [3.2, 1.05], [-3.2, 0.95]], spec.wid - 0.2), bodyMat); hull.castShadow = true; body.add(hull);
+  const dark = new THREE.MeshStandardMaterial({ color: 0x181a20, roughness: 0.7 });
+  const chrome = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.95, roughness: 0.2 });
+  // V-kaburga: her iki yana eğik dilimlerle düz kutu değil, su kesen gövde
+  const hull = new THREE.Mesh(extrude([[-3.2, 0.0], [1.4, 0.0], [2.4, 0.42], [3.0, 0.92], [3.2, 1.05], [-3.2, 0.95]], spec.wid - 0.24), bodyMat); hull.castShadow = true; body.add(hull);
+  const keel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 6.2), white); keel.position.set(0, 0.02, 0.1); body.add(keel);
   const bow = new THREE.Mesh(new THREE.ConeGeometry(1.75, 3.4, 4).rotateX(Math.PI / 2).rotateY(Math.PI / 4), bodyMat);
   bow.position.set(0, 0.5, 4.2); bow.scale.set(0.64, 0.5, 1); body.add(bow);
   const stripe = new THREE.Mesh(new THREE.BoxGeometry(spec.wid - 0.1, 0.1, 5.8), white); stripe.position.set(0, 0.98, -0.2); body.add(stripe);
+  // su hattı şeridi + güverte
+  const rub = new THREE.Mesh(new THREE.BoxGeometry(spec.wid + 0.04, 0.09, 6.6), dark); rub.position.set(0, 0.55, 0.1); body.add(rub);
   const deck = new THREE.Mesh(new THREE.BoxGeometry(spec.wid - 0.3, 0.12, 6.2), new THREE.MeshStandardMaterial({ color: 0xb59a6a, roughness: 0.8 })); deck.position.set(0, 1.0, -0.2); body.add(deck);
+  // güverte korkuluğu (ince borular)
+  const railG = new THREE.CylinderGeometry(0.022, 0.022, 0.42, 5);
+  for (const sx of [-1, 1]) {
+    for (let z = -3.4; z <= 2.6; z += 1.5) { const p = new THREE.Mesh(railG, chrome); p.position.set(sx * (spec.wid / 2 - 0.22), 1.2, z); body.add(p); }
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 6.4), chrome); bar.position.set(sx * (spec.wid / 2 - 0.22), 1.4, -0.4); body.add(bar);
+  }
   const ws = new THREE.Mesh(new THREE.BoxGeometry(spec.wid - 0.5, 0.75, 0.08), glassMat); ws.position.set(0, 1.5, 0.9); ws.rotation.x = -0.45; body.add(ws);
+  const wsF = new THREE.Mesh(new THREE.BoxGeometry(spec.wid - 0.46, 0.05, 0.06), chrome); wsF.position.set(0, 1.88, 0.72); wsF.rotation.x = -0.45; body.add(wsF);
   const console_ = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.7, 0.8), white); console_.position.set(0, 1.4, 0.4); body.add(console_);
-  for (const sx of [-0.55, 0.55]) { const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.5, 0.7), blackMat); seat.position.set(sx, 1.35, -0.9); body.add(seat); }
-  const eng = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.9, 0.8), blackMat); eng.position.set(0, 1.0, -3.55); body.add(eng);
+  const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.028, 6, 14).rotateY(Math.PI / 2), dark); wheel.position.set(0, 1.72, 0.42); body.add(wheel);
+  for (const sx of [-0.55, 0.55]) { const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.5, 0.7), dark); seat.position.set(sx, 1.35, -0.9); body.add(seat); }
+  // dıştan takma motor: kaportalı blok + şaft + pervane
+  const eng = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.5, 0.5), dark); eng.position.set(0, 1.0, -3.45); body.add(eng);
+  const engTop = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.16, 0.34), white); engTop.position.set(0, 1.3, -3.45); body.add(engTop);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 8).rotateX(0.5), chrome); shaft.position.set(0, 0.62, -3.85); body.add(shaft);
+  const prop = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.08), chrome); prop.position.set(0, 0.42, -4.02); body.add(prop);
   const head = new THREE.MeshBasicMaterial({ color: 0x222222 }), tail = new THREE.MeshBasicMaterial({ color: 0x330000 });
   const bl = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), head); bl.position.set(0, 1.5, 0.5); body.add(bl);
   return { group, body, spins: [], steers: [], head, tail, bodyMat, beams: [], spec };
@@ -126,38 +144,55 @@ let qCarFactory: ((t: CarType, c: number) => CarModel | null) | null = null;
 export function setQCarFactory(f: (t: CarType, c: number) => CarModel | null) { qCarFactory = f; }
 export function setFerrariFactory(_f: (c: number) => CarModel | null) { /* eski API */ }
 
-/** Motosiklet: şasi, tank, sele, çatal, gidon, egzoz, ön/arka teker (ön teker yön verir).
- *  TEMPORARY: pakette motosiklet GLB'si yok; prosedürel. Lisanslı model bulununca değiştirilecek. */
-function makeMoto(color: number): CarModel {
+/** Motosiklet varyantları (prosedürel; GLB motosikletin yanına 2 model daha):
+ *  1 = naked/sport (temel), 2 = cruiser (uzun dingil, alçak sele, geniş arka lastik, çanta),
+ *  3 = enduro/adventure (yüksek ön çamurluk, gözlük camı, yüksek sele).
+ *  Şasi, tank, sele, çatal, gidon, egzoz, ön/arka teker (ön teker yön verir). */
+function makeMoto(color: number, variant = 1): CarModel {
   const spec = CAR_SPECS.moto;
   const group = new THREE.Group(), body = new THREE.Group();
   group.add(body);
   const bodyMat = new THREE.MeshPhysicalMaterial({ color, metalness: 0.7, roughness: 0.26, clearcoat: 1, clearcoatRoughness: 0.08 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, metalness: 0.95, roughness: 0.22 });
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, 1.42), bodyMat); frame.position.set(0, 0.64, 0); frame.castShadow = true; body.add(frame);
-  const tank = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.28, 0.58), bodyMat); tank.position.set(0, 0.84, 0.14); tank.castShadow = true; body.add(tank);
-  const engine = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.34, 0.46), blackMat); engine.position.set(0, 0.52, -0.06); engine.castShadow = true; body.add(engine);
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.11, 0.62), blackMat); seat.position.set(0, 0.9, -0.44); body.add(seat);
-  const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.86, 8), chrome); fork.position.set(0, 0.62, 0.66); fork.rotation.x = 0.34; body.add(fork);
-  const bars = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.045, 0.045), chrome); bars.position.set(0, 0.99, 0.46); body.add(bars);
+  const dark = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.7 });
+  const long = variant === 2, enduro = variant === 3;
+  const frameZ = long ? 1.6 : 1.42;
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.2, frameZ), bodyMat); frame.position.set(0, 0.64, 0); frame.castShadow = true; body.add(frame);
+  const tank = new THREE.Mesh(new THREE.BoxGeometry(0.38, enduro ? 0.32 : 0.28, long ? 0.5 : 0.58), bodyMat); tank.position.set(0, enduro ? 0.9 : 0.84, 0.14); tank.castShadow = true; body.add(tank);
+  const engine = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.34, 0.46), dark); engine.position.set(0, 0.52, -0.06); engine.castShadow = true; body.add(engine);
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.32, enduro ? 0.12 : 0.11, long ? 0.74 : 0.62), dark); seat.position.set(0, enduro ? 0.98 : long ? 0.82 : 0.9, long ? -0.52 : -0.44); body.add(seat);
+  const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, enduro ? 1.0 : 0.86, 8), chrome); fork.position.set(0, 0.62, long ? 0.78 : 0.66); fork.rotation.x = enduro ? 0.42 : 0.34; body.add(fork);
+  const bars = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.045, 0.045), chrome); bars.position.set(0, enduro ? 1.1 : 0.99, long ? 0.36 : 0.46); body.add(bars);
   for (const sx of [-1, 1]) {
     const ex = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.92, 8).rotateX(Math.PI / 2), chrome);
     ex.position.set(sx * 0.19, 0.44, -0.58); body.add(ex);
   }
+  if (long) {
+    // cruiser detayları: ön çamurluk, deri yan çantalar, geniş arka teker
+    const fender = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.5), bodyMat); fender.position.set(0, 0.72, 0.66); fender.rotation.x = 0.3; body.add(fender);
+    for (const sx of [-1, 1]) { const bag = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.26, 0.42), dark); bag.position.set(sx * 0.26, 0.62, -0.5); body.add(bag); }
+  }
+  if (enduro) {
+    // enduro detayları: yüksek ön çamurluk, küçük rüzgar camı, arka çamurluk
+    const fender = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.62), bodyMat); fender.position.set(0, 0.92, 0.62); fender.rotation.x = 0.16; body.add(fender);
+    const rfender = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.4), bodyMat); rfender.position.set(0, 0.74, -0.66); rfender.rotation.x = -0.5; body.add(rfender);
+    const screen = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.03), new THREE.MeshPhysicalMaterial({ color: 0x0a1118, metalness: 0.9, roughness: 0.08, clearcoat: 1 })); screen.position.set(0, 1.18, 0.32); screen.rotation.x = -0.28; body.add(screen);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.02), bodyMat); plate.position.set(0, 1.06, -0.72); body.add(plate);
+  }
   const head = new THREE.MeshBasicMaterial({ color: 0x222222 }), tail = new THREE.MeshBasicMaterial({ color: 0x330000 });
-  const hl = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.15, 0.08), head); hl.position.set(0, 0.86, 0.7); body.add(hl);
+  const hl = new THREE.Mesh(long ? new THREE.CylinderGeometry(0.11, 0.13, 0.1, 12).rotateX(Math.PI / 2) : new THREE.BoxGeometry(0.2, 0.15, 0.08), head); hl.position.set(0, 0.86, 0.7); body.add(hl);
   const tl = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.06), tail); tl.position.set(0, 0.74, -0.76); body.add(tl);
   const beams: THREE.Mesh[] = [];
   const beam = new THREE.Mesh(beamGeo, beamMat); beam.position.set(0, 0.86, 0.72); beam.rotation.x = 0.07; beam.visible = false; body.add(beam);
   beams.push(beam);
   addHeadlightFX(body, [0], 0.86, 0.72, beams);
   const spins: THREE.Object3D[] = [], steers: THREE.Object3D[] = [];
-  const R = spec.wheelR, ww = 0.15;
-  for (const [z, front] of [[spec.len * 0.36, true], [-spec.len * 0.36, false]] as [number, boolean][]) {
+  const R = spec.wheelR, ww = long ? 0.2 : enduro ? 0.13 : 0.15;
+  for (const [z, front] of [[(long ? frameZ * 0.38 : spec.len * 0.36), true], [-(long ? frameZ * 0.38 : spec.len * 0.36), false]] as [number, boolean][]) {
     const steer = new THREE.Group(); steer.position.set(0, R, z);
     const spin = new THREE.Group();
-    const tire = new THREE.Mesh(wheelGeo, tireMat); tire.scale.set(ww, R, R); tire.castShadow = true;
-    const rim = new THREE.Mesh(wheelGeo, rimMat); rim.scale.set(ww + 0.02, R * 0.6, R * 0.6);
+    const tire = new THREE.Mesh(wheelGeo, tireMat); tire.scale.set(front ? ww * 0.85 : ww, R, R); tire.castShadow = true;
+    const rim = new THREE.Mesh(wheelGeo, rimMat); rim.scale.set((front ? ww * 0.85 : ww) + 0.02, R * 0.6, R * 0.6);
     spin.add(tire, rim); steer.add(spin); group.add(steer);
     spins.push(spin); if (front) steers.push(steer);
   }
@@ -166,7 +201,12 @@ function makeMoto(color: number): CarModel {
 
 export function makeCar(type: CarType, color: number): CarModel {
   if (type === 'boat') return makeBoat(color);
-  if (type === 'moto') { if (qCarFactory) { const f = qCarFactory('moto', color); if (f) return f; } return makeMoto(color); }
+  if (type === 'moto') {
+    // GLB motosiklet + 2 prosedürel varyant: çeşitlilik (cruiser / enduro) üç model toplam.
+    const roll = Math.random();
+    if (roll < 0.4 && qCarFactory) { const f = qCarFactory('moto', color); if (f) return f; }
+    return makeMoto(color, roll < 0.72 ? 2 : 3);
+  }
   if (qCarFactory) { const f = qCarFactory(type, color); if (f) return f; }
   const spec = CAR_SPECS[type];
   const group = new THREE.Group();
@@ -300,6 +340,9 @@ const olive = new THREE.MeshStandardMaterial({ color: 0x4a5a38, roughness: 0.6, 
 export interface HumanModel {
   group: THREE.Group; rig: THREE.Group;
   legL: THREE.Group; legR: THREE.Group; armL: THREE.Group; armR: THREE.Group;
+  /** Eklem grupları: yalnız PROSEDÜREL modelde dolu (GLB iskelet animasyonu kendi yolunda). */
+  kneeL?: THREE.Group; kneeR?: THREE.Group; footL?: THREE.Group; footR?: THREE.Group;
+  elbowL?: THREE.Group; elbowR?: THREE.Group;
   guns: THREE.Group[];
   anim?: import('./glbmodels').GlbAnim;
 }
@@ -353,11 +396,19 @@ export function makeHuman(o: { shirt: number; pants: number; skin: number; hair:
   const rig = new THREE.Group();
   group.add(rig);
   const skin = mat(o.skin, 0.6), shirt = mat(o.bare ? o.skin : o.shirt, 0.75), jacketM = o.jacket !== undefined ? mat(o.jacket, 0.7) : shirt, pants = mat(o.pants, 0.8), hair = mat(o.hair, 0.5), shoe = mat(o.shoe ?? 0x151515, 0.6);
+  // Eklemli bacak: kalça → diz → ayak bileği (yürüyüş döngüsü gerçek bükülme yapabilsin;
+  // eskiden tek kapsül bacak vardı — diz bükülmediği için "çöp adam" görünüyordu).
+  let kneeL: THREE.Group | undefined, kneeR: THREE.Group | undefined, footL: THREE.Group | undefined, footR: THREE.Group | undefined;
   const legs: THREE.Group[] = [];
   for (const sx of [-1, 1]) {
     const leg = new THREE.Group(); leg.position.set(sx * 0.1, 0.93, 0);
-    leg.add(part(capGeo, pants, 0.095, 0.3, 0.1, 0, -0.43, 0), part(boxGeo, shoe, 0.11, 0.07, 0.24, 0, -0.9, 0.05));
-    rig.add(leg); legs.push(leg);
+    leg.add(part(capGeo, pants, 0.098, 0.21, 0.1, 0, -0.2, 0));      // uyluk
+    const knee = new THREE.Group(); knee.position.set(0, -0.42, 0);
+    knee.add(part(capGeo, pants, 0.082, 0.19, 0.088, 0, -0.22, 0));  // alt bacak (incik)
+    const ankle = new THREE.Group(); ankle.position.set(0, -0.46, 0);
+    ankle.add(part(boxGeo, shoe, 0.11, 0.07, 0.24, 0, 0.0, 0.05));   // ayak
+    knee.add(ankle); leg.add(knee); rig.add(leg); legs.push(leg);
+    if (sx < 0) { kneeL = knee; footL = ankle; } else { kneeR = knee; footR = ankle; }
   }
   rig.add(part(capGeo, o.jacket !== undefined ? jacketM : shirt, 0.2, 0.2, 0.13, 0, 1.28, 0));
   if (o.jacket !== undefined) rig.add(part(boxGeo, shirt, 0.1, 0.3, 0.02, 0, 1.3, 0.125));
@@ -377,17 +428,53 @@ export function makeHuman(o: { shirt: number; pants: number; skin: number; hair:
     rig.add(part(sphGeo, hc, 0.13, 0.085, 0.14, 0, 1.73, 0), part(boxGeo, hc, 0.2, 0.02, 0.12, 0, 1.7, 0.13));
     if (o.hat === 'police') rig.add(part(boxGeo, mat(0xd8b040, 0.3), 0.04, 0.04, 0.02, 0, 1.74, 0.15));
   } else if (o.hat === 'beanie') rig.add(part(sphGeo, mat(o.hatColor ?? 0x2a2a30, 0.9), 0.13, 0.1, 0.14, 0, 1.72, 0));
+  // Eklemli kol: omuz → dirsek → el
+  let elbowL: THREE.Group | undefined, elbowR: THREE.Group | undefined;
   const arms: THREE.Group[] = [];
   for (const sx of [-1, 1]) {
     const arm = new THREE.Group(); arm.position.set(sx * 0.27, 1.48, 0);
-    arm.add(part(capGeo, jacketM, 0.065, 0.22, 0.065, 0, -0.2, 0), part(capGeo, o.jacket !== undefined ? jacketM : skin, 0.055, 0.15, 0.055, 0, -0.45, 0), part(sphGeo, skin, 0.06, 0.06, 0.06, 0, -0.62, 0));
-    rig.add(arm); arms.push(arm);
+    arm.add(part(capGeo, jacketM, 0.065, 0.21, 0.065, 0, -0.19, 0));   // üst kol
+    const elbow = new THREE.Group(); elbow.position.set(0, -0.41, 0);
+    elbow.add(part(capGeo, o.jacket !== undefined ? jacketM : skin, 0.055, 0.15, 0.055, 0, -0.16, 0), part(sphGeo, skin, 0.06, 0.06, 0.06, 0, -0.33, 0));
+    arm.add(elbow); rig.add(arm); arms.push(arm);
+    if (sx < 0) elbowL = elbow; else elbowR = elbow;
   }
   const guns = [new THREE.Group(), makeGun(1), makeGun(2), makeGun(3), makeGun(4)];
   for (let i = 1; i < guns.length; i++) {
     guns[i].rotation.x = Math.PI / 2;
-    guns[i].position.set(0.02, -0.62, 0.12);   // avuç içinde, namlu ileri
+    guns[i].position.set(0.02, -0.74, 0.12);   // el: dirsekten itibaren
     arms[1].add(guns[i]);
   }
-  return { group, rig, legL: legs[0], legR: legs[1], armL: arms[0], armR: arms[1], guns };
+  return { group, rig, legL: legs[0], legR: legs[1], armL: arms[0], armR: arms[1], kneeL, kneeR, footL, footR, elbowL, elbowR, guns };
+}
+
+/** PROSEDÜREL yürüyüş/koşu döngüsü (Gait determinants; Wikipedia: pelvis dönüşü/yatışı,
+ *  duruş fazında diz bükülmesi ~15°, topuk vuruşu → parmak itmesi, karşıt kol sallanması,
+ *  koşuda havada kalma fazı + öne eğim). Yalnız eklemli (prosedürel) modellerde çalışır;
+ *  GLB modeller iskelet animasyonunu kendi yolunda alır. */
+export function gaitHuman(m: HumanModel, phase: number, sp: number, run: boolean) {
+  if (!m.kneeL || !m.kneeR) return;
+  const s = Math.sin(phase), c = Math.cos(phase);
+  const amp = run ? 0.92 : Math.min(0.6, 0.18 + sp * 0.085);
+  const kSwing = run ? 1.15 : 0.62;   // salınım fazında diz bükülmesi
+  const kStance = 0.16;               // duruş fazında hafif bükülme (enerji yayı)
+  // bacaklar: kalça → diz → bilek (topuk vuruşu: ayak yukarı; parmak itmesi: ayak aşağı)
+  for (const [side, sg] of [[m.legL, 1], [m.legR, -1]] as [THREE.Group, number][]) {
+    const th = amp * s * sg;
+    side.rotation.x = th;
+    const knee = side === m.legL ? m.kneeL! : m.kneeR!;
+    const foot = side === m.legL ? m.footL! : m.footR!;
+    const swing = Math.max(0, -s * sg);            // bacak yerden kalkıp öne geçerken
+    knee.rotation.x = kStance + kSwing * swing * (run ? 1.05 : 0.9) * (1 - 0.4 * Math.abs(th) / amp);
+    foot.rotation.x = 0.3 * Math.max(0, s * sg) - 0.22 * swing;   // itme: parmak aşağı; öne alma: topuk
+  }
+  // kollar: bacaklara KARŞIT sallanır (denge), dirsek hafif bükük; koşuda 90° pompa
+  const armA = run ? 0.95 : amp * 0.75;
+  for (const [arm, elbow, sg] of [[m.armL, m.elbowL, -1], [m.armR, m.elbowR, 1]] as [THREE.Group, THREE.Group | undefined, number][]) {
+    arm.rotation.x = armA * s * sg;
+    if (elbow) elbow.rotation.x = -(run ? 1.5 + 0.35 * s * sg : 0.28);
+  }
+  // gövde: COM dikey salınımı (topuk vuruşunda en alçak), pelvis yanal kayma, koşuda öne eğim + havada kalma
+  m.rig.position.y = -(run ? 0.05 : 0.018) * Math.abs(s) + (run ? Math.max(0, c) * 0.05 : 0);
+  m.rig.rotation.z = s * (run ? 0.04 : 0.035);   // pelvis yan salınım (lateral displacement)
 }

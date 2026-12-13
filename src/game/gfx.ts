@@ -5,6 +5,7 @@ import type { Game } from './Game';
 import { readSave } from './save';
 import { emitHud, OUTFITS } from './hudstate';
 import { SAVE_KEY, GFX_KEY } from './Game';
+import { TEX } from './glbmodels';
 
 import { GFX_PRESETS, type Gfx } from './gfxpresets';
 export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
@@ -12,7 +13,7 @@ export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
 export function loadGfx(g: Game) {
   try {
     const raw = localStorage.getItem(GFX_KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { delete s.auto; const base = s.preset in GFX_PRESETS ? GFX_PRESETS[s.preset as 'low' | 'medium' | 'high'] : GFX_PRESETS.high; g.gfx = { ...g.gfx, ...base, ...s }; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
+    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { delete s.auto; const base = s.preset in GFX_PRESETS ? GFX_PRESETS[s.preset as 'low' | 'medium' | 'high'] : GFX_PRESETS.high; g.gfx = { ...g.gfx, ...base, ...s }; if (!g.gfx.tex) g.gfx.tex = 512; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
     g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length);
   } catch { /* */ }
   // ilk açılış: donanım tahmini
@@ -60,11 +61,20 @@ export function applyGfx(g: Game) {
   sun.castShadow = gf.shadows > 0;
   const ms = gf.shadows >= 3 ? 4096 : gf.shadows === 2 ? 2048 : 1024;
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
-  { const far = Math.max(300, gf.dist * 0.92); g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * 0.85); }
+  // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·lodK) sis bitiminden önce kalmalı.
+  // TAVAN (640 m): yüksek preset'te dist 1100 iken bölge kesimi de 1100+ oluyordu — kamera
+  // dönerken yarım şehir birden frustum'a girip kareyi kilitliyordu (dönüş takılması).
+  // TELEFON: uzak bina LOD'u 0.75×viewFar'da kesilir + sis de orada biter — uzak şehir
+  // geometrisi tamamen çizilmez (ağaçlar/binalar/arabalar/toplam FPS yükü düşer).
+  const lodK = g.isTouch ? 0.75 : 1.05;
+  { const far = Math.min(640, Math.max(300, gf.dist * 0.92)); g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * lodK); }
   g.world.setDetail(gf.detail, gf.trees);
+  // Doku kalitesi bütçesi: telefonda 512 ile SINIRLI (1024 = iOS'ta doku bozulması/bellek
+  // baskısı). Yeni değer bir SONRAKİ açılışta uygulanır (dokular yüklemede küçültülür).
+  TEX.max = Math.min(gf.tex, g.isTouch ? 512 : 1024);
   const cf = Math.max(gf.dist * 1.15, 700);
   if (g.camera.far !== cf) { g.camera.far = cf; g.camera.updateProjectionMatrix(); }
-  g.hud.gfx = { preset: gf.preset, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom };
+  g.hud.gfx = { preset: gf.preset, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom, tex: gf.tex };
 }
 export function perfTick(g: Game, dt: number) {
   g.ftAcc += dt; g.ftN++; g.perfWinT += dt;

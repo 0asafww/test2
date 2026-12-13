@@ -12,7 +12,7 @@ import {
   Colliders, clamp, damp, rand, pick, angleDiff, resolveCircle, groundHeight, inBounds, rayWorld, raySphere, areaName, shoreDist,
   WATER_Y, waterDepth, mulberry32, lineBlocked, VENUES, INT, CAFE,
 } from './physics';
-import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, type CarType, type HumanModel } from './models';
+import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
@@ -25,9 +25,9 @@ import { CityEvents } from './events';
 import { Interior } from './interior';
 import { Romance } from './romance';
 import { BoardwalkLife } from './beachlife';
-import { buildGasStation, GAS } from './gasstation';
+import { buildGasStation, type GasStation } from './gasstation';
 import { buildMissions, type Mission } from './missions';
-import type { Car, Ped, Pickup, Rocket, HudState, ShopState, ShopItem } from './types';
+import type { Car, Ped, Pickup, Rocket, HudState, ShopState, ShopItem, ToastKind } from './types';
 
 // Bölünmüş modüller: HUD durumu, grafik ayarları, harita/minimap ve girdi.
 // Game sınıfı artık çekirdek; ayrıntılar bu dosyalarda, metotlar ince sarmalayıcılar.
@@ -82,12 +82,12 @@ import { unlockAudio as plinkUnlock } from 'plinkfx';
 import { AnimalManager } from './animals';
 import { Ambience } from './ambience';
 import { FireManager } from './fires';
-import { Litter, type LitterItem } from './litter';
 import { BeachCrowd } from './beachcrowd';
 import { Cafe } from './cafe';
 import { Venues } from './venues';
-import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, type SaveData, type SlotInfo } from './save';
+import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, slotKey, type SaveData, type SlotInfo } from './save';
 import { Ledger } from './economy';
+import { money as fmtMoney } from '../ui/format';
 export const SAVE_KEY = 'neoncoast_save_v2', GFX_KEY = 'neoncoast_gfx_v1';
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
@@ -151,14 +151,14 @@ export class Game {
     if (!this.charge(n, 'bank-deposit')) { this.toast('Yetersiz para!'); this.audio.empty(); return false; }
     if (this.bankBalance === 0) this.bankHour = this.hour;
     this.bankBalance += n; this.audio.cash();
-    this.toast(`$${n.toLocaleString('tr-TR')} yatırdın · günde %5 işliyor`);
+    this.toast(`${fmtMoney(n)} yatırdın · günde %5 işliyor`, 'money');
     return true;
   }
   bankWithdraw() {
     if (this.bankBalance <= 0) { this.toast('Kasada para yok'); return false; }
     const total = this.bankValue(); this.bankBalance = 0; this.bankHour = this.hour;
     this.earn(total, 'bank-withdraw'); this.audio.cash();
-    this.toast(`$${total.toLocaleString('tr-TR')} çektin (faiz dahil)`);
+    this.toast(`${fmtMoney(total)} çektin (faiz dahil)`, 'money');
     return true;
   }
   cutHair() {
@@ -167,10 +167,10 @@ export class Game {
     this.hairColor = HAIRC[this.hairIdx];
     this.applyOutfit(this.outfit);
     this.audio.cash();
-    this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · -$40`);
+    this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · ${fmtMoney(-40)}`, 'money');
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, detail: 520, trees: 1 };
+  gfx: Gfx = { preset: 'high', scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -212,7 +212,7 @@ export class Game {
   fireEdge = false;
   dialogSkip = false;
   hitT = 0; hurt = 0; private flashT = 0;
-  toasts: { id: number; text: string; t: number }[] = [];
+  toasts: { id: number; text: string; kind: ToastKind; t: number }[] = [];
   /** Hata ayıklama: zıplama nedenleri (tuş mu, dış kuvvet mi). window.__game.jumpLog */
   jumpLog: { t: number; src: string; x: number; z: number; vy: number }[] = [];
   private prevVy = 0;
@@ -223,6 +223,9 @@ export class Game {
   romance: Romance | null = null;
   phoneMsgs: { from: string; text: string; t: string }[] = [{ from: 'Lale', text: 'Hoş geldin. Hazır olunca ara.', t: '18:00' }];
   phoneAddMsg(from: string, text: string) { this.phoneMsgs.unshift({ from, text, t: this.clock() }); if (this.phoneMsgs.length > 30) this.phoneMsgs.pop(); this.toast(`✉ ${from}: ${text.slice(0, 38)}`); }
+  /** Okunan mesaj sayısı: "Mesajlar" açılınca güncellenir, rozet bununla hesaplanır. */
+  phoneSeen = 1;
+  markPhoneRead() { if (this.phoneSeen !== this.phoneMsgs.length) { this.phoneSeen = this.phoneMsgs.length; this.emitHud(true); } }
   // ---------------------------------------------------------------- tam harita + waypoint
   mapOpen = false; waypoint: [number, number] | null = null;
   // ---- Seçenekler / tuş atama / mobil sürüş girdisi
@@ -231,7 +234,7 @@ export class Game {
   binds: Record<string, string> = { ...Game.DEFAULT_BINDS };
   remap: Record<string, string> = {};
   captureBind: ((code: string) => void) | null = null;
-  opts = { autoGas: false, assist: true, tilt: false, dayRate: 1, shake: true, sens: 1 };
+  opts = { autoGas: false, assist: true, tilt: false, dayRate: 1, shake: true, sens: 1, btnSize: 1, btnAlpha: 0.85, lefty: false, miniScale: 1 };
   touchSteer: number | null = null; touchGas = false; touchBrake = false; tiltV = 0;
   setBind(action: string, code: string) { inSetBind(this, action, code); }
   resetBinds() { inResetBinds(this); }
@@ -268,7 +271,7 @@ export class Game {
     else this.requestLock();
     this.emitHud(true);
   }
-  phoneCall(kind: 'police' | 'ambulance' | 'taxi' | 'fire') { const m = this.incidents.call(kind); this.toast(m); this.emitHud(true); return m; }
+  phoneCall(kind: 'police' | 'ambulance' | 'taxi' | 'fire' | 'fuel') { const m = this.incidents.call(kind); this.toast(m); this.emitHud(true); return m; }
   phoneCancel(id: number) { this.incidents.cancel(id); this.emitHud(true); }
   banner: { title: string; sub: string; kind: 'pass' | 'fail' | 'info'; t: number } | null = null;
   subtitle: { speaker: string; text: string } | null = null;
@@ -300,6 +303,10 @@ export class Game {
   private raycasterDir = new THREE.Vector3();
   mxn = 0; myn = 0;
   handlers: [EventTarget, string, EventListener][] = [];
+  /** Kamera ileri yönü (birim vektör): frustum konisi görünürlük testleri için. */
+  camDir = new THREE.Vector3(0, 0, 1);
+  /** Hayvan sevme/besleme animasyonu: t kalan süre, feed = mama verme. */
+  petAct: { t: number; feed: boolean } | null = null;
 
   constructor(canvas: HTMLCanvasElement, getMini: () => HTMLCanvasElement | null, onHud: (h: HudState) => void) {
     this.canvas = canvas; this.getMini = getMini; this.onHud = onHud;
@@ -338,11 +345,10 @@ export class Game {
     this.fires = new FireManager(this);
     this.weather = new Weather(this);
     this.animals = new AnimalManager(this);
-    this.beachLife = new BoardwalkLife(this.scene);
+    this.beachLife = new BoardwalkLife(this);
     this.ambience = new Ambience(this);
     this.fx = new Particles(this.scene);
-    this.litter = new Litter(this.scene);
-    buildGasStation(this);
+    this.gasStations = buildGasStation(this);
     this.tracers = new Tracers(this.scene);
     this.pursuit = new Pursuit(this);
 
@@ -355,8 +361,15 @@ export class Game {
       this.scene.add(s, s.target); this.headSpots.push(s);
     }
 
-    // oyuncu
-    const model = glbReady() ? makeHumanQ(OUTFITS[0].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
+    // oyuncu — HATAYA DAYANIKLI: GLB model bozuk/eksikse prosedürel yedeğe düş
+    // (yoksa yapıcı çöküyor ya da görünmez karakter kalıyor).
+    let model: ReturnType<typeof makeHuman>;
+    try {
+      model = glbReady() ? makeHumanQ(OUTFITS[0].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
+    } catch (e) {
+      console.warn('[player] GLB model yüklenemedi, prosedürel yedek', e);
+      model = makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
+    }
     this.scene.add(model.group);
     this.pl = {
       x: LOC.start[0], y: 0, z: LOC.start[1], vx: 0, vz: 0, vy: 0, yaw: -Math.PI / 2, hp: 100, armor: 0, dead: false, deadT: 0, phase: 0,
@@ -397,7 +410,7 @@ export class Game {
         meshes++;
         if (m.isSkinnedMesh) skinned++;
       });
-      return { meshes, skinned, npc: this.peds.length, cars: this.cars.length, updP95: this.updP95, scene: this.scene.children.length };
+      return { meshes, skinned, npc: this.peds.length, cars: this.cars.length, updP95: this.updP95, scene: this.scene.children.length, ply: this.pl.model.group.visible ? 'OK' : 'GIZLI', cam: this.camMode, px: Math.round(this.pl.x), pz: Math.round(this.pl.z) };
     };
     this.last = performance.now() / 1000;
     this.hud.mode = 'menu';
@@ -416,17 +429,37 @@ export class Game {
         this.perf.tick(dt);
         if (!this.ctxLost) this.frame(dt);
         this.frameErr = 0;
+        this.hideFrameError();
       } catch (e) {
         // Kare hatası döngüyü ve açılış perdesini kilitlemesin (siyah ekranda takılma buydu).
         this.frameErr++;
         if (this.frameErr <= 3) console.error('[frame]', e);
         this.introT = Math.max(0, this.introT - dt);
         if (this.composerOk && this.frameErr >= 3) { this.composerOk = false; this.frameErr = 0; try { this.toast('Grafik sade moda alındı'); } catch { /* */ } }
+        // Tekrarlayan kare hatası EKRANDA görünür olsun: eskiden hata sessizce yutuluyor,
+        // oyun "donmuş" görünüyordu ve neden hiçbir yerde görünmüyordu.
+        if (this.frameErr === 8 || (this.frameErr > 8 && this.frameErr % 40 === 0)) this.showFrameError(e);
         const nowMs = performance.now();
         if (nowMs - this.lastErrHud > 1000) { this.lastErrHud = nowMs; try { this.emitHud(true); } catch { /* */ } }
       }
     };
     this.raf = requestAnimationFrame(loop);
+  }
+
+  private showFrameError(e: unknown) {
+    let el = document.getElementById('nc-frame-err');
+    if (!el) {
+      el = document.createElement('div'); el.id = 'nc-frame-err';
+      el.style.cssText = 'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:99998;max-width:92vw;background:rgba(30,4,14,.92);border:1.5px solid #c2506a;color:#ffb9c8;padding:10px 14px;border-radius:12px;font:12px/1.45 monospace;white-space:pre-wrap;pointer-events:none';
+      document.body.appendChild(el);
+    }
+    const msg = e instanceof Error ? `${e.message}\n${(e.stack || '').split('\n').slice(1, 3).join('\n')}` : String(e);
+    el.textContent = `⚠ Kare hatası (oyun kismen donuk çalışıyor):\n${msg.slice(0, 400)}`;
+    el.style.display = 'block';
+  }
+  private hideFrameError() {
+    const el = document.getElementById('nc-frame-err');
+    if (el && el.style.display !== 'none') { el.style.display = 'none'; el.remove(); }
   }
 
   /** Yükleme ekranında çağrılır: gölge geçişi dahil bütün shader'ları ve dokuları önceden
@@ -548,7 +581,7 @@ export class Game {
 
   // ---------------------------------------------------------------- yardımcılar
   clock() { return hudClock(this); }
-  toast(text: string) { hudToast(this, text); }
+  toast(text: string, kind: ToastKind = 'info') { hudToast(this, text, kind); }
   setBanner(title: string, sub: string, kind: 'pass' | 'fail' | 'info', t = 4) { hudSetBanner(this, title, sub, kind, t); }
   private makeHud(): HudState { return hudMakeHud(); }
 
@@ -604,19 +637,26 @@ export class Game {
     };
     const SKINS = [0xf0c8a4, 0xd9a37e, 0xb97a50, 0x8a5a3a, 0x5e3a24, 0xe8b894], HAIRS = [0x15110e, 0x2a1c12, 0x4a3020, 0x8a6a3a, 0xc9a14a, 0x7a2a1a, 0x777777];
     const TINTS = [0xffffff, 0xffffff, 0xffd8d8, 0xd8e4ff, 0xdcffdc, 0xffeab8, 0xc8c8d8];
-    let model: HumanModel;
     const qo = { skin: pick(SKINS), hair: pick(HAIRS), tint: pick(TINTS), scale: rand(0.91, 0.98) };
-    if (glbReady()) {
-      if (kind === 'ally' || kind === 'hostage' || kind === 'doc') model = makeHumanQ(kind === 'doc' ? 'w_Suit' : kind === 'ally' ? 'w_Casual' : 'w_Formal', { skin: kind === 'ally' ? 0xe0b08c : 0xd9a37e, hair: kind === 'ally' ? 0x3a1a10 : 0x2a1c12, tint: kind === 'doc' ? 0xf4f4f4 : undefined, scale: 0.96 });
-      else if (kind === 'cop') model = this.stars >= 4
-        ? makeHumanQ('m_Swat', { skin: qo.skin, hair: qo.hair, tint: 0x33405c, scale: 0.98 })
-        : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
-      else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
-      else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
-      else if (female) model = makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
-      else if (kind === 'sunbather' || kind === 'swimmer') model = makeHumanQ('m_Beach', qo);
-      else model = makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
-    } else model = makeHuman({ ...opts, female });
+    let model: HumanModel;
+    // HATAYA DAYANIKLI: telefonda tek GLB dosyası indirilemediyse makeHumanQ fırlatır —
+    // prosedürel yedeğe düş (NPC spawn'ı açılışı/kareyi çökertmesin).
+    try {
+      if (glbReady()) {
+        if (kind === 'ally' || kind === 'hostage' || kind === 'doc') model = makeHumanQ(kind === 'doc' ? 'w_Suit' : kind === 'ally' ? 'w_Casual' : 'w_Formal', { skin: kind === 'ally' ? 0xe0b08c : 0xd9a37e, hair: kind === 'ally' ? 0x3a1a10 : 0x2a1c12, tint: kind === 'doc' ? 0xf4f4f4 : undefined, scale: 0.96 });
+        else if (kind === 'cop') model = this.stars >= 4
+          ? makeHumanQ('m_Swat', { skin: qo.skin, hair: qo.hair, tint: 0x33405c, scale: 0.98 })
+          : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
+        else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
+        else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
+        else if (female) model = makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
+        else if (kind === 'sunbather' || kind === 'swimmer') model = makeHumanQ('m_Beach', qo);
+        else model = makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
+      } else model = makeHuman({ ...opts, female });
+    } catch (e) {
+      console.warn('[ped] GLB model eksik, prosedürel yedek', kind, e);
+      model = makeHuman({ ...opts, female });
+    }
     if (kind === 'boss' && !model.anim) model.group.scale.setScalar(1.06);
     // GLB gövdeye yüz/kıyafet çeşitliliği: şapka, gözlük, sırt çantası.
     if (glbReady() && model.anim) {
@@ -698,7 +738,7 @@ export class Game {
       { id: 'courier', x: cityRoadside(3, 26, 1)[0], z: cityRoadside(3, 26, 1)[1], r: 2.8, label: 'Kurye İşi', color: '#ffd23f', icon: '▣' },
       { id: 'race', x: cityRoadside(6, 28, -1)[0], z: cityRoadside(6, 28, -1)[1], r: 2.8, label: 'Sokak Yarışı', color: '#ff3fa4', icon: '⚑' },
       { id: 'vigilante', x: cityRoadside(12, 28, 1)[0], z: cityRoadside(12, 28, 1)[1], r: 2.8, label: 'Mahalle Temizliği', color: '#ff5050', icon: '✖' },
-      { id: 'fuel', x: GAS.spotX, z: GAS.spotZ, r: 3.6, label: 'Yakıt doldur ($30)', color: '#5ef2a5', icon: '⛽' },
+      ...this.gasStations.map((s, i) => ({ id: 'fuel', x: s.spotX, z: s.spotZ, r: 3.6, label: i ? 'Yakıt doldur ($30)' : 'Yakıt doldur ($30)', color: '#5ef2a5', icon: '⛽' })),
     ];
     this.interior = new Interior(this); this.cafe = new Cafe(this); this.venues = new Venues(this);
     this.spots.push({ id: 'home', x: LOC.safe[0] + 6, z: LOC.safe[1], r: 2.6, label: 'Evin · içeri gir', color: '#ffd9a0', icon: '⌂' });
@@ -750,9 +790,9 @@ export class Game {
     this.spawnCar('moto', 0xff3fa4, 7.5, 24, Math.PI / 2, 'none', 'idle', true);
     this.spawnCar('moto', 0x38e8ff, 7.5, 34, Math.PI / 2, 'none', 'idle', true);
     this.spawnCar('moto', 0xffd23f, -8.5, 62, -Math.PI / 2, 'none', 'idle', true);
-    // plaj yaşamı
-    for (let i = 0; i < 8; i++) { const z = -250 + rnd() * 330 + (rnd() < 0.5 ? 0 : 0); this.spawnPed('sunbather', -382 + rnd() * 14, i % 2 ? z : z + 170, { keep: true }); }
-    for (let i = 0; i < 6; i++) this.spawnPed('swimmer', -412 + rnd() * 4, -200 + rnd() * 400, { keep: true });
+    // plaj yaşamı (dokunmatikte azaltılmış: her biri ~8 iskeletli çizim)
+    for (let i = 0; i < (this.isTouch ? 4 : 8); i++) { const z = -250 + rnd() * 330 + (rnd() < 0.5 ? 0 : 0); this.spawnPed('sunbather', -382 + rnd() * 14, i % 2 ? z : z + 170, { keep: true }); }
+    for (let i = 0; i < (this.isTouch ? 3 : 6); i++) this.spawnPed('swimmer', -412 + rnd() * 4, -200 + rnd() * 400, { keep: true });
     // serbest dolaşım çeteleri
     for (let i = 0; i < 4; i++) this.spawnPed('gang', 60 + i * 4, 40 + (i % 2) * 6, { keep: true, weapon: i % 2 ? 2 : 1 });
   }
@@ -842,11 +882,13 @@ export class Game {
       for (const p of menuPeds) stepPed(this, p, dt);
     }
     if (!this.paused) {
-      this.fx.update(dt * this.slow); this.tracers.update(dt); this.litter.update(dt);
+      this.fx.update(dt * this.slow); this.tracers.update(dt);
       if (!this.crowd && this.mode === 'playing') this.crowd = new BeachCrowd(this);
       this.crowd?.update(dt);
     }
     this.updateCamera(dt);
+    // Kamera yönü: frustum konisi görünürlük testi (peds/vehicles) her karede bunu kullanır
+    this.camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     this.updateLights(dt);
     this.updateBeams();
     this.world.update(dt, this.clockT, this.camera, this.worldTarget.set(this.pl.x, 0, this.pl.z));
@@ -868,10 +910,10 @@ export class Game {
     this.rCalls = this.renderer.info.render.calls; this.rTris = this.renderer.info.render.triangles;
     if (probeOn) { const tEnd = performance.now(); probe.record(dt, tRender0 - tFrame0, tEnd - tRender0, this.renderer, doShadow); }
     this.hudT += dt;
-    if (this.hudT > 0.09) { this.hudT = 0; this.emitHud(); }
+    if (this.hudT > 0.12) { this.hudT = 0; this.emitHud(); }
     this.updateGps(dt);
     this.mmT += dt;
-    if (this.mode === 'playing' && this.mmT > 0.12) { this.mmT = 0; this.drawMinimap(); }
+    if (this.mode === 'playing' && this.mmT > 0.15) { this.mmT = 0; this.drawMinimap(); }
   }
   private mmT = 0;
   private wasInside = false;
@@ -907,6 +949,15 @@ export class Game {
     this.ambience.update(dt);
     this.cafe.update(dt); this.venues.update(dt); this.updateDisc(dt);
     this.interior.update(dt);
+    // İÇ MEKÂN BAYRAĞI ONARIMI: inside bayrağı takılı kaldıysa (kapıdan çıkıp bayrak
+    // kalmış) oyuncu odada sanılıyor — tavan kısması, iç mekan sisi, kamera bozuk. Oda
+    // sınırlarının 3 m dışına çıkıldıysa bayrak zorla kapatılır.
+    {
+      const V = this.venues?.inside && this.venues.current ? VENUES[this.venues.current] : null;
+      if (V && (Math.abs(pl.x - V.x) > V.hx + 3 || Math.abs(pl.z - V.z) > V.hz + 3)) { this.venues.forceExit(); this.toast('Mekândan çıktın'); }
+      if (this.cafe?.inside && (Math.abs(pl.x - CAFE.x) > CAFE.hx + 3 || Math.abs(pl.z - CAFE.z) > CAFE.hz + 3)) { this.cafe.forceExit(); this.toast('Kafeden çıktın'); }
+      if (this.interior?.inside && (Math.abs(pl.x - INT.x) > INT.hx + 3 || Math.abs(pl.z - INT.z) > INT.hz + 3)) { this.interior.forceExit(); this.toast('Eğlence merkezinden çıktın'); }
+    }
     if (this.autoReloadT > 0) { this.autoReloadT -= dt; if (this.autoReloadT <= 0) this.reload(); }
     this.updateDialog(dt);
     this.updateMissions(dt);
@@ -933,6 +984,16 @@ export class Game {
     if (this.bustedT > 0) this.bustedT -= dt;
     if (this.downT > 0) this.downT = Math.max(0, this.downT - dt);
 
+    // HAYALET ARAÇ KORUMASI: içinde olduğumuz araç listeden silindiyse (görev temizliği,
+    // patlama sonrası kaldırma) inCar işaretçisi hayalet araca bağlı kalıyordu — kamera
+    // gökte süzülüyor, karakter görünmüyor, tüm girdiler sürüşe kilitliyordu ("havadayım").
+    if (this.inCar && !this.cars.includes(this.inCar)) {
+      const ghost = this.inCar;
+      this.inCar = null; ghost.driver = 'none';
+      pl.model.group.visible = true;
+      pl.x = ghost.x; pl.z = ghost.z; pl.y = groundHeight(ghost.x, ghost.z); pl.vx = pl.vz = pl.vy = 0;
+      this.toast('Araç yok oldu — yere indirildin');
+    }
     if (this.inCar) this.driveInput(dt); else this.updatePlayerFoot(dt);
     if (this.mouse.has(0) && !this.frozen && !this.inCar && !pl.dead) {
       if (WEAPONS[pl.weapon].auto || this.fireEdge) this.firePlayer();
@@ -948,11 +1009,12 @@ export class Game {
       stepCar(this, c, dt);
     }
     probe.end('cars');
-    // motosiklet: virajda yatar, gazda ön kaldırır, hızda süspansiyon hafifçe çöker
+    // motosiklet: virajda GERÇEK yatış (vehicles.ts: yanal ivme → atan(ivme/g)),
+    // gazda ön kaldırır, hızda süspansiyon hafifçe çöker
     for (const c of this.cars) if (c.type === 'moto') {
       const sp = Math.hypot(c.vx, c.vz);
-      c.model.body.rotation.z = -c.steerCur * Math.min(0.42, sp * 0.02);
-      const wheelie = c.driver === 'player' && c.throttle > 0.55 && sp > 1.5 ? Math.min(0.3, (c.throttle - 0.45) * 0.45) : 0;
+      c.model.body.rotation.z = c.roll;
+      const wheelie = c.driver === 'player' && c.throttle > 0.55 && sp > 1.5 && sp < 16 ? Math.min(0.3, (c.throttle - 0.45) * 0.45) : 0;
       c.model.body.rotation.x = -wheelie;
       c.model.body.position.y = -0.018 * Math.min(1, sp / 30) + Math.sin(this.time * 21) * 0.004 * Math.min(1, sp / 18);
     }
@@ -969,7 +1031,8 @@ export class Game {
     for (let i = 0; i < this.cars.length; i++) for (let j = i + 1; j < this.cars.length; j++) carVsCar(this, this.cars[i], this.cars[j]);
     probe.end('carVsCar');
     this.carInteractions(dt);
-    this.carSolids();
+    this.carSolidTick = (this.carSolidTick + 1) % 2;
+    if (this.carSolidTick === 0) this.carSolids();
     // kopya: NPC rutini (peds.ts) bir pedi listeden çıkarabilir; canlı diziyi değiştirmek sıradakini atlatırdı
     probe.begin('peds');
     const pedList = this.pedScratch;
@@ -999,9 +1062,19 @@ export class Game {
 
   // ---------------------------------------------------------------- oyuncu (yaya)
   private pursuit: Pursuit;
-  private coyote = 0; private jumpBuf = 0; private landDip = 0; private stamina = 1; private carTick = 0; private pedTick = 0;
+  private coyote = 0; private jumpBuf = 0; private landDip = 0; private stamina = 1; private carTick = 0; private pedTick = 0; private policeResetDone = false; private carSolidTick = 0;
+  /** havada takılma sayacı (updatePlayerFoot): yerden 8 m+ yukarıda 1.5 sn → zemine bırak */
+  private floatT = 0;
   private updatePlayerFoot(dt: number) {
     const pl = this.pl, k = this.keys;
+    // NaN konum koruması: bozuk bir hesap konumu NaN yaparsa karakter ÇİZİLMEZ ve
+    // kamera kırılır — başlangıç noktasına toparla.
+    if (!Number.isFinite(pl.x) || !Number.isFinite(pl.y) || !Number.isFinite(pl.z)) {
+      pl.x = LOC.start[0]; pl.z = LOC.start[1]; pl.y = groundHeight(pl.x, pl.z);
+      pl.vx = pl.vz = pl.vy = 0;
+      if (!pl.model.group.parent) this.scene.add(pl.model.group);
+      this.toast('Konum onarıldı');
+    }
     const frozen = this.frozen || pl.dead;
     let fw = 0, st = 0;
     if (!frozen) { fw = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0); st = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0); }
@@ -1045,6 +1118,10 @@ export class Game {
     }
     // dikey: coyote time + zıplama tamponu + değişken zıplama yüksekliği
     const gh = this.swimming ? WATER_Y - 0.22 : groundHeight(pl.x, pl.z);
+    // HAVADA TAKILMA KURTARMASI: yaya modunda yerden 8 m+ yukarıda 1.5 sn takılı kalırsan
+    // (bozuk durum / fırlatma / yüklenmeyen zemin) zemine bırakılır — "havadayım" kilitmesi.
+    this.floatT = pl.y > gh + 8 ? this.floatT + dt : 0;
+    if (this.floatT > 1.5) { pl.y = gh; pl.vy = 0; this.floatT = 0; this.toast('Yere bırakıldın'); }
     const onGround = pl.y <= gh + 0.07 && pl.vy <= 0.01;
     this.coyote = onGround ? 0.13 : Math.max(0, this.coyote - dt);
     this.jumpBuf = !frozen && k.has('Space') ? 0.16 : Math.max(0, this.jumpBuf - dt);
@@ -1083,15 +1160,40 @@ export class Game {
       this.splashT -= dt;
       if (this.splashT <= 0) { this.splashT = 0.22; this.fx.smokePuff(pl.x, WATER_Y + 0.05, pl.z, 0, 0.4, 0, 0.55, 0.7, 0xe8f4ff, 0.5); }
     }
-    this.animatePlayer(dt, sp);
+    // Karakter NEDEN OLURSA OLSUN kaybolmasın: animatePlayer içinde bir hata olsa bile
+    // model doğru konumda ve görünür force'lanır (asla kaybolmayan karakter sözü).
+    try { this.animatePlayer(dt, sp); } catch (e) {
+      console.error('[player] animatePlayer hatası', e);
+      const m = pl.model;
+      if (!m.group.parent) this.scene.add(m.group);
+      m.group.visible = true; m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw;
+    }
   }
 
   private animatePlayer(dt: number, sp: number) {
     const pl = this.pl, m = pl.model;
     pl.phase += dt * (3 + sp * 1.5);
     m.group.visible = (!this.inCar || this.inCar.type === 'moto') && this.camMode !== 3;   // birinci şahısta gövde kapalı
+    // hayvan sevme / besleme: çömel, elini uzat, sıvazla (prosedürel modelde tam el animasyonu)
+    if (this.petAct && !pl.dead && !this.swimming) {
+      this.petAct.t -= dt;
+      if (this.petAct.t <= 0) this.petAct = null;
+      else {
+        const feed = this.petAct.feed;
+        m.guns.forEach((gn) => (gn.visible = false));
+        m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw;
+        m.legL.rotation.x = m.legR.rotation.x = -0.55;
+        if (m.kneeL && m.kneeR && m.footL && m.footR) { m.kneeL.rotation.x = m.kneeR.rotation.x = 0.8; m.footL.rotation.x = m.footR.rotation.x = 0.45; }
+        m.rig.rotation.x = feed ? 0.38 : 0.6;
+        m.armR.rotation.x = feed ? -1.1 : -0.65 + Math.sin(this.clockT * 9) * 0.32;   // sıvazlama / mama verme
+        m.armR.rotation.z = 0;
+        m.armL.rotation.x = -0.2;
+        if (m.anim) { m.anim.pose = 'cower'; m.anim.play('idle', 1); m.anim.update(dt); }
+        return;
+      }
+    }
     if (this.inCar?.type === 'moto' && !pl.dead) {
-      // Motosiklet sürüş pozu: gövde öne eğik, bacaklar bükük, kollar gidonda; virajda yatma.
+      // Motosiklet sürüş pozu: gövde öne eğik, bacaklar bükük, kollar gidonda; virajda motorla BİRLİKTE yatar.
       const c = this.inCar;
       m.rig.rotation.x = 0.16; m.rig.position.y = 0.04; m.rig.position.z = 0.02;
       m.legL.rotation.x = -1.2; m.legR.rotation.x = -1.2;
@@ -1100,7 +1202,7 @@ export class Game {
       m.armL.rotation.z = -0.22; m.armR.rotation.z = 0.22;
       m.guns.forEach((g) => (g.visible = false));
       m.group.position.set(c.x, c.y + 0.05, c.z);
-      m.group.rotation.set(0, c.yaw, -c.steerCur * Math.min(0.42, Math.hypot(c.vx, c.vz) * 0.02));
+      m.group.rotation.set(0, c.yaw, c.roll);
       if (m.anim) { m.anim.pose = 'sit'; m.anim.play('idle', 1); m.anim.update(dt); }
       return;
     }
@@ -1132,10 +1234,12 @@ export class Game {
       m.guns.forEach((g) => (g.visible = false));
       m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw; return;
     } else {
+      // Prosedürel model (GLB hazır olmadığında): gerçek yürüyüş döngüsü — diz/bilek/dirsek
+      if (!m.anim) gaitHuman(m, pl.phase, sp, sp > 5.4);
       m.armL.rotation.z = 0; m.armR.rotation.z = 0;
-      m.rig.rotation.x = 0; m.rig.position.y = -this.landDip * 0.8; m.rig.position.z = 0;
+      m.rig.rotation.x = m.anim ? 0 : m.rig.rotation.x; m.rig.position.y = -this.landDip * 0.8 + (m.anim ? 0 : m.rig.position.y); m.rig.position.z = 0;
       const sw = Math.sin(pl.phase) * clamp(sp * 0.17, 0, 0.95);
-      m.legL.rotation.x = sw; m.legR.rotation.x = -sw;
+      if (m.anim) { m.legL.rotation.x = sw; m.legR.rotation.x = -sw; }
       const w = pl.weapon;
       const armed = w !== 0 && (pl.aiming || pl.fireT < 1.2);
       m.guns.forEach((g, i) => (g.visible = i === w && w !== 0 && !this.inCar));
@@ -1144,9 +1248,11 @@ export class Game {
         m.armL.rotation.x = -1.28 - this.camPitch * 0.7; m.armL.rotation.z = 0.56;   // sol el silahı alttan destekler
       } else if (w !== 0) {
         m.armR.rotation.x = -0.5; m.armR.rotation.z = 0; m.armL.rotation.x = -sw * 0.8; m.armL.rotation.z = 0;
-      } else {
+      } else if (m.anim) {
         m.armL.rotation.x = -sw * 0.9; m.armL.rotation.z = 0;
         m.armR.rotation.x = pl.punchT > 0 ? -Math.PI / 2 : sw * 0.9; m.armR.rotation.z = 0;
+      } else if (pl.punchT > 0) {
+        m.armR.rotation.x = -Math.PI / 2;   // yumruk: gait zaten kolları verir
       }
       pl.punchT = Math.max(0, pl.punchT - dt);
       this.knifeCd = Math.max(0, this.knifeCd - dt);
@@ -1155,10 +1261,17 @@ export class Game {
     if (m.anim && !pl.dead) {
       const a = m.anim, w = pl.weapon;
       const armedPose = w !== 0 && (pl.aiming || pl.fireT < 1.2) && !this.swimming;
-      if (this.swimming) a.play('walk', 1.5); else if (sp > 5.2) a.play('run', clamp(sp / 5.2, 0.8, 1.5)); else if (sp > 0.3) a.play('walk', clamp(sp / 1.6, 0.6, 2)); else a.play('idle', 1);
-      a.pose = armedPose ? 'aim' : 'none'; a.pitch = this.camPitch * 0.9;
-      a.air = !this.swimming && pl.y > groundHeight(pl.x, pl.z) + 0.2;
-      a.update(dt);
+      try {
+        if (this.swimming) a.play('walk', 1.5); else if (sp > 5.2) a.play('run', clamp(sp / 5.2, 0.8, 1.5)); else if (sp > 0.3) a.play('walk', clamp(sp / 1.6, 0.6, 2)); else a.play('idle', 1);
+        a.pose = armedPose ? 'aim' : 'none'; a.pitch = this.camPitch * 0.9;
+        a.air = !this.swimming && pl.y > groundHeight(pl.x, pl.z) + 0.2;
+        a.update(dt);
+      } catch (e) {
+        // GLB iskelet animasyonu bozuksa KALICI olarak kapat: karakter pozda donuk kalır
+        // ama ASLA kaybolmaz (konsol: neden görünsün).
+        console.error('[player] iskelet animasyonu bozuk, prosedürel poza geçildi', e);
+        m.anim = undefined;
+      }
     }
   }
 
@@ -1172,21 +1285,24 @@ export class Game {
     if (this.refuelT > 0) {
       this.refuelT -= dt; c.vx *= 0.85; c.vz *= 0.85;
       this.hud.progress = `Yakıt %${Math.min(100, Math.round((1 - this.refuelT / 3.5) * 100))}`;
-      if (Math.random() < 0.35) this.fx.spark(GAS.x + 0.55, groundHeight(GAS.x, GAS.z) + 0.6, GAS.z + 1.25, 1, 0x7bd88f);
+      const gs = this.nearestGas();
+      if (Math.random() < 0.35 && gs) this.fx.spark(gs.x + 0.55, groundHeight(gs.x, gs.z) + 0.6, gs.z + 1.25, 1, 0x7bd88f);
       if (this.refuelT <= 0) {
         c.fuel = 1; this.spend(30); this.audio.cash(); this.hud.progress = '';
-        this.toast('Depo doldu (−$30)');
+        this.toast(`Depo doldu (${fmtMoney(-30)})`, 'money');
       }
     }
     const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
     const vF = c.vx * fx + c.vz * fz;
     if ((c.fuel ?? 1) <= 0) {
       c.throttle = 0; c.brake = 0;
-      if (!this.fuelWarn) { this.fuelWarn = true; this.toast('Yakıt bitti! Benzinliğe git'); }
+      if (!this.fuelWarn) { this.fuelWarn = true; this.toast('Yakıt bitti! Benzinliğe git ya da telefondan yol yardımı çağır', 'danger'); }
     } else {
       this.fuelWarn = false;
+      if ((c.fuel ?? 1) < 0.2 && !this.fuelLowWarn) { this.fuelLowWarn = true; this.toast('Depo %20 — benzinliğe yol ver', 'danger'); }
+      if ((c.fuel ?? 1) > 0.3) this.fuelLowWarn = false;
       if (this.refuelT <= 0) c.throttle = (w ? 1 : 0) - (s ? 1 : 0);
-      if (w) c.fuel = Math.max(0, (c.fuel ?? 1) - dt * 0.0016 * (0.35 + Math.abs(c.throttle)));
+      if (w) c.fuel = Math.max(0, (c.fuel ?? 1) - dt * 0.0014 * (0.35 + Math.abs(c.throttle)));
     }
     c.brake = 0;
     if (s && vF > 1.5) { c.throttle = 0; c.brake = 1; }
@@ -1225,8 +1341,6 @@ export class Game {
     }
     if (best && (!sp || bd < 3.2)) { this.enterCar(best); return; }
     if (sp) { this.useSpot(sp); return; }
-    const lt = this.litterNear();
-    if (lt) { this.collectLitter(lt.item); return; }
     this.animals.petNearest();
   }
   private useSpot(sp: Spot) {
@@ -1319,7 +1433,7 @@ export class Game {
       const day = Math.floor(this.hour / 24); this.hour = (this.hour % 24 >= 8 ? day + 1 : day) * 24 + 8;
       this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.stars = 0; this.unseenT = 0; this.saveGame(true);
     } else ok = false;
-    if (ok) { this.charge(it.price, 'shop:' + it.id); this.audio.cash(); if (it.price > 0) this.toast(`-$${it.price} · ${it.label}`); }
+    if (ok) { this.charge(it.price, 'shop:' + it.id); this.audio.cash(); if (it.price > 0) this.toast(`${fmtMoney(-it.price)} · ${it.label}`, 'money'); }
     this.shop.state = this.buildShop(this.shop.kind);
     this.emitHud(true);
   }
@@ -1362,6 +1476,16 @@ export class Game {
     this.applySave(r.data, r.from);
     this.world.setHour(this.hour); this.world.updateEnv(true);
     this.toast(r.from === 'backup' ? `Slot ${i} yedekten yüklendi` : `Slot ${i} yüklendi`);
+    this.emitHud(true);
+    return true;
+  }
+  /** Slotu siler (ana kayıt ve yedeği). Geri alınamaz: arayüz iki adım onay ister. */
+  deleteSlot(i: number): boolean {
+    try {
+      localStorage.removeItem(slotKey(i));
+      localStorage.removeItem(slotKey(i) + '_bak');
+    } catch { this.toast(`Slot ${i} silinemedi`, 'danger'); return false; }
+    this.toast(`Slot ${i} silindi`, 'info');
     this.emitHud(true);
     return true;
   }
@@ -1607,7 +1731,9 @@ export class Game {
     pl.mag[pl.weapon] += n; pl.reserve[pl.weapon] -= n;
   }
 
-  private camDir(out: THREE.Vector3) { return this.camera.getWorldDirection(out); }
+  /** Kamera bakış yönü (metot): firePlayer nişan ışını için. ALAN camDir (vektör) ile
+   *  AYNI ADI TAŞIMAMALI — alan, prototip metodunu gölgeliyor ve çağrı kırılıyordu. */
+  private cameraDir(out: THREE.Vector3) { return this.camera.getWorldDirection(out); }
 
   private castRay(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, range: number, ignoreCar: Car | null) {
     let best = rayWorld(this.col, ox, oy, oz, dx, dy, dz, range);
@@ -1642,7 +1768,9 @@ export class Game {
   private muzzlePos(out: THREE.Vector3) {
     const pl = this.pl;
     const fx = Math.sin(pl.yaw), fz = Math.cos(pl.yaw), rx = -fz, rz = fx;
-    return out.set(pl.x + fx * 0.75 - rx * 0.28, pl.y + 1.4, pl.z + fz * 0.75 - rz * 0.28);
+    // Namlu ağzı: EL hizasında (eskiden y+1.4 = boyun/omuz hizasıydı → mermi kafadan
+    // çıkıyormuş gibi görünüyordu). Omuz-gömlek hizası: öne 0.62, sağa küçük ofset.
+    return out.set(pl.x + fx * 0.62 - rx * 0.26, pl.y + 1.12, pl.z + fz * 0.62 - rz * 0.26);
   }
 
   private firePlayer() {
@@ -1655,29 +1783,37 @@ export class Game {
       pl.fireCd = 0.3; return;
     }
     pl.mag[w.id]--; pl.fireCd = w.rate; pl.fireT = 0; this.flashT = 0.08;
-    const dir = this.camDir(this.raycasterDir).clone();
+    const dir = this.cameraDir(this.raycasterDir).clone();
     const pivotDist = this.camera.position.distanceTo(new THREE.Vector3(pl.x, pl.y + 1.5, pl.z));
     const o = this.camera.position.clone().addScaledVector(dir, pivotDist);
     const muzzle = this.muzzlePos(new THREE.Vector3());
     const moving = Math.hypot(pl.vx, pl.vz) > 1.5;
     const spread = w.spread * (pl.aiming ? 0.55 : 1) * (moving ? 1.5 : 1);
-    this.audio.gun(w.id, 1, { x: pl.x, y: pl.y + 1.4, z: pl.z });
+    this.audio.gun(w.id, 1, { x: muzzle.x, y: muzzle.y, z: muzzle.z });
     this.alertPeds(pl.x, pl.z, 55);
     hearGun(this, pl.x, pl.z, 75);
     if (this.copNear(26) && w.id !== 0) this.addWanted(1);   // yalnız gerçekten gören polis (60 m → 26 m)
-    this.muzzleLight.position.copy(muzzle); this.muzzleLight.intensity = 55;
-    this.fx.fireBall(muzzle.x, muzzle.y, muzzle.z, 0, 0, 0, 0.5, 0.06, 0xffd080, 1);
+    // Namlu ağzı alevi + kor kıvılcımları (ışık hafif: sahne çakması olmasın)
+    this.muzzleLight.position.copy(muzzle); this.muzzleLight.intensity = 22;
+    this.fx.muzzleFlash(muzzle.x, muzzle.y, muzzle.z, dir.x, dir.y, dir.z);
     this.camKick += w.recoil; this.camPitch = clamp(this.camPitch + w.recoil * 0.5, -1.15, 1.1);
     this.shake = Math.max(this.shake, w.id === 3 ? 0.5 : w.id === 4 ? 0.8 : 0.12);
     if (w.id === 4) { this.fireRocket(muzzle, dir, o); return; }
+    // MERMİ ZİNCİRİ: nişangâh hedefini kamera ışını bulur; MERMİ NAMLUDAN çıkar ve
+    // namlu→hedef doğrultusunda tekrar ışınlanır (eskiden her şey kamera/kafadan geliyordu).
+    const _aim = new THREE.Vector3(), _d2 = new THREE.Vector3();
     for (let i = 0; i < w.pellets; i++) {
       const d = dir.clone();
       d.x += (Math.random() - 0.5) * spread * 2; d.y += (Math.random() - 0.5) * spread * 2; d.z += (Math.random() - 0.5) * spread * 2;
       d.normalize();
-      const r = this.castRay(o.x, o.y, o.z, d.x, d.y, d.z, w.range, null);
-      const end = new THREE.Vector3(o.x + d.x * r.t, o.y + d.y * r.t, o.z + d.z * r.t);
+      const r0 = this.castRay(o.x, o.y, o.z, d.x, d.y, d.z, w.range, null);
+      _aim.set(o.x + d.x * r0.t, o.y + d.y * r0.t, o.z + d.z * r0.t);
+      _d2.copy(_aim).sub(muzzle);
+      if (_d2.lengthSq() < 1e-4) _d2.copy(d); else _d2.normalize();
+      const r = this.castRay(muzzle.x, muzzle.y, muzzle.z, _d2.x, _d2.y, _d2.z, w.range, null);
+      const end = new THREE.Vector3(muzzle.x + _d2.x * r.t, muzzle.y + _d2.y * r.t, muzzle.z + _d2.z * r.t);
       if (i < 4 || w.pellets === 1) this.tracers.add(muzzle, end);
-      this.bulletImpact(r, end, d, w.dmg);
+      this.bulletImpact(r, end, _d2, w.dmg);
     }
     if (pl.mag[w.id] === 0 && pl.reserve[w.id] > 0) this.autoReloadT = 0.25;
   }
@@ -1756,7 +1892,8 @@ export class Game {
 
   enemyShoot(p: Ped, d: number) {
     const pl = this.pl;
-    const mz = new THREE.Vector3(p.x + Math.sin(p.yaw) * 0.7, p.y + 1.4, p.z + Math.cos(p.yaw) * 0.7);
+    // namlu ağzı: el hizası (kafa değil), biraz önde
+    const mz = new THREE.Vector3(p.x + Math.sin(p.yaw) * 0.8, p.y + 1.2, p.z + Math.cos(p.yaw) * 0.8);
     this.shootAtPlayer(mz, d, p.dmg, p.weapon);
     void pl;
   }
@@ -1950,9 +2087,15 @@ export class Game {
       this.toast(`★ Arananlar seviyesi: ${this.stars}`);
     }
   }
+  private copScratch: Car[] = [];
   private updatePolice(dt: number) {
     const pl = this.pl;
-    const cops = this.cars.filter((c) => c.police && !c.dead && c.driver === 'cop');
+    // GC: filter() her karede yeni dizi üretiyordu (60/sn × 2 → çöp toplayıcı FPS'i yiyordu);
+    // kalıcı tampon + tek geçiş sayım.
+    const cops = this.copScratch;
+    cops.length = 0;
+    for (const c of this.cars) if (c.police && !c.dead && c.driver === 'cop') cops.push(c);
+    this.policeResetDone = false;
     if (this.stars > 0 && !pl.dead) {
       const desired = [0, 1, 2, 3, 4, 6][this.stars];
       this.copSpawnT -= dt;
@@ -1966,12 +2109,14 @@ export class Game {
         }
       }
       let seen = false;
+      let copPedCount = 0;
+      for (const q of this.peds) if (q.kind === 'cop' && q.state !== 'dead') copPedCount++;
       for (const c of cops) {
         const d = Math.hypot(c.x - this.targetPos.x, c.z - this.targetPos.z);
         if (d < 30 || (d < 85 && !lineBlocked(this.col, c.x, c.z, this.targetPos.x, this.targetPos.z, 0.8))) seen = true; // görüş hattı kesilince gözden kaybolursun
         if (d > 340) { this.removeCar(c); continue; }
         // yaya polis çıkarma
-        if (!this.inCar && d < 30 && Math.hypot(c.vx, c.vz) < 10 && !c.copsSpawned && this.peds.filter((q) => q.kind === 'cop' && q.state !== 'dead').length < 2 + this.stars * 2) {
+        if (!this.inCar && d < 30 && Math.hypot(c.vx, c.vz) < 10 && !c.copsSpawned && copPedCount < 2 + this.stars * 2) {
           c.copsSpawned = true; c.mode = 'idle'; c.driver = 'none'; c.hand = true;
           const n = this.stars >= 3 ? 3 : 2;
           for (let i = 0; i < n; i++) {
@@ -2000,18 +2145,19 @@ export class Game {
       else this.unseenT += dt;
       // Görüş kaybolunca polis son görülen noktayı araştırır; 3+ yıldızda öne barikat kurulur.
       this.roadblockT -= dt;
-      if (this.stars >= 3 && this.unseenT > 1.5 && this.roadblockT <= 0) { this.roadblockT = 16; this.spawnRoadblock(); }
-      if (this.unseenT > 9) {
+      if (this.stars >= 3 && this.unseenT > 1.5 && this.roadblockT <= 0) { this.roadblockT = 20; this.spawnRoadblock(); }
+      if (this.unseenT > 12) {
         this.unseenT = 0; this.stars--;
         if (this.stars <= 0) { this.stars = 0; this.toast('Polisten kurtuldun!'); }
       }
-    } else if (this.stars === 0) {
+    } else if (this.stars === 0 && !this.policeResetDone) {
       for (const c of cops) { c.driver = 'ai'; c.mode = 'traffic'; ROADS.place(c); }
       for (const p of this.peds) {
         if (p.kind === 'cop' && p.state !== 'dead' && p.hostile) {
           p.hostile = false; p.state = 'walk'; pedPlace(p);
         }
       }
+      this.policeResetDone = true;
     }
   }
 
@@ -2136,12 +2282,19 @@ export class Game {
     this.removePickup(p);
   }
 
-  litter!: Litter;
   crowd: BeachCrowd | null = null;
   knifeCd = 0;
   /** Benzinlikte dolum: kalan süre (sn). */
   refuelT = 0;
   private fuelWarn = false;
+  private fuelLowWarn = false;
+  gasStations: GasStation[] = [];
+  /** Oyuncuya en yakın benzinlik (dolum kıvılcımı ve hedef gösterimi için). */
+  nearestGas(): GasStation | null {
+    let best: GasStation | null = null, bd = 1e9;
+    for (const s of this.gasStations) { const d = Math.hypot(s.x - this.pl.x, s.z - this.pl.z); if (d < bd) { bd = d; best = s; } }
+    return best;
+  }
   startRefuel() {
     const c = this.inCar;
     if (!c) { this.toast('Dolum için araçla pompaya yanaş'); return; }
@@ -2184,24 +2337,16 @@ export class Game {
     this.shake = Math.max(this.shake, 0.18);
   }
 
-  litterNear() { return this.litter?.nearest(this.pl.x, this.pl.z, 1.9) ?? null; }
-  collectLitter(it: LitterItem) {
-    const v = this.litter.take(it);
-    if (!v) return;
-    this.earn(v, 'litter');
-    this.audio.pickup();
-    this.toast(`Çöp toplandı · +$${v}`);
-    if (Math.random() < 0.12) this.spawnPickup(Math.random() < 0.5 ? 'ammo' : 'health', it.x, it.z, 0);
-  }
-
   private updateSpawns(dt: number) {
     const pl = this.pl;
     // Gölge atanlar mesafeyle sınırlı: uzak araçlar gölge geçişinden çıkar (0.25 s'de bir).
     // Pedlerin gölgesi peds.ts'te (40 m) yönetiliyor; burada tekrar edilmez.
     this.shadowCullT -= dt;
     if (this.shadowCullT <= 0) {
-      this.shadowCullT = 0.25;
+      this.shadowCullT = 0.4;
       for (const c of this.cars) setShadow(c.model.group, !c.dead && Math.hypot(c.x - pl.x, c.z - pl.z) < 70);
+      // Etkileşim halkaları/ışık sütunları: uzaktaki spotlar çizilmez (~26 spot × 2-3 mesh)
+      for (const sm of this.spotMeshes) sm.visible = Math.hypot(sm.position.x - pl.x, sm.position.z - pl.z) < 95;
     }
     this.spawnT -= dt; this.pedSpawnT -= dt;
     // filter() her karede yeni dizi üretiyordu (GC): tek geçişte say.
@@ -2218,6 +2363,9 @@ export class Game {
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
       if (c.keep || c === this.inCar) continue;
+      // Çağrılan ekip (itfaiye/ambulans/taksi/yol yardımı) silinmesin: istasyon oyuncudan
+      // 330 m+ uzakta olabildiğinden araç doğdugu gibi despawn edilip olay 'iptal' oluyordu.
+      if (c.mode === 'dispatch' && c.driver === 'ai') continue;
       const d = Math.hypot(c.x - pl.x, c.z - pl.z);
       if (d > 330 || (c.dead && c.exploded && d > 90 && c.burn > 12) || (c.dead && d > 150)) this.removeCar(c);
       else if (c.driver === 'none' && !c.dead && d > 190) this.removeCar(c);
@@ -2320,9 +2468,20 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- kamera
+  /** ASILI KAMERA BEKÇİSİ sayacı: kamera oyuncudan kopmussa 2 sn sonra oyuncuya çakılır. */
+  private camFarT = 0;
   private updateCamera(dt: number) {
     const cam = this.camera, pl = this.pl;
     const t = this.clockT;
+    // KAMERA KURTARMASI: camPos bir kez bozuk/NaN değere düşerse lerp asla kurtulamaz —
+    // kamera SONSUZ dek havada başka bir yerde asılı kalırdı ("kameram karakterimi görmüyor").
+    if (!Number.isFinite(this.camPos.x + this.camPos.y + this.camPos.z) || !Number.isFinite(cam.position.x + cam.position.y + cam.position.z)) {
+      this.camPos.set(pl.x, pl.y + 1.75, pl.z);
+      cam.position.copy(this.camPos);
+      if (!Number.isFinite(this.camYaw)) this.camYaw = pl.yaw;
+      if (!Number.isFinite(this.camPitch)) this.camPitch = -0.12;
+      this.camFarT = 0;
+    }
     let fov = 62;
     if (this.mode === 'menu') {
       const x = -338 + Math.sin(t * 0.07) * 8, z = 14 + Math.sin(t * 0.05) * 10;
@@ -2398,11 +2557,16 @@ export class Game {
       }
     }
     // İç mekânda kamera tavanın üstüne çıkmasın (dışarısı/deniz görünmesin).
+    // Ayrıca İÇ MEKÂNDA kamera mesafesi kısaltılır: odanın duvarı küçük, 3.9 m gerideki
+    // kamera duvarın DIŞINA taşıyor — ekranın yarısı dışarısı, yarısı karanlık oda
+    // görünüyordu ve karakter duvar arkasında "kayboluyordu".
     let indoorCeilCam = Infinity;
     if (this.venues?.inside) indoorCeilCam = Math.min(indoorCeilCam, 3.6);
     if (this.cafe?.inside) indoorCeilCam = Math.min(indoorCeilCam, 3.8);
     if (this.interior?.inside) indoorCeilCam = Math.min(indoorCeilCam, 5.6);
-    if (indoorCeilCam < Infinity) pivot.y = Math.min(pivot.y, indoorCeilCam - 0.3);
+    const indoor = indoorCeilCam < Infinity;
+    if (indoor) pivot.y = Math.min(pivot.y, indoorCeilCam - 0.3);
+    if (indoor && this.camMode !== 3) { dist = Math.min(dist, 2.0); shoulder *= 0.35; }
     const F = _camF.set(Math.sin(yaw) * Math.cos(cp), Math.sin(cp), Math.cos(yaw) * Math.cos(cp));
     const R = _camR.set(-Math.cos(yaw), 0, Math.sin(yaw));
     const desired = _camDesired.copy(pivot).addScaledVector(F, -dist).addScaledVector(R, shoulder);
@@ -2415,11 +2579,19 @@ export class Game {
       if (tHit < len + 0.4) desired.copy(pivot).addScaledVector(dv, Math.max(1.0, tHit - 0.4));
     }
     desired.y = Math.max(desired.y, 0.5 + groundHeight(desired.x, desired.z), WATER_Y + 0.55);
-    if (indoorCeilCam < Infinity) desired.y = Math.min(desired.y, indoorCeilCam - 0.2);
+    if (indoor) desired.y = Math.min(desired.y, indoorCeilCam - 0.2);
     if (this.introT > 0) {
       const k = clamp(1 - this.introT / 1.6, 0, 1), e = k * k * (3 - 2 * k);
       desired.set(this.pl.x + 55 * (1 - e), desired.y + 26 * (1 - e), this.pl.z + 55 * (1 - e));
     }
+    // ASILI KAMERA BEKÇİSİ: normal kamera modunda (kesme sahne/romans/ölüm/ açılış
+    // animasyonu yokken) kamera oyuncudan yatay 18 m+ / dikey 14 m+ kopmussa 2 sn
+    // sonra oyuncuya çakılır — kamera hangi bozuk durumda olursa olsun kurtulur.
+    if (this.introT > 0 || this.dialog.active || this.romance?.busy || pl.dead) this.camFarT = 0;
+    else if (Math.abs(this.camPos.x - pivot.x) > 18 || Math.abs(this.camPos.z - pivot.z) > 18 || Math.abs(this.camPos.y - pivot.y) > 14) {
+      this.camFarT += dt;
+      if (this.camFarT > 2) { this.camPos.copy(desired); this.camFarT = 0; }
+    } else this.camFarT = 0;
     if (car) this.camPos.lerp(desired, Math.min(1, 14 * dt)); else this.camPos.lerp(desired, Math.min(1, 24 * dt));
     if (this.camMode === 2 && car) this.camPos.copy(desired);
     cam.position.copy(this.camPos);
@@ -2499,12 +2671,21 @@ export class Game {
       { x: this.camFwd.x, y: this.camFwd.y, z: this.camFwd.z },
     );
     const c = this.inCar;
+    const pl = this.pl;
     a.setRadioLevel(!!c);
     if (c && !c.dead) {
       const vF = Math.abs(c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw));
-      a.setEngine(vF, Math.max(0, c.throttle), true);
+      a.setEngine(vF, Math.max(0, c.throttle), true, 1, c.type === 'moto' ? 'moto' : 'car');
       a.setSkid(c.skid);
     } else { a.setEngine(0, 0, false); a.setSkid(0); }
+    // SOLUNUM: koşarken kondisyon azalınca nefes sesi (eskiyorken kaba, dinlenince sakin)
+    {
+      const runSpd = Math.hypot(pl.vx, pl.vz);
+      const lvl = !this.inCar && !pl.dead && runSpd > 4.2 ? Math.max(0, Math.min(1, (0.8 - this.stamina) * 2.4)) : this.stamina < 0.3 && !pl.dead ? 0.25 : 0;
+      a.setBreath(lvl);
+    }
+    // DÜŞÜK CAN: kalp atışı (hp < 35)
+    a.setHeart(this.mode === 'playing' && !pl.dead && pl.hp < 35 ? 1 - pl.hp / 35 : 0);
     // Ağır kısım (araç/ped taraması, sıralama) 10 Hz'de bir; motor sesi her adımda güncel kalır.
     this.audT -= dt;
     if (this.audT > 0) return;
@@ -2527,11 +2708,11 @@ export class Game {
       else if (d < d2) { d3 = d2; n3 = n2; d2 = d; n2 = i; }
       else if (d < d3) { d3 = d; n3 = i; }
     }
-    const near: { x: number; z: number; speed: number; throttle: number; yaw: number }[] = [];
+    const near: { x: number; z: number; speed: number; throttle: number; yaw: number; moto: boolean }[] = [];
     for (const idx of [n1, n2, n3]) {
       if (idx < 0) continue;
       const o = this.cars[idx];
-      near.push({ x: o.x, z: o.z, speed: Math.hypot(o.vx, o.vz), throttle: Math.max(0, o.throttle), yaw: o.yaw });
+      near.push({ x: o.x, z: o.z, speed: Math.hypot(o.vx, o.vz), throttle: Math.max(0, o.throttle), yaw: o.yaw, moto: o.type === 'moto' });
     }
     a.setTraffic(near);
     const px = this.pl.x, pz = this.pl.z;

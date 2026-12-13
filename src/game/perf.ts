@@ -33,7 +33,7 @@ export class PerfMeter {
     this.acc += rawDt; if (this.acc < 0.5) return; this.acc = 0;
     const s = this.stats(); if (!s) return;
     const ex = s as Record<string, number | string>;
-    this.el.textContent = `FPS ${s.fps}  (1% düşük ${s.low1pctFps})\nen kötü kare ${s.worstMs} ms\nçizim ${s.calls}  üçgen ${(s.tris / 1000).toFixed(0)}k\nmesh ${ex.meshes ?? '?'} (iskelet ${ex.skinned ?? '?'}) · NPC ${ex.npc ?? '?'}\nupdate p95 ${ex.updP95 ?? '?'} ms\nDPR ${s.dpr}\n${s.gpu.slice(0, 40)}\n[dokun: raporu kopyala]`;
+    this.el.textContent = `FPS ${s.fps}  (1% düşük ${s.low1pctFps})\nen kötü kare ${s.worstMs} ms\nçizim ${s.calls}  üçgen ${(s.tris / 1000).toFixed(0)}k\nmesh ${ex.meshes ?? '?'} (iskelet ${ex.skinned ?? '?'}) · NPC ${ex.npc ?? '?'} · araç ${ex.cars ?? '?'}\nkarakter: ${ex.ply ?? '?'} · kamera ${ex.cam ?? '?'} · konum ${ex.px ?? '?'},${ex.pz ?? '?'}\nupdate p95 ${ex.updP95 ?? '?'} ms\nDPR ${s.dpr}\n${s.gpu.slice(0, 40)}\n[dokun: raporu kopyala]`;
   }
   private copy() { const s = this.stats(); if (!s) return; const t = JSON.stringify(s); try { void navigator.clipboard.writeText(t); this.el.textContent += '\nKOPYALANDI'; } catch { /* */ } }
 }

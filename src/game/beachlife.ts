@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { makeHuman, type HumanModel } from './models';
 import { makeHumanQ, glbReady } from './glbmodels';
+import type { Game } from './Game';
+import { gaitHuman } from './models';
 
 /**
  * Sahil yaşamı: tahta yol üstünde satıcılar, bisikletli/scooterlı NPC'ler ve
@@ -144,50 +146,23 @@ export function buildBeachProps(scene: THREE.Scene, col: Collider, rnd: () => nu
     const f = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.7), flagM); f.position.set(-389.4, 3.1, z); f.rotation.y = Math.PI / 2; scene.add(f);
   }
 
-  // ---- mısır arabası (sahil tahta yolu) ----
-  {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.9, 2.6), new THREE.MeshStandardMaterial({ color: 0xd8dde2, metalness: 0.7, roughness: 0.35 }));
-    body.position.y = 0.85;
-    const grill = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.16, 1.5), new THREE.MeshStandardMaterial({ color: 0x2a2a2e, roughness: 0.6 }));
-    grill.position.set(0, 1.34, 0.15);
-    g.add(body, grill);
-    const cornM = new THREE.MeshStandardMaterial({ color: 0xf2c641, roughness: 0.7 });
-    for (let i = 0; i < 5; i++) {
-      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.42, 8), cornM);
-      c.position.set(-0.36 + (i % 3) * 0.36, 1.5, -0.2 + Math.floor(i / 3) * 0.4); c.rotation.x = 0.3; g.add(c);
-    }
-    const umb = new THREE.Mesh(new THREE.ConeGeometry(1.7, 0.55, 10), new THREE.MeshStandardMaterial({ color: 0xff3f5a, roughness: 0.8 }));
-    umb.position.set(0, 2.75, 0); g.add(umb);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.7, 6), metalM); pole.position.set(0, 1.95, 0); g.add(pole);
-    for (const sz of [-0.9, 0.9]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.1, 12).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1a1a1a })); w.position.set(0, 0.34, sz); g.add(w); }
-    for (const sx of [-0.78, 0.78]) { const s = neon(0.06, 0.05, 2.5, 0xff2f8a); s.position.set(sx, 1.26, 0); g.add(s); }
-    g.position.set(-361.2, 0.25, 34); g.rotation.y = 0; scene.add(g);
-    col.addBox({ minX: -362.2, maxX: -360.2, minZ: 32.6, maxZ: 35.4, h: 2.9 });
-  }
-
-  // ---- pamuk şeker arabası ----
-  {
-    const g = new THREE.Group();
-    const cart = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 1.6), new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.5 }));
-    cart.position.y = 0.7; g.add(cart);
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8, 1.4), new THREE.MeshPhysicalMaterial({ color: 0xcfe6ef, transparent: true, opacity: 0.35, roughness: 0.1, metalness: 0 }));
-    glass.position.y = 1.55; g.add(glass);
-    const floss = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), new THREE.MeshStandardMaterial({ color: 0xff8fd0, roughness: 1 }));
-    floss.position.set(0, 1.7, 0); g.add(floss);
-    const top = new THREE.Mesh(new THREE.ConeGeometry(1.1, 0.45, 8), new THREE.MeshStandardMaterial({ color: 0xff8fd0, roughness: 0.8 }));
-    top.position.y = 2.25; g.add(top);
-    for (const sz of [-0.6, 0.6]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.09, 12).rotateZ(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x1a1a1a })); w.position.set(0, 0.28, sz); g.add(w); }
-    { const s = neon(1.18, 0.05, 0.05, 0x38e8ff); s.position.set(0, 1.98, 0.72); g.add(s); }
-    { const s = neon(1.18, 0.05, 0.05, 0x38e8ff); s.position.set(0, 1.98, -0.72); g.add(s); }
-    g.position.set(-361.2, 0.25, -70); g.rotation.y = 0.15; scene.add(g);
-    col.addBox({ minX: -362, maxX: -360.4, minZ: -71, maxZ: -69, h: 2.4 });
-  }
-
-  // ---- hediyelik tezgâh (tahta yol kenarı) ----
-  {
+  // ---- tahta yol tezgâhları (GERİ GELDİ + etkileşim: yürüyen NPC durup alışveriş yapar) ----
+  // Ortak parça: tezgâh bankosu + tente + üçgen direkler + neon şerit + fiyat panosu.
+  const priceBoard = (txt: string, color: string) => {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#1a1410'; g.fillRect(0, 0, 256, 64);
+    g.fillStyle = color; g.font = 'bold 34px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(txt, 128, 34);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+  };
+  const stall = (z: number, board: string, boardCol: string, tilt: number) => {
     const g = new THREE.Group();
     const table = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.12, 3.0), woodM); table.position.y = 1.0; g.add(table);
+    // alt raf + mal kutusu: düz masa değil, gerçek satış tezgâhı
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 2.6), woodM); shelf.position.set(0, 0.42, 0.1); g.add(shelf);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.34, 0.5), woodM); crate.position.set(-0.2, 0.63, -0.8); crate.castShadow = true; g.add(crate);
     for (const sz of [-1.35, 1.35]) { const leg = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 0.1), woodM); leg.position.set(0, 0.5, sz); g.add(leg); }
     const canopy = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.08, 3.4), new THREE.MeshStandardMaterial({ color: 0x38e8ff, roughness: 0.7 }));
     canopy.position.set(0, 2.5, 0); g.add(canopy);
@@ -195,9 +170,16 @@ export function buildBeachProps(scene: THREE.Scene, col: Collider, rnd: () => nu
     const shirt = new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.9 });
     for (let i = 0; i < 4; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.35, 0.3), shirt); b.position.set(0, 1.25, -1.05 + i * 0.7); g.add(b); }
     for (const sx of [-1.18, 1.18]) { const s = neon(0.05, 0.05, 3.3, 0x9b5de5); s.position.set(sx, 2.42, 0); g.add(s); }
-    g.position.set(-361.2, 0.25, 170); g.rotation.y = -0.1; scene.add(g);
-    col.addBox({ minX: -362.2, maxX: -360.2, minZ: 168.2, maxZ: 171.8, h: 2.6 });
-  }
+    // fiyat panosu (tahta yol tarafına bakar)
+    const board3 = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.24), priceBoard(board, boardCol));
+    board3.position.set(-0.75, 1.62, 1.52); board3.rotation.y = -0.35; g.add(board3);
+    g.position.set(-361.2, 0.25, z); g.rotation.y = tilt; scene.add(g);
+    col.addBox({ minX: -362.2, maxX: -360.2, minZ: z - 1.8, maxZ: z + 1.8, h: 2.6 });
+    return { x: -361.2, z };
+  };
+  stall(34, 'MISIR $5', '#ffd23f', 0);
+  stall(-70, 'PAMUK $4', '#ff8fd0', 0.15);
+  stall(170, 'HEDİYE', '#38e8ff', -0.1);
 }
 
 // ---------------------------------------------------------------- hareketli sahil aktörleri
@@ -216,9 +198,17 @@ interface Actor {
   phase: number;
   lane: number;
   waveT: number;
+  /** önü kapalı: yavaşlama + bekleme + zil/korna + yön değiştirme */
+  stopT?: number; hornT?: number;
+  /** yürüyenler için tezgâh ziyareti: yürür → tezgaha gider → durup alır → yürümeye döner */
+  mode?: 'patrol' | 'goto' | 'buy';
+  tx?: number; tz?: number; buyT?: number; visitCd?: number; snd?: boolean;
 }
 
 interface Vendor { g: THREE.Group; human: HumanModel; phase: number; waveT: number }
+
+/** Tezgâh önü durma noktaları (buildBeachProps'taki tezgâhların karşısı). */
+const STALLS: [number, number][] = [[-359.0, 34], [-359.0, -70], [-359.0, 170]];
 
 const WALK_FILES = ['m_Casual', 'm_Casual2', 'm_Beach', 'm_Worker', 'w_Casual', 'w_Formal', 'w_Punk'];
 
@@ -321,14 +311,16 @@ function makeStanding(file: string) {
   return look();
 }
 
-/** Tahta yolda satıcılar, bisikletliler, scooterlılar; kumsalda gezenler. */
+/** Tahta yolda bisikletliler, scooterlılar, yürüyenler, temizlik işçileri.
+ *  Oyuncu yolu kapatınca yavaşlar, DURUR, zil/korna çalar, uzun süren tıkanmada yön değiştirir. */
 export class BoardwalkLife {
   private actors: Actor[] = [];
   private vendors: Vendor[] = [];
   private t = 0;
   private neon: THREE.MeshBasicMaterial[] = [];
 
-  constructor(private scene: THREE.Scene) {
+  constructor(private g: Game) {
+    const scene = g.scene;
     // Gece neon şeritleri: sabit eşyalarda işaretlenen materyaller burada toplanır.
     scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | undefined;
@@ -344,7 +336,7 @@ export class BoardwalkLife {
       addHelmet(human, pick(HELMETS));
       bike.g.add(human.group);
       const dir = i % 2 ? -1 : 1;
-      this.scene.add(bike.g);
+      scene.add(bike.g);
       this.actors.push({ g: bike.g, human, wheels: bike.wheels, kind: 'bike', z: -300 + i * 150, x: dir > 0 ? -358.4 : -350.9, dir, speed: 5.2 + i * 0.6, phase: Math.random() * 6.28, lane: dir > 0 ? -358.4 : -350.9, waveT: 0 });
     }
     // ---- scooterlılar ----
@@ -357,7 +349,7 @@ export class BoardwalkLife {
       addHelmet(human, pick(HELMETS));
       sc.g.add(human.group);
       const dir = i % 2 ? 1 : -1;
-      this.scene.add(sc.g);
+      scene.add(sc.g);
       this.actors.push({ g: sc.g, human, wheels: sc.wheels, kind: 'scooter', z: -220 + i * 190, x: dir > 0 ? -357.2 : -351.7, dir, speed: 7.5 + i, phase: Math.random() * 6.28, lane: dir > 0 ? -357.2 : -351.7, waveT: 0 });
     }
     // ---- belediye temizlik işçileri (süpürge + yelek) ----
@@ -370,7 +362,7 @@ export class BoardwalkLife {
       head.position.set(0, -1.45, 0.06);
       broom.add(handle, head); broom.position.set(0, -0.6, 0.05); broom.rotation.x = 0.25;
       human.armR.add(broom);
-      this.scene.add(human.group);
+      scene.add(human.group);
       const dir = i % 2 ? -1 : 1;
       const lane = -352.9;
       this.actors.push({ g: human.group, human, wheels: [], kind: 'clean', z: -40 + i * 220, x: lane, dir, speed: 0.75, phase: Math.random() * 6.28, lane, waveT: 0 });
@@ -378,43 +370,101 @@ export class BoardwalkLife {
     // ---- yürüyenler ----
     for (let i = 0; i < 5; i++) {
       const human = makeStanding(pick(WALK_FILES));
-      this.scene.add(human.group);
+      scene.add(human.group);
       const dir = i % 2 ? -1 : 1;
       const lane = dir > 0 ? -355.6 : -353.4;
-      this.actors.push({ g: human.group, human, wheels: [], kind: 'walk', z: -260 + i * 120, x: lane, dir, speed: 1.3 + Math.random() * 0.4, phase: Math.random() * 6.28, lane, waveT: 0 });
+      this.actors.push({ g: human.group, human, wheels: [], kind: 'walk', z: -260 + i * 120, x: lane, dir, speed: 1.3 + Math.random() * 0.4, phase: Math.random() * 6.28, lane, waveT: 0, mode: 'patrol', visitCd: 6 + i * 5 });
     }
-    // ---- satıcılar ----
-    const stalls: [number, number, number, string][] = [
+    // ---- satıcılar (tezgâhların arkasında; arada el sallar) ----
+    const vendorSpots: [number, number, number, string][] = [
       [-360.1, 34, 0.55, 'm_Worker'],
       [-360.1, -70, 0.6, 'w_Casual'],
       [-360.2, 170, 0.25, 'm_Casual2'],
-      [-359.9, 100.7, 1.4, 'm_Casual'],
     ];
-    for (const [x, z, ry, file] of stalls) {
+    for (const [x, z, ry, file] of vendorSpots) {
       const human = makeStanding(file);
       human.group.position.set(x, 0.25, z); human.group.rotation.y = ry;
       human.anim?.play('idle', 1); human.anim?.update(0.1);
-      this.scene.add(human.group);
+      scene.add(human.group);
       this.vendors.push({ g: human.group, human, phase: Math.random() * 6.28, waveT: 0 });
     }
   }
 
   update(dt: number, cx: number, cz: number, night = 0) {
     this.t += dt;
+    const g = this.g, pl = g.pl;
     for (const m of this.neon) { m.opacity = night * 0.95; m.visible = night > 0.2; }
     for (const a of this.actors) {
-      a.z += a.dir * a.speed * dt;
-      if (a.z > 330) { a.z = -330; }
-      else if (a.z < -330) { a.z = 330; }
-      if (Math.abs(a.z) > 330) a.z = -a.dir * 330;
+      // ---- önünü kesen (oyuncu ya da araç) var mı? → yavaşla, dur, zil/korna, yön değiştir
+      const rider = a.kind === 'bike' || a.kind === 'scooter';
+      const walker = a.kind === 'walk';
+      const visiting = walker && (a.mode === 'goto' || a.mode === 'buy');
+      // ---- tezgâh ziyareti: yürüyen NPC arada durur, alışveriş yapar, sonra yürümeye döner
+      if (walker) {
+        a.visitCd = (a.visitCd ?? 0) - dt;
+        if (!a.mode || a.mode === 'patrol') {
+          a.x += (a.lane - a.x) * Math.min(1, dt * 1.5);   // şeride geri toparlan
+          if (a.visitCd <= 0) {
+            if (Math.random() < 0.3) {
+              const s = STALLS[Math.floor(Math.random() * STALLS.length)];
+              if (Math.abs(s[1] - a.z) < 130) { a.mode = 'goto'; a.tx = s[0]; a.tz = s[1] + Math.random() * 2 - 1; }
+              else a.visitCd = 8;
+            } else a.visitCd = 10 + Math.random() * 18;
+          }
+        } else if (a.mode === 'goto') {
+          const dx = a.tx! - a.x, dz = a.tz! - a.z, d = Math.hypot(dx, dz);
+          if (d < 0.55) { a.mode = 'buy'; a.buyT = 3.5 + Math.random() * 3; a.snd = false; }
+          else { a.x += (dx / d) * a.speed * dt; a.z += (dz / d) * a.speed * dt; a.g.rotation.y = Math.atan2(dx, dz); }
+        } else if (a.mode === 'buy') {
+          a.buyT = (a.buyT ?? 0) - dt;
+          if (!a.snd) { a.snd = true; if (Math.hypot(a.x - pl.x, a.z - pl.z) < 45) g.audio.pickup(); }   // satın alma sesi
+          // tezgâha dönük dur
+          a.g.rotation.y = Math.atan2(-361.2 - a.x, a.tz! - a.z);
+          if (a.buyT <= 0) { a.mode = 'patrol'; a.visitCd = 20 + Math.random() * 25; a.g.rotation.y = a.dir > 0 ? 0 : Math.PI; }
+        }
+      }
+      const stopDist = a.kind === 'scooter' ? 5.0 : a.kind === 'bike' ? 4.0 : 1.6;
+      let blocked = false;
+      const az2 = a.z + a.dir * stopDist, ahead = a.z + a.dir * 1.0;
+      const obstacle = (ox: number, oz: number, r: number) => Math.abs(ox - a.x) < r && ((oz - ahead) * a.dir > -0.5) && (oz - az2) * a.dir < stopDist;
+      if (!g.frozen && !visiting && obstacle(pl.x, pl.z, 2.2)) blocked = true;
+      if (!blocked && !visiting) for (const c of g.cars) { if (c.dead || c.driver === 'none') continue; if (obstacle(c.x, c.z, 2.6)) { blocked = true; break; } }
+      // tahta alanına göre yön: şerit sabit; alan dışına çıkmadan (tahta bant x -366..-347) ters yönde dön
+      if (!blocked) { a.stopT = 0; }
+      else {
+        a.stopT = (a.stopT ?? 0) + dt;
+        if (rider && a.stopT > 0.35) {
+          // zil / korna (soğumalı): bisiklet çift çınlama, scooter korna
+          a.hornT = (a.hornT ?? 0) - dt;
+          if (a.hornT <= 0 && Math.abs(a.z - pl.z) < 40) {
+            a.hornT = 3.5;
+            if (a.kind === 'bike') g.audio.bell({ x: a.x, y: 1, z: a.z });
+            else g.audio.scooterHorn({ x: a.x, y: 1, z: a.z });
+          }
+        }
+        if (rider && a.stopT > 4.5) { a.dir = -a.dir; a.stopT = 0; a.hornT = 0; }   // uzun tıkanma: dön
+      }
+      const eff = blocked ? (rider ? 0 : a.speed * 0.25) : a.speed;
+      if (!visiting) {   // ziyaret/bekleme sırasında şerit hareketi yok (kendi hedefi var)
+        a.z += a.dir * eff * dt;
+        if (a.z > 330) { a.z = -330; }
+        else if (a.z < -330) { a.z = 330; }
+        if (Math.abs(a.z) > 330) a.z = -a.dir * 330;
+      }
       a.g.position.set(a.x, 0.25, a.z);
-      a.g.rotation.y = a.dir > 0 ? 0 : Math.PI;
+      if (!visiting) a.g.rotation.y = a.dir > 0 ? 0 : Math.PI;
       const dx = a.x - cx, dz = a.z - cz, d2 = dx * dx + dz * dz;
       a.g.visible = d2 < 200 * 200;
       if (!a.g.visible) continue;
+      // ---- içinden geçme yok: oyuncuyu sürücünün gövdesinden it
+      if (!g.frozen && !g.inCar) {
+        const rad = rider ? 0.85 : 0.55;
+        const pdx = pl.x - a.x, pdz = pl.z - a.z, pd = Math.hypot(pdx, pdz);
+        if (pd > 0.001 && pd < rad && Math.abs(pl.y - 0.25) < 2) { const f = (rad - pd) / pd; pl.x += pdx * f; pl.z += pdz * f; }
+      }
       const near = d2 < 70 * 70;
-      a.phase += dt * a.speed * 1.9;
-      for (const w of a.wheels) w.rotation.x += (a.speed * dt) / 0.32;
+      a.phase += dt * (blocked ? 0.4 : 1) * a.speed * 1.9;
+      for (const w of a.wheels) w.rotation.x += (eff * dt) / 0.32;
       if (a.kind === 'clean') {
         const sw = Math.sin(a.phase * 0.8) * 0.3;
         a.human.legL.rotation.x = sw; a.human.legR.rotation.x = -sw;
@@ -422,11 +472,23 @@ export class BoardwalkLife {
         a.human.rig.rotation.x = 0.12;
         a.human.rig.position.y = Math.abs(Math.sin(a.phase * 0.8)) * 0.03;
       } else if (a.kind === 'walk') {
-        const sw = Math.sin(a.phase) * 0.55;
-        a.human.legL.rotation.x = sw; a.human.legR.rotation.x = -sw;
-        a.human.armL.rotation.x = -sw * 0.8; a.human.armR.rotation.x = sw * 0.8;
-        a.human.rig.position.y = Math.abs(Math.sin(a.phase)) * 0.03;
-        if (near && a.human.anim) { a.human.anim.play('walk', a.speed / 1.4); a.human.anim.update(dt); }
+        if (a.mode === 'buy') {
+          // tezgâh başında: dur, öne uzan (satın alma pozu), GLB varsa idle
+          a.human.legL.rotation.x = 0; a.human.legR.rotation.x = 0;
+          a.human.armL.rotation.x = -0.25; a.human.armR.rotation.x = -0.85 + Math.sin(this.t * 3 + a.phase) * 0.12;
+          a.human.armL.rotation.z = 0; a.human.armR.rotation.z = 0;
+          a.human.rig.rotation.x = 0.08; a.human.rig.position.y = 0;
+          if (near && a.human.anim) { a.human.anim.play('idle', 1); a.human.anim.update(dt); }
+        } else if (!a.human.anim) {
+          gaitHuman(a.human, a.phase, eff, false);   // prosedürel: gerçek yürüyüş döngüsü (diz/bilek/dirsek)
+        } else {
+          const sw = Math.sin(a.phase) * 0.55;
+          a.human.legL.rotation.x = sw; a.human.legR.rotation.x = -sw;
+          a.human.armL.rotation.x = -sw * 0.8; a.human.armR.rotation.x = sw * 0.8;
+          a.human.rig.position.y = Math.abs(Math.sin(a.phase)) * 0.03;
+          a.human.rig.rotation.x = 0;
+          if (near && a.human.anim) { a.human.anim.play('walk', a.speed / 1.4); a.human.anim.update(dt); }
+        }
       } else if (a.kind === 'bike') {
         const p = Math.sin(a.phase);
         a.human.legL.rotation.x = -0.65 + p * 0.2; a.human.legR.rotation.x = -0.65 - p * 0.2;
@@ -443,18 +505,6 @@ export class BoardwalkLife {
         a.human.rig.rotation.x = 0.12 + p;
         a.human.rig.rotation.z = Math.sin(a.phase * 0.45) * 0.015;
       }
-    }
-    for (const v of this.vendors) {
-      const dx = v.g.position.x - cx, dz = v.g.position.z - cz, d2 = dx * dx + dz * dz;
-      v.g.visible = d2 < 170 * 170;
-      if (!v.g.visible) continue;
-      v.human.anim?.play('idle', 1);
-      v.human.anim?.update(dt);
-      if (v.human.anim) continue;
-      const b = Math.sin(this.t * 1.3 + v.phase);
-      v.human.rig.position.y = b * 0.01;
-      v.human.armR.rotation.x = -0.35 + b * 0.1;
-      v.human.armL.rotation.x = 0.1 + Math.sin(this.t * 0.9 + v.phase) * 0.08;
     }
   }
 }

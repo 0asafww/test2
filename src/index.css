@@ -1,16 +1,51 @@
 @import "tailwindcss";
 
-html, body, #root { margin: 0; height: 100%; background: #000; overflow: hidden; }
-body { user-select: none; -webkit-user-select: none; cursor: default; }
-canvas { display: block; outline: none; }
+/* Tasarım belirteçleri: renkler tek yerde (eskiden her bileşende inline hex vardı). */
+@theme {
+  --color-ink: #07030f;
+  --color-panel: #0d0620;
+  --color-panel-2: #0a1424;
+  --color-neon: #ff5fb0;
+  --color-neonsoft: #ffb35c;
+  --color-mint: #7bd88f;
+  --color-amber: #ffd23f;
+  --color-cyan: #38e8ff;
+  --font-display: "Bebas Neue", Impact, "Arial Narrow Bold", sans-serif;
+  --font-body: "Rajdhani", "Segoe UI", system-ui, sans-serif;
+}
 
-/* Dokunmatik: araç göstergesi butonların altında kalmasın; araçtayken mini harita gizlenir. */
-.hud-touch .hud-speedo { display: none; }
-.hud-touch .hud-mini.hud-in-car { display: none; }
-.hud-touch .hud-mini { transform: scale(0.82); transform-origin: bottom left; }
+html, body, #root { margin: 0; height: 100%; background: #000; overflow: hidden; }
+body { user-select: none; -webkit-user-select: none; cursor: default; overscroll-behavior: none; }
+canvas { display: block; outline: none; }
+button { -webkit-tap-highlight-color: transparent; }
+
+/* Klavye/erişilebilirlik: odaklanan öğe görünür olsun. */
+:where(button, [role="button"], input, a, select, textarea):focus-visible {
+  outline: 2px solid #ff5fb0;
+  outline-offset: 2px;
+}
+
+/* HUD sayıları: saat/para/hız her karede değişir, genişlik zıplamasın. */
+.num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 
 @keyframes slideIn { from { transform: translateX(-24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes toastIn { from { transform: translateY(-8px) scale(0.97); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes areaIn { 0% { opacity: 0; transform: translateY(8px); } 8% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes bannerIn { from { transform: translateX(-50%) scale(1.8); opacity: 0; } to { transform: translateX(-50%) scale(1); opacity: 1; } }
 @keyframes wastedIn { 0% { opacity: 0; transform: scale(1.5); letter-spacing: 0.4em; } 40% { opacity: 1; } 100% { opacity: 1; transform: scale(1); letter-spacing: 0.08em; } }
-@keyframes blinkStar { 50% { opacity: 0.15; } }
+@keyframes blinkStar { 50% { opacity: 0.2; } }
+@keyframes panelIn { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes popIn { from { opacity: 0; transform: scale(0.9); } to { opacity: 1; transform: none; } }
+@keyframes phoneUp { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.anim-panel { animation: panelIn 0.18s ease-out; }
+.anim-toast { animation: toastIn 0.2s ease-out; }
+.anim-pop { animation: popIn 0.16s ease-out; }
+.anim-phone { animation: phoneUp 0.22s ease-out; }
+.anim-fade { animation: fadeIn 0.25s ease-out; }
+
+/* Hareketi azalt tercihi: süsleme animasyonları kapansın (erişilebilirlik). */
+@media (prefers-reduced-motion: reduce) {
+  .anim-panel, .anim-toast, .anim-pop, .anim-phone, .anim-fade { animation: none; }
+}
