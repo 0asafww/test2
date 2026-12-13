@@ -37,6 +37,26 @@ function rngOf(seed: number) {
   };
 }
 
+/** Prosedüel roughnessMap (gri, linear): yüzeylere ışık altında doku değişimi
+ *  verir. Tek seferlik canvas; kare başına maliyeti yoktur. Yol için lekeler
+ *  gidiş yönünde uzar (v ekseni), arazi/zemin için benekli olur. */
+function roughnessNoise(w: number, h: number, base: number, vary: number, streak: boolean) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d')!;
+  g.fillStyle = `rgb(${base},${base},${base})`;
+  g.fillRect(0, 0, w, h);
+  for (let i = 0; i < w * h / 8; i++) {
+    const v = Math.round(base + (Math.random() - 0.5) * vary);
+    g.fillStyle = `rgb(${v},${v},${v})`;
+    if (streak) g.fillRect(Math.random() * w, Math.random() * h, 2, 5 + Math.random() * 15);
+    else g.fillRect(Math.random() * w, Math.random() * h, 3, 3);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
 function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, srgb = true) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -81,6 +101,7 @@ export class OpenWorld {
   private roofMat: THREE.MeshStandardMaterial;
   private treeMat: THREE.MeshStandardMaterial;
   private lakeMat: THREE.MeshStandardMaterial;
+  private roughMaps: THREE.Texture[] = [];
   private lampMat: THREE.MeshBasicMaterial;
   private waterMat: THREE.Material;
   private treeGeo: THREE.BufferGeometry;
@@ -111,7 +132,14 @@ export class OpenWorld {
       g.fillStyle = '#c8c8c8'; g.fillRect(0, 0, 128, 128);
       for (let i = 0; i < 3500; i++) { const v = 150 + Math.floor(Math.random() * 90); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.5); }
     });
-    this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.96, metalness: 0 });
+    // PBR yüzey detayı: roughnessMap'ler bir kez üretilir; lastik/yağ izleri yol
+    // boyunca uzar, arazi ve kaldırımda benekli değişim olur. Kare maliyeti yok.
+    const roadRough = roughnessNoise(128, 256, 225, 55, true);
+    const groundRough = roughnessNoise(256, 256, 210, 70, false);
+    const terrainRough = roughnessNoise(256, 256, 215, 65, false);
+    const wallRough = roughnessNoise(128, 128, 215, 45, false);
+    this.roughMaps.push(roadRough, groundRough, terrainRough, wallRough);
+    this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.96, roughnessMap: terrainRough, metalness: 0 });
     const asphalt = canvasTexture(192, 128, (g) => {
       g.fillStyle = '#54575e'; g.fillRect(0, 0, 192, 128);
       for (let i = 0; i < 2600; i++) { const v = 70 + Math.floor(Math.random() * 50); g.fillStyle = `rgb(${v},${v},${v + 3})`; g.fillRect(Math.random() * 192, Math.random() * 128, 2, 2); }
@@ -130,8 +158,8 @@ export class OpenWorld {
       });
     });
     asphalt.anisotropy = 8;
-    this.roadMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.9, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    this.plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.roadMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.9, roughnessMap: roadRough, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, roughnessMap: groundRough, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     const facade = canvasTexture(128, 128, (g) => {
       g.fillStyle = '#f2f2f0'; g.fillRect(0, 0, 128, 128);
       for (let i = 0; i < 700; i++) { const v = 215 + Math.floor(Math.random() * 30); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
@@ -142,7 +170,7 @@ export class OpenWorld {
         if (Math.random() < 0.55) { g.fillStyle = Math.random() < 0.5 ? '#ffd98a' : '#fff1c2'; g.fillRect(cx * 64 + 18, cy * 64 + 16, 26, 30); }
       }
     }, true);
-    this.wallMat = new THREE.MeshStandardMaterial({ map: facade, vertexColors: true, roughness: 0.82, metalness: 0, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });
+    this.wallMat = new THREE.MeshStandardMaterial({ map: facade, vertexColors: true, roughness: 0.82, roughnessMap: wallRough, metalness: 0, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });
     this.windowMat = this.wallMat;
     this.roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.lakeMat = new THREE.MeshStandardMaterial({ color: 0x2e7cb5, roughness: 0.14, metalness: 0.5, transparent: true, opacity: 0.94 });
@@ -659,7 +687,9 @@ export class OpenWorld {
       this.disposeDetail(c);
     }
     this.scene.remove(this.group);
-    for (const m of [this.terrainMat, this.roadMat, this.plainMat, this.wallMat, this.roofMat, this.treeMat]) m.dispose();
+    for (const m of [this.terrainMat, this.roadMat, this.plainMat, this.wallMat, this.roofMat, this.treeMat, this.lakeMat]) m.dispose();
+    for (const t of this.roughMaps) t.dispose();
+    this.signalGeo.dispose(); this.signalMat.dispose();
     this.treeGeo.dispose(); this.rockGeo.dispose(); this.lampGeo.dispose();
   }
 }

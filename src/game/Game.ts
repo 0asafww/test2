@@ -55,10 +55,10 @@ const GradeShader = {
       float l=dot(col,vec3(0.299,0.587,0.114));
       col=mix(vec3(l),col,0.93);
       col=col/(1.0+max(col-0.85,0.0)*0.25);
-      col=(col-0.5)*1.1+0.5;
-      col=mix(col,col*col*(3.0-2.0*col),0.22);
-      col*=mix(vec3(0.99,0.97,1.04),vec3(1.04,1.0,0.95),smoothstep(0.2,0.8,l));
-      col*=1.0-smoothstep(0.12,0.6,r2)*0.5;
+      col=(col-0.5)*1.14+0.5;
+      col=mix(col,col*col*(3.0-2.0*col),0.3);
+      col*=mix(vec3(0.99,0.97,1.05),vec3(1.05,1.0,0.94),smoothstep(0.2,0.8,l));
+      col*=1.0-smoothstep(0.08,0.62,r2)*0.58;
       col+=(h(uv*vec2(1000.0,700.0)+time)-0.5)*0.03;
       col=mix(col,col*vec3(1.25,0.55,0.55),hurt*0.55);
       col=mix(col,vec3(l)*vec3(1.0,0.82,0.8),dead*0.92);
@@ -324,7 +324,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.toneMappingExposure = 1.06;
     this.camera = new THREE.PerspectiveCamera(62, w / h, 0.4, 2800);
     this.camera.position.set(-340, 4, 10);
     this.scene.add(this.camera);

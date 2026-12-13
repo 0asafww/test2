@@ -115,7 +115,8 @@ export class World {
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, col: Colliders) {
     this.scene = scene; this.col = col; this.renderer = renderer;
     this.pmrem = new THREE.PMREMGenerator(renderer);
-    scene.fog = new THREE.Fog(0x888888, 60, 1100);
+    // Sis: ufukta gökyüzüyle kaynaşır; yakın plakayı yıkamasın diye yakını ileri alındı
+    scene.fog = new THREE.Fog(0x888888, 120, 1100);
 
     // Gökyüzü
     this.skyMat = new THREE.ShaderMaterial({
@@ -370,7 +371,7 @@ export class World {
     this.rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 1000);
     this.scene.environment = this.rt.texture;
     const sc = this.scene as THREE.Scene & { environmentIntensity?: number };
-    sc.environmentIntensity = 0.55;
+    sc.environmentIntensity = 0.7;
     old?.dispose();
   }
 
