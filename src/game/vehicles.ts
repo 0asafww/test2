@@ -172,7 +172,7 @@ export function stepCar(g: Game, c: Car, dt: number) {
   // Hava direnci hızın karesiyle artar; yüksek hızda gaz kesince araç kendi kendine yavaşlar.
   vF -= Math.sign(vF) * Math.min(Math.abs(vF), 0.0016 * vF * vF) * dt;
   vF *= Math.exp(-0.03 * dt);
-  if (c.vy > -2 && c.y - (c.lastGh ?? c.y) < 0.35) vF -= Math.sin(c.gPitch ?? 0) * 9.81 * 0.4 * dt;
+  if (c.vy > -2 && c.y - (c.lastGh ?? c.y) < 0.35) vF -= Math.sin(c.tp ?? 0) * 9.81 * 0.4 * dt;
   // Islak asfalt tutuşu düşürür: yağmurda araç daha kolay kayar.
   const wet = g.weather ? g.weather.k : 0;
   let skid = 0;
@@ -272,10 +272,9 @@ export function stepCar(g: Game, c: Car, dt: number) {
   const halfLen = c.halfLen * 0.82, halfW = c.halfW * 0.82;
   const frontH = groundHeight(c.x + fx3 * halfLen, c.z + fz3 * halfLen, c.y), rearH = groundHeight(c.x - fx3 * halfLen, c.z - fz3 * halfLen, c.y);
   const leftH = groundHeight(c.x - rx3 * halfW, c.z - rz3 * halfW, c.y), rightH = groundHeight(c.x + rx3 * halfW, c.z + rz3 * halfW, c.y);
-  const rawPitch = clamp(Math.atan2(frontH - rearH, halfLen * 2), -0.5, 0.5), rawRoll = clamp(Math.atan2(leftH - rightH, halfW * 2), -0.4, 0.4);
-  c.gPitch = c.gPitch === undefined ? rawPitch : damp(c.gPitch, rawPitch, 8, dt);
-  c.gRoll = c.gRoll === undefined ? rawRoll : damp(c.gRoll, rawRoll, 8, dt);
-  m.group.rotation.set(-c.gPitch, c.yaw, c.gRoll, 'YXZ');
+  c.tp = damp(c.tp ?? 0, clamp(Math.atan2(frontH - rearH, halfLen * 2), -0.5, 0.5), 9, dt);
+  c.tr = damp(c.tr ?? 0, clamp(Math.atan2(leftH - rightH, halfW * 2), -0.4, 0.4), 9, dt);
+  m.group.rotation.set(-c.tp, c.yaw, c.tr, 'YXZ');
   m.body.rotation.set(c.pitch, 0, c.roll + c.rollV * 0.15);
   for (const s of m.spins) s.rotation.x += (vF * dt) / m.spec.wheelR;
   for (const s of m.steers) s.rotation.y = -c.steerCur;

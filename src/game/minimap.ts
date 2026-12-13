@@ -238,7 +238,10 @@ export function drawRoomMap(gm: Game, g: CanvasRenderingContext2D, W: number, H:
   g.save(); g.translate(X(px), Z(pz)); g.rotate(-gm.pl.yaw + Math.PI); g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 2;
   g.beginPath(); g.moveTo(0, -8); g.lineTo(5, 6); g.lineTo(0, 3); g.lineTo(-5, 6); g.closePath(); g.fill(); g.stroke(); g.restore();
 }
+let miniTick = 0;
 export function drawMinimap(gm: Game) {
+  // Her karede 2000²'lik haritayı yeniden ölçekleyip çizmek pahalı: 30 fps'e indir.
+  if ((miniTick++ & 1) === 1) return;
   const el = gm.getMini();
   if (!el) return;
   if (el !== gm.miniEl) { gm.miniEl = el; gm.mapCtx = el.getContext('2d'); }

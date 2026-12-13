@@ -8,7 +8,8 @@ export interface Car {
   hp: number; maxHp: number; driver: 'none' | 'ai' | 'cop' | 'player';
   mode: 'traffic' | 'chase' | 'idle' | 'dispatch';
   throttle: number; steer: number; brake: number; hand: boolean; steerCur: number;
-  pitch: number; roll: number; rollV: number; lastVF: number; lastGh?: number; gPitch?: number; gRoll?: number;
+  pitch: number; roll: number; rollV: number; lastVF: number; lastGh?: number;
+  tp?: number; tr?: number;
   nodeA: number; prevA: number; edge: number; edgeDir: number; pi: number;
   burn: number; dead: boolean; exploded: boolean; halfLen: number; halfW: number; keep: boolean;
   stuck: number; reverse: number; revSteer: number; police: boolean; mass: number; accel: number; maxSpeed: number;

@@ -18,7 +18,7 @@ const arr = (x: unknown, len: number, f: (v: unknown) => unknown, d: unknown) =>
 export function migrate(raw: unknown, nOutfits: number): SaveData | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = raw as Record<string, unknown>;
-  if (d.v !== 1 && d.v !== 2) return null;           // bilinmeyen/gelecek sürüm: dokunma
+  if (d.v !== 1 && d.v !== 2 && d.v !== SAVE_VERSION) return null;  // bilinmeyen/gelecek sürüm: dokunma
   if (typeof d.money !== 'number' || !isFinite(d.money)) return null;
   const owned = arr(d.owned, 5, v => !!v, false) as boolean[]; owned[0] = true;
   return {

@@ -25,6 +25,7 @@ import { CityEvents } from './events';
 import { Interior } from './interior';
 import { Romance } from './romance';
 import { BoardwalkLife } from './beachlife';
+import { Wildlife } from './wildlife';
 import { buildGasStation, type GasStation } from './gasstation';
 import { buildMissions, type Mission } from './missions';
 import type { Car, Ped, Pickup, Rocket, HudState, ShopState, ShopItem, ToastKind } from './types';
@@ -55,10 +56,10 @@ const GradeShader = {
       float l=dot(col,vec3(0.299,0.587,0.114));
       col=mix(vec3(l),col,0.93);
       col=col/(1.0+max(col-0.85,0.0)*0.25);
-      col=(col-0.5)*1.1+0.5;
-      col=mix(col,col*col*(3.0-2.0*col),0.22);
-      col*=mix(vec3(0.99,0.97,1.04),vec3(1.04,1.0,0.95),smoothstep(0.2,0.8,l));
-      col*=1.0-smoothstep(0.12,0.6,r2)*0.5;
+      col=(col-0.5)*1.14+0.5;
+      col=mix(col,col*col*(3.0-2.0*col),0.3);
+      col*=mix(vec3(0.99,0.97,1.05),vec3(1.05,1.0,0.94),smoothstep(0.2,0.8,l));
+      col*=1.0-smoothstep(0.08,0.62,r2)*0.58;
       col+=(h(uv*vec2(1000.0,700.0)+time)-0.5)*0.03;
       col=mix(col,col*vec3(1.25,0.55,0.55),hurt*0.55);
       col=mix(col,vec3(l)*vec3(1.0,0.82,0.8),dead*0.92);
@@ -323,7 +324,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.toneMappingExposure = 1.06;
     this.camera = new THREE.PerspectiveCamera(62, w / h, 0.4, 2800);
     this.camera.position.set(-340, 4, 10);
     this.scene.add(this.camera);
@@ -350,6 +351,7 @@ export class Game {
     this.weather = new Weather(this);
     this.animals = new AnimalManager(this);
     this.beachLife = new BoardwalkLife(this);
+    this.wildlife = new Wildlife(this);
     this.ambience = new Ambience(this);
     this.fx = new Particles(this.scene);
     this.gasStations = buildGasStation(this);
@@ -510,6 +512,8 @@ export class Game {
     this.mode = 'playing'; this.paused = false; this.bustedT = 0; this.arrestT = 0;
     this.hour = 17.6; this.world.setHour(this.hour);
     this.camYaw = -Math.PI / 2; this.camPitch = -0.1;
+    this.camSnap = true;
+    this.cam0 = null;
     this.startMission(0);
     this.startAtHome();
     this.snapCamera();
@@ -602,6 +606,9 @@ export class Game {
       fuel: keep ? 1 : rand(0.35, 1),
     };
     this.cars.push(c);
+    // AI/polis araçları yola bağlanmalı: edge/pi varsayılan 0 kalırsa takip ve trafik
+    // yapay zekâsı rastgele bir yola doğru sürüyordu (araçlar yoldan çıkıyordu).
+    if (driver === 'ai' || driver === 'cop') ROADS.place(c);
     return c;
   }
   removeCar(c: Car) {
@@ -686,7 +693,7 @@ export class Game {
       coverX: x, coverZ: z, hasCover: false, coverT: 0, peekT: 0, burst: 0,
       stuckT: 0, avoidT: 0, avoidDir: 1, lastX: x, lastZ: z, checkT: Math.random(),
       callT: 0, witness: false, name: o.name, warned: false, waveId: 0,
-      wpx: x, wpz: z, wpT: 0, riding: false, follow: false, decided: false, barkT: 0, dodgeT: Math.random(),
+      wpx: x, wpz: z, wpT: 0, riding: false, follow: kind === 'ally', decided: false, barkT: 0, dodgeT: Math.random(),
     };
     if (kind === 'civ' || ambientCop) pedPlace(p);
     this.peds.push(p);
@@ -900,7 +907,7 @@ export class Game {
     this.grade.uniforms.hurt.value = this.hurt;
     this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
     this.bloom.strength = 0.26 + this.world.night * 0.2;
-    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); }     if (inside) { f.near = 80; f.far = 120; } else { f.near = 60; }
+    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); }     if (inside) { f.near = 80; f.far = 120; } else { f.near = 120; }
     }
     const tRender0 = probeOn ? performance.now() : 0;
     try {
@@ -947,6 +954,7 @@ export class Game {
     this.fires.update(dt);
     this.animals.update(dt);
     this.beachLife.update(dt, this.pl.x, this.pl.z, this.world.night);
+    this.wildlife.update(dt, this.world.night);
     this.ambience.update(dt);
     this.cafe.update(dt); this.venues.update(dt); this.updateDisc(dt);
     this.interior.update(dt);
@@ -1076,6 +1084,15 @@ export class Game {
       if (!pl.model.group.parent) this.scene.add(pl.model.group);
       this.toast('Konum onarıldı');
     }
+    // Bankta oturma: hareket kilidi; bir yön tuşu kaldırır.
+    if (this.seat && !pl.dead) {
+      const kk = this.keys;
+      if (kk.has('KeyW') || kk.has('KeyS') || kk.has('KeyA') || kk.has('KeyD') || kk.has('Space')) this.standUp();
+      else {
+        pl.x = this.seat.x; pl.z = this.seat.z; pl.y = this.seat.y;
+        pl.vx = pl.vz = pl.vy = 0; pl.yaw = this.seat.yaw; this.swimming = false;
+      }
+    }
     const frozen = this.frozen || pl.dead;
     let fw = 0, st = 0;
     if (!frozen) { fw = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0); st = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0); }
@@ -1175,6 +1192,30 @@ export class Game {
     const pl = this.pl, m = pl.model;
     pl.phase += dt * (3 + sp * 1.5);
     m.group.visible = (!this.inCar || this.inCar.type === 'moto') && this.camMode !== 3;   // birinci şahısta gövde kapalı
+    // Otururken konum sabit: zıplama/yerçekimi/kayma konumu oynatmasın.
+    if (this.seat && !pl.dead) {
+      pl.x = this.seat.x; pl.z = this.seat.z; pl.y = this.seat.y;
+      pl.vx = pl.vz = pl.vy = 0;
+    }
+    // ---- bankta oturma pozu: kalça oturak yüksekliğinde, uyluklar öne kıvrık, sırt dik
+    if (this.seat && !pl.dead && !this.inCar) {
+      m.guns.forEach((gn) => (gn.visible = false));
+      m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.set(0, pl.yaw, 0); m.group.visible = this.camMode !== 3;
+      if (m.anim) {
+        // GLB iskeleti: hazır 'sit' pozu kalçayı oturak yüksekliğine indirir ve dizleri kırar.
+        m.anim.pose = 'sit'; m.anim.play('idle', 1); m.anim.update(dt);
+      } else {
+        // Prosedürel model: kalça oturakta, uyluklar önde, dizler 90°, eller diz üstünde.
+        m.rig.position.y = -0.44; m.rig.position.z = 0; m.rig.rotation.x = 0.06; m.rig.rotation.z = 0;
+        m.legL.rotation.x = m.legR.rotation.x = -1.45;
+        m.legL.rotation.z = 0.05; m.legR.rotation.z = -0.05;
+        if (m.kneeL && m.kneeR) { m.kneeL.rotation.x = m.kneeR.rotation.x = 1.4; }
+        if (m.footL && m.footR) { m.footL.rotation.x = m.footR.rotation.x = -0.15; }
+        m.armL.rotation.x = -0.32; m.armR.rotation.x = -0.32;
+        m.armL.rotation.z = 0.12; m.armR.rotation.z = -0.12;
+      }
+      return;
+    }
     // hayvan sevme / besleme: çömel, elini uzat, sıvazla (prosedürel modelde tam el animasyonu)
     if (this.petAct && !pl.dead && !this.swimming) {
       this.petAct.t -= dt;
@@ -1329,8 +1370,24 @@ export class Game {
     }
     return null;
   }
+  /** Bankta otur: konum sabitlenir, kamera serbest kalır. */
+  sitAt(s: { x: number; z: number; y: number; yaw: number }) {
+    const pl = this.pl;
+    pl.x = s.x; pl.z = s.z; pl.y = s.y; pl.vx = pl.vz = pl.vy = 0; pl.yaw = s.yaw;
+    this.camYaw = s.yaw; this.camPitch = -0.06;
+    this.seat = s;
+    this.toast('Oturdun — kalkmak için E veya hareket');
+  }
+  standUp() {
+    const s = this.seat; this.seat = null;
+    if (!s) return;
+    const pl = this.pl;
+    pl.x = s.x + Math.sin(s.yaw) * 0.9; pl.z = s.z + Math.cos(s.yaw) * 0.9;
+    pl.y = groundHeight(pl.x, pl.z);
+  }
   interact() {
     if (this.pl.dead || this.bustedT > 0) return;
+    if (this.seat) { this.standUp(); return; }
     if (this.interior?.busy) { this.interior.press(); return; }
     const sp = this.nearSpot();
     if (this.inCar) { if (sp) { this.useSpot(sp); return; } this.exitCar(); return; }
@@ -1342,6 +1399,8 @@ export class Game {
     }
     if (best && (!sp || bd < 3.2)) { this.enterCar(best); return; }
     if (sp) { this.useSpot(sp); return; }
+    const seat = this.world.open.nearestSeat(this.pl.x, this.pl.z, 1.8);
+    if (seat) { this.sitAt(seat); return; }
     this.animals.petNearest();
   }
   private useSpot(sp: Spot) {
@@ -1452,7 +1511,9 @@ export class Game {
   hasSave() { return this.saveExists; }
   ctxLost = false;
   readonly roads = ROADS;
-  fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter; ambience!: Ambience; beachLife!: BoardwalkLife;
+  /** Oturulan bank (null = ayakta). */
+  seat: { x: number; z: number; y: number; yaw: number } | null = null;
+  fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter; ambience!: Ambience; beachLife!: BoardwalkLife; wildlife!: Wildlife;
   gpsInfo() { return this.gpsRoute ? this.gpsRoute.length : 0; }
   /** QA: iskeletli gövde birleştirme sayıları (kaç model, kaç parça, kaç başarısız). */
   skinInfo() { return skinMergeInfo(); }
@@ -1711,6 +1772,7 @@ export class Game {
     }
     const pl = this.pl;
     this.swimming = false;
+    this.seat = null;
     pl.x = x; pl.z = z; pl.y = groundHeight(x, z); pl.vx = pl.vz = pl.vy = 0; pl.yaw = yaw; this.camYaw = yaw; this.camPitch = -0.1;
     pl.model.group.visible = true;
   }
@@ -2481,6 +2543,8 @@ export class Game {
   // ---------------------------------------------------------------- kamera
   /** ASILI KAMERA BEKÇİSİ sayacı: kamera oyuncudan kopmussa 2 sn sonra oyuncuya çakılır. */
   private camFarT = 0;
+  /** Kamera bir sonraki karede ışınlanmalı (oyun başı/teleport): uzaktan uçma animasyonu yok. */
+  private camSnap = false;
   private updateCamera(dt: number) {
     const cam = this.camera, pl = this.pl;
     const t = this.clockT;
@@ -2507,8 +2571,9 @@ export class Game {
     const k = this.keys;
     if (dlg) {
       const f = this.dialog.focus ? this.dialog.focus() : [pl.x, pl.z];
-      if (!this.cam0) this.cineFocus.set(f[0], pl.y + 1.4, f[1]);
-      else this.cineFocus.lerp(_camLook.set(f[0], pl.y + 1.4, f[1]), Math.min(1, 3 * dt));
+      _camLook.set(f[0], pl.y + 1.4, f[1]);
+      if (this.cineFocus.distanceToSquared(_camLook) > 60 * 60) this.cineFocus.copy(_camLook);
+      this.cineFocus.lerp(_camLook, Math.min(1, 3 * dt));
       this.cineA += dt * 0.1;
       const r = 4.6, desired = new THREE.Vector3(this.cineFocus.x + Math.sin(this.cineA) * r, this.cineFocus.y + 0.4 + Math.sin(this.cineA * 0.7) * 0.4, this.cineFocus.z + Math.cos(this.cineA) * r);
       if (this.cam0) { this.cam0.lerp(desired, Math.min(1, 2.5 * dt)); } else this.cam0 = desired.clone();
@@ -2592,6 +2657,11 @@ export class Game {
     }
     desired.y = Math.max(desired.y, 0.5 + groundHeight(desired.x, desired.z), WATER_Y + 0.55);
     if (indoor) desired.y = Math.min(desired.y, indoorCeilCam - 0.2);
+    if (this.camSnap || this.camPos.distanceToSquared(desired) > 40 * 40) {
+      this.camSnap = false;
+      this.camPos.copy(desired);
+      this.camFarT = 0;
+    }
     // ASILI KAMERA BEKÇİSİ: normal kamera modunda (kesme sahne/romans/ölüm/ açılış
     // animasyonu yokken) kamera oyuncudan yatay 18 m+ / dikey 14 m+ kopmussa 2 sn
     // sonra oyuncuya çakılır — kamera hangi bozuk durumda olursa olsun kurtulur.
