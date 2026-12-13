@@ -74,12 +74,17 @@ export async function loadGlbAssets(onProgress?: (done: number, total: number) =
     }
   } catch { /* */ }
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
+  // Bir istek askıda kalırsa (yavaş ağ, takılan bağlantı) açılış sonsuza kadar beklemesin.
+  const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> => Promise.race([
+    p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('model zaman aşımı')), ms)),
+  ]);
   const total = 2 + Object.keys(Q_URLS).length;
   let done = 0; const tick = () => { done++; onProgress?.(done, total); };
   // Şehir paketi kritik: bir kez yeniden dene (geçici ağ hatası açılışı çökertmesin).
   let pair: [GLTF, GLTF];
-  try { pair = await Promise.all([parse(cityUrl, loader), parse(cityLodUrl, loader)]); }
-  catch { pair = await Promise.all([parse(cityUrl, loader), parse(cityLodUrl, loader)]); }
+  const loadPair = () => Promise.all([withTimeout(parse(cityUrl, loader), 30000), withTimeout(parse(cityLodUrl, loader), 30000)]);
+  try { pair = await loadPair(); }
+  catch { pair = await loadPair(); }
   const [city, cityLod] = pair; tick(); tick();
   const q: Record<string, GLTF> = {};
   // ~90 dosyayı aynı anda indirmek/ayrıştırmak telefonda bellek patlaması yapar:
@@ -88,7 +93,7 @@ export async function loadGlbAssets(onProgress?: (done: number, total: number) =
   for (let i = 0; i < entries.length; i += 4) {
     await Promise.all(entries.slice(i, i + 4).map(async ([path, url]) => {
       const nm = path.split('/').pop()!.replace('.glb', '');
-      try { q[nm] = await parse(url, loader); }
+      try { q[nm] = await withTimeout(parse(url, loader), 12000); }
       catch (e) { console.warn('Model yüklenemedi, atlanıyor:', nm, e); }
       finally { tick(); }
     }));

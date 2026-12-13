@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { WM } from './worldmap';
+import { WM, inlandDistAt } from './worldmap';
 import { SEA_LEVEL, Surface } from './mapgen';
 import { DECK, RC, type REdge } from './roadnet';
 import type { Colliders } from './physics';
+import { disposeGroup } from './architecture';
+import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
+import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
+
+type ParkSite = { x: number; z: number; hw: number; hd: number; y: number; seed: number };
+export type Seat = { x: number; z: number; y: number; yaw: number; park: boolean };
 
 export const CH = 200;
 const HALF = WM.map.half;
@@ -13,13 +19,16 @@ const LOD_DIST = [330, 700, 1250];
 
 export interface Building {
   x: number; z: number; w: number; d: number; h: number; ang: number; y0: number;
-  r: number; g: number; b: number; gable: boolean; hub: number; seed: number;
+  r: number; g: number; b: number; hub: number; seed: number;
+  /** Mimari aile, kat sayısı, yola bakan yerel yüz (+1/-1) ve semt karakteri. */
+  kind: ArchKind; floors: number; face: number; district: string;
 }
 
 interface Chunk {
   ci: number; cj: number; cx: number; cz: number;
   terrain: THREE.Mesh | null; lod: number;
   detail: THREE.Group | null;
+  bg: THREE.Group | null; blod: number;
   nb: number; nt: number;
 }
 
@@ -50,13 +59,6 @@ function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D)
   return t;
 }
 
-const PAL: Record<string, [number, number, number][]> = {
-  city: [[0.62, 0.7, 0.8], [0.72, 0.78, 0.86], [0.55, 0.6, 0.7], [0.84, 0.86, 0.9], [0.95, 0.9, 0.82]],
-  coast: [[0.98, 0.95, 0.86], [0.88, 0.94, 0.9], [0.99, 0.87, 0.76], [0.92, 0.9, 0.96]],
-  lake: [[0.9, 0.84, 0.74], [0.82, 0.88, 0.84], [0.96, 0.9, 0.8]],
-  mountain: [[0.62, 0.45, 0.32], [0.72, 0.58, 0.42], [0.55, 0.5, 0.44], [0.8, 0.7, 0.55]],
-  plain: [[0.94, 0.9, 0.84], [0.88, 0.84, 0.78], [0.96, 0.88, 0.8], [0.86, 0.9, 0.88], [0.98, 0.84, 0.88]],
-};
 
 function buildingsList(): Building[] {
   const out: Building[] = [];
@@ -99,7 +101,6 @@ function buildingsList(): Building[] {
     const { best, d: hd } = hubIdx(e.xs[mi], e.zs[mi]);
     if (best < 0) continue;
     const hub = roads.hubs[best];
-    const palette = PAL[hub.kind] ?? PAL.plain;
     let acc = 0, next = 6 + rnd() * 6;
     for (let i = 1; i < e.xs.length; i++) {
       const dx = e.xs[i] - e.xs[i - 1], dz = e.zs[i] - e.zs[i - 1];
@@ -134,16 +135,47 @@ function buildingsList(): Building[] {
           if (hit && hit.d < roads.edges[hit.edge].width * 0.5 + 3.4) { ok = false; break; }
         }
         if (!ok || hmax - hmin > 2.4) continue;
-        let h: number;
-        if (hub.kind === 'city') h = f < 0.22 ? 7 + rnd() * 7 : 9 + Math.pow(f, 1.5) * 54 * (0.35 + rnd() * 0.65);
-        else if (hub.kind === 'mountain') h = 4.5 + rnd() * 3.5;
-        else h = 5.5 + rnd() * 8 * (0.4 + f);
-        const c = palette[Math.floor(rnd() * palette.length)];
-        const k = 0.9 + rnd() * 0.2;
+        // ---- parsel kullanımı: semt karakterine göre mimari aile
+        // Kıyıya yakın parseller hub etiketinden bağımsız olarak sahil karakteri alır
+        // (haritada tek bir "coast" hub'ı var; sahilin tamamı ev/villa olmalı).
+        // inlandDistAt: denizden içeri doğru mesafe (land üzerinde > 0).
+        const district = inlandDistAt(cx, cz) < 120 ? 'coast' : hub.kind;
+        const r2 = rnd();
+        let kind: ArchKind;
+        if (district === 'city') {
+          if (f > 0.48 && r2 < 0.62) kind = 'tower';
+          else if (r2 < 0.3) kind = 'office';
+          else if (r2 < 0.58) kind = 'apartment';
+          else if (r2 < 0.84) kind = 'shop';
+          else kind = 'hotel';
+        } else if (district === 'coast') {
+          if (r2 < 0.3) kind = 'house';
+          else if (r2 < 0.55) kind = 'villa';
+          else if (r2 < 0.75) kind = 'duplex';
+          else if (r2 < 0.92) kind = 'shop';
+          else kind = 'hotel';
+        } else if (district === 'mountain') {
+          kind = r2 < 0.55 ? 'house' : r2 < 0.72 ? 'duplex' : r2 < 0.9 ? 'warehouse' : 'factory';
+        } else if (district === 'lake') {
+          kind = r2 < 0.6 ? 'house' : r2 < 0.82 ? 'duplex' : 'villa';
+        } else {
+          kind = r2 < 0.42 ? 'house' : r2 < 0.62 ? 'duplex' : r2 < 0.78 ? 'shop' : r2 < 0.92 ? 'warehouse' : 'factory';
+        }
+        const floorH = kind === 'tower' ? 3.7 : kind === 'factory' || kind === 'warehouse' ? 7.2 : kind === 'shop' ? 4.3 : 3.05;
+        let floors: number;
+        if (kind === 'tower') floors = 9 + Math.round(Math.pow(f, 1.1) * 17 * (0.4 + rnd() * 0.6));
+        else if (kind === 'office') floors = 5 + Math.round(rnd() * (4 + f * 6));
+        else if (kind === 'apartment') floors = 4 + Math.round(rnd() * 5);
+        else if (kind === 'hotel') floors = 5 + Math.round(rnd() * 6);
+        else if (kind === 'factory' || kind === 'warehouse') floors = rnd() < 0.4 ? 2 : 1;
+        else if (kind === 'villa') floors = 2 + (rnd() < 0.5 ? 1 : 0);
+        else if (kind === 'duplex') floors = 2;
+        else if (kind === 'shop') floors = 1 + (rnd() < 0.55 ? 1 : 0);
+        else floors = 1 + (rnd() < 0.35 ? 1 : 0);
+        const h = floors * floorH + 1.0;
         const id = out.length;
-        out.push({ x: cx, z: cz, w, d, h, ang, y0: hmax, r, g: c[1] * k, b: c[2] * k, gable: h < 12 && rnd() < 0.65, hub: best, seed: Math.floor(rnd() * 1e6) });
+        out.push({ x: cx, z: cz, w, d, h, ang, y0: hmax, r: 0, g: 1, b: 1, hub: best, seed: Math.floor(rnd() * 1e6), kind, floors, face: side, district });
         out[id].r = r;
-        (out[id] as Building & { cr: number }).cr = c[0] * k;
         for (let a = Math.floor((cx - r) / 24); a <= Math.floor((cx + r) / 24); a++) for (let b = Math.floor((cz - r) / 24); b <= Math.floor((cz + r) / 24); b++) {
           const kk = key(a, b);
           const arr = cellG.get(kk);
@@ -156,63 +188,6 @@ function buildingsList(): Building[] {
   return out;
 }
 
-function wallGeometry(bl: Building, y0: number, hgt: number) {
-  const hw = bl.w / 2, hd = bl.d / 2;
-  const ca = Math.cos(bl.ang), sa = Math.sin(bl.ang);
-  const world = (lx: number, lz: number): [number, number] => [bl.x + lx * ca + lz * sa, bl.z - lx * sa + lz * ca];
-  const corners: [number, number][] = [world(-hw, -hd), world(hw, -hd), world(hw, hd), world(-hw, hd)];
-  const pos: number[] = [], uv: number[] = [], col: number[] = [], idx: number[] = [];
-  const cr = (bl as Building & { cr: number }).cr;
-  const off = (bl.seed % 97) / 97;
-  const top = y0 + hgt;
-  for (let s = 0; s < 4; s++) {
-    const a = corners[s], b = corners[(s + 1) % 4];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const base = pos.length / 3;
-    pos.push(a[0], y0, a[1], b[0], y0, b[1], b[0], top, b[1], a[0], top, a[1]);
-    const u1 = len / 3.4, v1 = hgt / 3.3;
-    uv.push(off, 0, off + u1, 0, off + u1, v1, off, v1);
-    for (let k = 0; k < 4; k++) col.push(cr, bl.g, bl.b);
-    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return { g, corners, top };
-}
-
-function roofGeometry(bl: Building, corners: [number, number][], top: number) {
-  const pos: number[] = [], col: number[] = [], idx: number[] = [];
-  const cr = (bl as Building & { cr: number }).cr * 0.55, cg = bl.g * 0.5, cb = bl.b * 0.5;
-  if (!bl.gable) {
-    const y = top + 0.12;
-    for (const c of corners) { pos.push(c[0], y, c[1]); col.push(cr, cg, cb); }
-    idx.push(0, 2, 1, 0, 3, 2);
-  } else {
-    const rise = Math.min(bl.w, bl.d) * 0.32;
-    const mid = (a: [number, number], b: [number, number]): [number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    const m1 = mid(corners[0], corners[3]), m2 = mid(corners[1], corners[2]);
-    const longAxis = bl.w >= bl.d;
-    const ridgeA = longAxis ? m1 : mid(corners[0], corners[1]);
-    const ridgeB = longAxis ? m2 : mid(corners[3], corners[2]);
-    const pts: [number, number, number][] = [
-      [corners[0][0], top, corners[0][1]], [corners[1][0], top, corners[1][1]], [corners[2][0], top, corners[2][1]], [corners[3][0], top, corners[3][1]],
-      [ridgeA[0], top + rise, ridgeA[1]], [ridgeB[0], top + rise, ridgeB[1]],
-    ];
-    for (const p of pts) { pos.push(p[0], p[1], p[2]); col.push(cr * 1.5, cg * 0.9, cb * 0.8); }
-    if (longAxis) idx.push(0, 4, 5, 0, 5, 1, 3, 2, 5, 3, 5, 4, 0, 3, 4, 1, 5, 2);
-    else idx.push(0, 1, 5, 0, 5, 4, 3, 5, 2, 3, 4, 5, 0, 4, 3, 1, 2, 5);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
 
 function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, lift: number, pos: number[], uv: number[], col: number[], idx: number[], tint: [number, number, number], uBand: [number, number], vScale: number, vBase: number) {
   const base = pos.length / 3;
@@ -230,9 +205,11 @@ function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, li
     for (let k = 0; k < 2; k++) col.push(tint[0], tint[1], tint[2]);
   }
   const n = i1 - i0;
+  // Sarma yönü: (a,a+1,a+2) normali AŞAĞI bakıyordu; FrontSide materyalde yol ve
+  // kaldırım tamamen görünmezdi (asfalt yerine çıplak arazi görünüyordu).
   for (let k = 0; k < n; k++) {
     const a = base + k * 2;
-    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
   }
 }
 
@@ -245,17 +222,19 @@ export class OpenWorld {
   private plainMat: THREE.MeshStandardMaterial;
   private wallMat: THREE.MeshStandardMaterial;
   private roofMat: THREE.MeshStandardMaterial;
-  private treeMat: THREE.MeshStandardMaterial;
   private lampMat: THREE.MeshBasicMaterial;
   private waterMat: THREE.Material;
-  private treeGeo: THREE.BufferGeometry;
-  private rockGeo: THREE.BufferGeometry;
   private lampGeo: THREE.BufferGeometry;
+  private parks: ParkSite[] = [];
+  /** Oturulabilir banklar: kaldırım, park ve tepe manzaraları. */
+  readonly seats: Seat[] = [];
   private byChunk = new Map<number, Building[]>();
   detailRadius = 420;
   lodScale = 1;
-  stats = { terrainTris: 0, detailChunks: 0, buildings: 0, trees: 0 };
+  stats = { terrainTris: 0, detailChunks: 0, buildings: 0, trees: 0, palms: 0 };
   readonly windowMat: THREE.MeshStandardMaterial;
+  /** Prosedürel mimari malzemeleri (chunk'lar arasında paylaşılır). */
+  readonly archMats: ArchMaterials;
   private river: THREE.Mesh | null = null;
 
   constructor(private scene: THREE.Scene, private col: Colliders, waterMat: THREE.Material, lampMat: THREE.MeshBasicMaterial) {
@@ -271,16 +250,20 @@ export class OpenWorld {
       g.fillStyle = '#3b3d42'; g.fillRect(0, 0, 192, 128);
       for (let i = 0; i < 2600; i++) { const v = 40 + Math.floor(Math.random() * 40); g.fillStyle = `rgb(${v},${v},${v + 3})`; g.fillRect(Math.random() * 192, Math.random() * 128, 1.5, 1.5); }
       const band = (x0: number, w: number, fn: (x: (f: number) => number) => void) => fn((f) => x0 + f * w);
+      // Çizgiler kalınlaştırıldı: 1,5–2 px ince çizgiler oyunda kayboluyordu.
       band(0, 64, (x) => {
-        g.fillStyle = '#e8e8e8'; g.fillRect(x(0.06), 0, 2, 128); g.fillRect(x(0.94) - 2, 0, 2, 128);
-        g.fillStyle = '#e3b72a'; g.fillRect(x(0.46), 0, 2, 128); g.fillRect(x(0.54) - 2, 0, 2, 128);
+        g.fillStyle = '#f2f2f2'; g.fillRect(x(0.05), 0, 3, 128); g.fillRect(x(0.95) - 3, 0, 3, 128);
+        g.fillStyle = '#e3b72a'; g.fillRect(x(0.46), 0, 3, 128); g.fillRect(x(0.54) - 3, 0, 3, 128);
+        g.fillStyle = '#f2f2f2'; g.fillRect(x(0.25), 0, 2, 128); g.fillRect(x(0.75) - 2, 0, 2, 128);
       });
       band(64, 64, (x) => {
-        g.fillStyle = '#d8d8d8'; g.fillRect(x(0.05), 0, 1.5, 128); g.fillRect(x(0.95) - 1.5, 0, 1.5, 128);
-        g.fillStyle = '#f0f0f0'; g.fillRect(x(0.5) - 1.5, 8, 3, 56);
+        g.fillStyle = '#f2f2f2'; g.fillRect(x(0.05), 0, 3, 128); g.fillRect(x(0.95) - 3, 0, 3, 128);
+        g.fillStyle = '#f7f7f7'; g.fillRect(x(0.5) - 2.5, 6, 5, 58);
+        g.fillStyle = '#f2f2f2'; g.fillRect(x(0.25), 0, 2, 128); g.fillRect(x(0.75) - 2, 0, 2, 128);
       });
       band(128, 64, (x) => {
-        g.fillStyle = '#c9c9c9'; g.fillRect(x(0.5) - 1, 10, 2, 44);
+        g.fillStyle = '#f7f7f7'; g.fillRect(x(0.5) - 2.5, 8, 5, 52);
+        g.fillStyle = '#e9e9e9'; g.fillRect(x(0.07), 0, 2.5, 128); g.fillRect(x(0.93) - 2.5, 0, 2.5, 128);
       });
     });
     asphalt.anisotropy = 8;
@@ -305,20 +288,7 @@ export class OpenWorld {
     this.wallMat = new THREE.MeshStandardMaterial({ map: facade, vertexColors: true, roughness: 0.82, metalness: 0, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });
     this.windowMat = this.wallMat;
     this.roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
-    this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
-    const crown = (r: number, h: number, y: number, c: [number, number, number]) => {
-      const g = new THREE.ConeGeometry(r, h, 7).translate(0, y + h / 2, 0);
-      const colors: number[] = [];
-      for (let i = 0; i < g.attributes.position.count; i++) colors.push(c[0], c[1], c[2]);
-      g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      return g;
-    };
-    const trunk = new THREE.CylinderGeometry(0.22, 0.3, 2.2, 5).translate(0, 1.1, 0);
-    { const colors: number[] = []; for (let i = 0; i < trunk.attributes.position.count; i++) colors.push(0.36, 0.25, 0.16); trunk.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); }
-    this.treeGeo = mergeGeometries([trunk.toNonIndexed(), crown(2.1, 4.2, 1.7, [0.9, 1, 0.9]).toNonIndexed(), crown(1.5, 3.2, 4.4, [1, 1, 1]).toNonIndexed()])!;
-    const rock = new THREE.DodecahedronGeometry(1, 0);
-    { const colors: number[] = []; for (let i = 0; i < rock.attributes.position.count; i++) colors.push(0.48, 0.46, 0.44); rock.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); }
-    this.rockGeo = rock;
+    this.archMats = createArchMaterials();
     const pole = new THREE.BoxGeometry(0.22, 6.6, 0.22).translate(0, 3.3, 0);
     const arm = new THREE.BoxGeometry(1.7, 0.18, 0.22).translate(0.85, 6.5, 0);
     const head = new THREE.BoxGeometry(0.9, 0.22, 0.45).translate(1.55, 6.42, 0);
@@ -339,10 +309,106 @@ export class OpenWorld {
       const arr = this.byChunk.get(kk);
       if (arr) arr.push(b); else this.byChunk.set(kk, [b]);
     }
+    this.parks = this.findParks();
+    this.seats = this.makeSeats();
     for (let cj = 0; cj < NCH; cj++) for (let ci = 0; ci < NCH; ci++) {
-      this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null, nb: 0, nt: 0 });
+      this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null, bg: null, blod: -1, nb: 0, nt: 0 });
     }
     this.buildWater();
+  }
+
+  /** Banklar: kaldırım, park ve yüksek manzara noktaları. */
+  private makeSeats(): Seat[] {
+    const out: Seat[] = [];
+    const { roads, map } = WM;
+    // ---- kaldırım bankları
+    for (const e of roads.edges) {
+      if (e.cls === RC.Highway) continue;
+      for (let i = 3; i < e.xs.length - 3; i++) {
+        if (e.deck[i] || (i + Math.round(e.width)) % 13 !== 0) continue;
+        const x = e.xs[i], z = e.zs[i];
+        const dx = e.xs[i + 1] - e.xs[i - 1], dz = e.zs[i + 1] - e.zs[i - 1], l = Math.hypot(dx, dz) || 1;
+        const nx = dz / l, nz = -dx / l;
+        const side = ((i * 13) % 2 === 0) ? 1 : -1;
+        const off = e.width / 2 + 1.55;
+        const bx = x + nx * off * side, bz = z + nz * off * side;
+        const y = roads.groundAt(bx, bz);
+        if (y < SEA_LEVEL + 1.2) continue;
+        out.push({ x: bx, z: bz, y, yaw: Math.atan2(-nx * side, -nz * side), park: false });
+      }
+    }
+    // ---- park bankları (park geometrisi kendi banklarını çizer; burada sadece oturak)
+    for (const p of this.parks) {
+      for (const sx of [-1, 1]) for (const dz of [-4.2, 4.2]) {
+        const bx = p.x + sx * (p.hw - 2.2), bz = p.z + dz;
+        out.push({ x: bx, z: bz, y: roads.groundAt(bx, bz), yaw: sx > 0 ? -Math.PI / 2 : Math.PI / 2, park: true });
+      }
+    }
+    // ---- tepe manzara bankları: yüksek ve düz noktalar
+    roads.hubs.forEach((h, hi) => {
+      let best: Seat | null = null, bestY = -1e9;
+      for (let k = 0; k < 90; k++) {
+        const a = (k / 90) * 6.2832 + hi * 2.1, r = 130 + ((k * 37) % 190);
+        const x = h.x + Math.cos(a) * r, z = h.z + Math.sin(a) * r;
+        if (!map.inBounds(x, z) || map.isWater(x, z)) continue;
+        const y = roads.groundAt(x, z);
+        if (y < bestY || y < SEA_LEVEL + 8 || map.slopeAt(x, z) > 0.22) continue;
+        const hit = roads.nearest(x, z, 20);
+        if (hit && hit.d < 10) continue;
+        let bad = false;
+        for (const b of this.buildings) if (Math.hypot(b.x - x, b.z - z) < b.r + 9) { bad = true; break; }
+        if (bad) continue;
+        bestY = y;
+        best = { x, z, y, yaw: Math.atan2(h.x - x, h.z - z), park: false };
+      }
+      if (best) out.push(best);
+    });
+    return out;
+  }
+
+  /** En yakın bank (oturmak için). */
+  nearestSeat(x: number, z: number, maxD = 1.9): Seat | null {
+    let best: Seat | null = null, bd = maxD;
+    for (const s of this.seats) {
+      const d = Math.hypot(s.x - x, s.z - z);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return best;
+  }
+
+  /** Şehir içinde düz, boş alanlara park: her hub için en fazla bir tane. */
+  private findParks(): ParkSite[] {
+    const out: ParkSite[] = [];
+    const { roads, map } = WM;
+    roads.hubs.forEach((h, hi) => {
+      let done = false;
+      for (const rf of [0.36, 0.5, 0.64, 0.76]) {
+        if (done) break;
+        for (let k = 0; k < 12 && !done; k++) {
+          const a = (k / 12) * 6.2832 + hi * 1.7;
+          const cx = h.x + Math.cos(a) * h.radius * rf, cz = h.z + Math.sin(a) * h.radius * rf;
+          const hit = roads.nearest(cx, cz, 40);
+          if (hit && hit.d < 24) continue;
+          if (!map.inBounds(cx, cz) || map.isWater(cx, cz)) continue;
+          let hmin = 1e9, hmax = -1e9, ok = true;
+          for (const [dx, dz] of [[0, 0], [15, 0], [-15, 0], [0, 11], [0, -11], [11, 9], [-11, -9]]) {
+            const px = cx + dx, pz = cz + dz;
+            if (!map.inBounds(px, pz) || map.isWater(px, pz)) { ok = false; break; }
+            const gh = roads.groundAt(px, pz);
+            if (gh < SEA_LEVEL + 2.2) { ok = false; break; }
+            hmin = Math.min(hmin, gh); hmax = Math.max(hmax, gh);
+          }
+          if (!ok || hmax - hmin > 2.2) continue;
+          let bad = false;
+          for (const b of this.buildings) if (Math.hypot(b.x - cx, b.z - cz) < b.r + 23) { bad = true; break; }
+          if (bad) continue;
+          if (out.some((p) => Math.hypot(p.x - cx, p.z - cz) < 80)) continue;
+          out.push({ x: cx, z: cz, hw: 15, hd: 11, y: hmax, seed: 4100 + out.length * 97 });
+          done = true;
+        }
+      }
+    });
+    return out;
   }
 
   private buildWater() {
@@ -442,14 +508,20 @@ export class OpenWorld {
     const { map } = WM;
     const s = map.surfaceAt(x, z), slope = map.slopeAt(x, z);
     const n = hash2(Math.floor(x / 6), Math.floor(z / 6));
-    let r = 0.45, g = 0.64, b = 0.3;
+    // geniş ölçekli çayır lekesi: tek düz yeşil yerine açık/koyu yamalar
+    const patch = hash2(Math.floor(x / 41) + 900, Math.floor(z / 41) + 300);
+    let r = 0.35, g = 0.6, b = 0.21;
     switch (s) {
-      case Surface.Sand: r = 0.89; g = 0.8; b = 0.58; break;
-      case Surface.Rock: r = 0.5; g = 0.47; b = 0.44; break;
-      case Surface.Forest: r = 0.27; g = 0.46; b = 0.22; break;
-      case Surface.Alpine: r = 0.88; g = 0.89; b = 0.92; break;
+      case Surface.Sand: r = 0.93; g = 0.85; b = 0.65; break;
+      case Surface.Rock: r = 0.52; g = 0.49; b = 0.45; break;
+      case Surface.Forest: r = 0.21; g = 0.44; b = 0.17; break;
+      case Surface.Alpine: r = 0.9; g = 0.91; b = 0.94; break;
       case Surface.Water: r = 0.62; g = 0.7; b = 0.62; break;
       default: break;
+    }
+    if (s === Surface.Grass || s === Surface.Forest) {
+      const k2 = 0.78 + patch * 0.44;
+      r *= k2; g *= k2; b *= k2 * 0.98;
     }
     if (s === Surface.Grass || s === Surface.Forest) {
       const rock = Math.min(1, Math.max(0, (slope - 0.38) / 0.35));
@@ -459,16 +531,19 @@ export class OpenWorld {
       const d = Math.min(1, (SEA_LEVEL - y) / 6);
       r *= 0.8 - d * 0.45; g *= 0.9 - d * 0.35; b *= 0.95 - d * 0.2;
     }
-    const k = 0.93 + n * 0.14;
-    out[o] = r * k; out[o + 1] = g * k; out[o + 2] = b * k;
+    const k = 0.9 + n * 0.2;
+    out[o] = Math.min(1, r * k); out[o + 1] = Math.min(1, g * k); out[o + 2] = Math.min(1, b * k);
   }
 
-  private detailFor(ch: Chunk): THREE.Group {
+  private detailFor(ch: Chunk, blod: number): THREE.Group {
+    ch.blod = blod;
     const g = new THREE.Group();
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH, x1 = x0 + CH, z1 = z0 + CH;
     const { roads, map } = WM;
     const rp: number[] = [], ru: number[] = [], rc: number[] = [], ri: number[] = [];
     const sp: number[] = [], su: number[] = [], sc: number[] = [], si: number[] = [];
+    // Yaya geçidi (zebra) parçaları: kavşak ağızlarında, ayrı bir beyaz çizgi ağı.
+    const zp: number[] = [], zc: number[] = [], zi: number[] = [];
     const structs: THREE.BufferGeometry[] = [];
     const lampPts: [number, number, number, number][] = [];
     const lampCol: Record<number, number> = {};
@@ -483,6 +558,9 @@ export class OpenWorld {
         if (e.cls !== RC.Highway) {
           ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 2.2, 0.17, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -e.width / 2 - 2.2, -e.width / 2, 0.17, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
+          // Bordür: kaldırımın yol kenarındaki ince koyu şerit (kaldırımı yoldan ayırır)
+          ribbon(e, runStart, iEnd, e.width / 2 - 0.02, e.width / 2 + 0.24, 0.2, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -e.width / 2 - 0.24, -e.width / 2 + 0.02, 0.2, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
         } else {
           ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 1.8, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -e.width / 2 - 1.8, -e.width / 2, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
@@ -532,6 +610,42 @@ export class OpenWorld {
       for (let k = 0; k < cg.attributes.position.count; k++) col.push(0.23, 0.24, 0.26);
       cg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       structs.push(cg.toNonIndexed());
+      if (nd.edges.length < 3) continue;
+      // Kavşağın her ağzında zebra: yol enine beyaz şeritler.
+      const zy = nd.y + 0.1;
+      for (const ei of nd.edges) {
+        const e = roads.edges[ei];
+        const u = e.a === nd.id ? 0 : e.xs.length - 1;
+        const v = e.a === nd.id ? Math.min(e.xs.length - 1, 2) : Math.max(0, e.xs.length - 3);
+        let dx = e.xs[v] - e.xs[u], dz = e.zs[v] - e.zs[u];
+        const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+        const nx = dz, nz = -dx;
+        const half = e.width / 2, len = 2.6, d0 = half + 1.0;
+        const ns = Math.max(3, Math.floor((half * 2) / 1.1));
+        for (let s = 0; s < ns; s++) {
+          const off = -half + (s + 0.5) * ((half * 2) / ns);
+          const mx = nd.x + dx * (d0 + len / 2) + nx * off, mz = nd.z + dz * (d0 + len / 2) + nz * off;
+          const sw = 0.26, hl = len / 2;
+          const ax = mx - nx * sw - dx * hl, az = mz - nz * sw - dz * hl;
+          const bx = mx + nx * sw - dx * hl, bz = mz + nz * sw - dz * hl;
+          const cx2 = mx + nx * sw + dx * hl, cz2 = mz + nz * sw + dz * hl;
+          const dx2 = mx - nx * sw + dx * hl, dz2 = mz - nz * sw + dz * hl;
+          const base = zp.length / 3;
+          zp.push(ax, zy, az, bx, zy, bz, cx2, zy, cz2, dx2, zy, dz2);
+          for (let k = 0; k < 4; k++) zc.push(0.93, 0.93, 0.9);
+          zi.push(base, base + 2, base + 1, base, base + 3, base + 2);
+        }
+      }
+    }
+    if (zi.length) {
+      const zg = new THREE.BufferGeometry();
+      zg.setAttribute('position', new THREE.Float32BufferAttribute(zp, 3));
+      zg.setAttribute('color', new THREE.Float32BufferAttribute(zc, 3));
+      zg.setIndex(zi);
+      zg.computeVertexNormals();
+      const zm = new THREE.Mesh(zg, this.plainMat);
+      zm.receiveShadow = true; zm.matrixAutoUpdate = false;
+      g.add(zm);
     }
     if (structs.length) {
       const sg = mergeGeometries(structs.map((s) => { const q = s.index ? s.toNonIndexed() : s; if (!q.attributes.uv) q.deleteAttribute('uv'); return q; }), false);
@@ -551,22 +665,12 @@ export class OpenWorld {
     }
     const bl = this.byChunk.get(ch.ci * 64 + ch.cj);
     if (bl && bl.length) {
-      const walls: THREE.BufferGeometry[] = [], roofs: THREE.BufferGeometry[] = [];
-      for (const b of bl) {
-        const bottom = b.y0 - 3.5;
-        const w = wallGeometry(b, bottom, b.h + (b.y0 - bottom));
-        walls.push(w.g);
-        roofs.push(roofGeometry(b, w.corners, w.top));
-      }
-      const wm = new THREE.Mesh(mergeGeometries(walls)!, this.wallMat);
-      wm.castShadow = true; wm.receiveShadow = true; wm.matrixAutoUpdate = false;
-      const rm = new THREE.Mesh(mergeGeometries(roofs)!, this.roofMat);
-      rm.castShadow = true; rm.receiveShadow = true; rm.matrixAutoUpdate = false;
-      g.add(wm, rm);
+      const bg = this.buildBldGroup(ch, ch.blod);
+      if (bg) { g.add(bg); ch.bg = bg; }
       this.stats.buildings += bl.length;
       ch.nb = bl.length;
     }
-    this.addTrees(ch, g, roads, map);
+    this.addVegetation(ch, g, roads, map);
     this.group.add(g);
     this.stats.detailChunks++;
     return g;
@@ -606,63 +710,62 @@ export class OpenWorld {
     }
   }
 
-  private addTrees(ch: Chunk, g: THREE.Group, roads: typeof WM.roads, map: typeof WM.map) {
-    const rnd = rngOf(ch.ci * 977 + ch.cj * 131 + 5);
+  private addVegetation(ch: Chunk, g: THREE.Group, roads: typeof WM.roads, map: typeof WM.map) {
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH;
-    const trees: [number, number, number, number][] = [], rocks: [number, number, number, number][] = [];
-    const tries = Math.floor(900 * this.treeScale);
-    for (let t = 0; t < tries; t++) {
-      const x = x0 + rnd() * CH, z = z0 + rnd() * CH;
-      const s = map.surfaceAt(x, z);
-      if (s === Surface.Water || s === Surface.Sand) continue;
-      const slope = map.slopeAt(x, z);
-      const y = roads.groundAt(x, z);
-      if (y < SEA_LEVEL + 1) continue;
-      const hit = roads.nearest(x, z, 18);
-      if (hit && hit.d < roads.edges[hit.edge].width * 0.5 + 6) continue;
-      if (s === Surface.Forest) {
-        if (slope > 0.6 || rnd() > 0.85) continue;
-      } else if (s === Surface.Grass) {
-        if (slope > 0.4 || rnd() > 0.05) continue;
-      } else if (s === Surface.Rock) {
-        if (rnd() < 0.18) rocks.push([x, y, z, 0.7 + rnd() * 1.8]);
-        continue;
-      } else continue;
-      if (this.nearBuilding(ch, x, z)) continue;
-      trees.push([x, y - 0.2, z, 0.75 + rnd() * 0.7]);
+    const inPark = (x: number, z: number) => this.parks.some((p) => Math.abs(x - p.x) < p.hw + 1.5 && Math.abs(z - p.z) < p.hd + 1.5);
+    const res = buildVegetation({
+      x0, z0, size: CH, seed: ch.ci * 7331 + ch.cj * 197 + 11, scale: this.treeScale,
+      roads,
+      surfaceAt: (x, z) => map.surfaceAt(x, z), slopeAt: (x, z) => map.slopeAt(x, z),
+      inBounds: (x, z) => map.inBounds(x, z),
+      nearBuilding: (x, z, r) => this.nearBuilding(ch, x, z, r),
+      inPark,
+    });
+    if (res.mesh) {
+      g.add(res.mesh);
+      const n = res.trees + res.palms;
+      this.stats.trees += n; this.stats.palms = Math.max(this.stats.palms, 0) + res.palms; ch.nt += n;
     }
-    if (trees.length) {
-      const im = new THREE.InstancedMesh(this.treeGeo, this.treeMat, trees.length);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
-      trees.forEach((t, k) => {
-        q.setFromAxisAngle(up, (t[0] * 7.3 + t[2] * 3.1) % 6.283);
-        p.set(t[0], t[1], t[2]); sc.set(t[3], t[3] * (0.9 + (k % 5) * 0.08), t[3]);
-        m.compose(p, q, sc); im.setMatrixAt(k, m);
-        c.setRGB(0.85 + ((k * 37) % 23) / 100, 0.9 + ((k * 17) % 19) / 100, 0.8 + ((k * 29) % 21) / 100);
-        im.setColorAt(k, c);
-      });
-      im.castShadow = false; im.matrixAutoUpdate = false;
-      im.computeBoundingSphere();
-      g.add(im);
-      this.stats.trees += trees.length;
-      ch.nt += trees.length;
+
+    // ---- sokak mobilyası: kaldırım/tepe bankları ve çöp kutuları
+    const benches: { x: number; z: number; y: number; yaw: number }[] = [];
+    const bins: { x: number; z: number; y: number; yaw: number }[] = [];
+    for (const s of this.seats) {
+      if (s.park) continue;
+      if (s.x < x0 - 2 || s.x > x0 + CH + 2 || s.z < z0 - 2 || s.z > z0 + CH + 2) continue;
+      benches.push({ x: s.x, z: s.z, y: s.y, yaw: s.yaw });
+      this.col.addBox({ minX: s.x - 1.0, maxX: s.x + 1.0, minZ: s.z - 0.5, maxZ: s.z + 0.5, h: s.y + 0.9 });
+      if (benches.length % 3 === 0) {
+        const tx = s.x + Math.sin(s.yaw) * 1.15, tz = s.z + Math.cos(s.yaw) * 1.15;
+        bins.push({ x: tx, z: tz, y: roads.groundAt(tx, tz), yaw: 0 });
+      }
     }
-    if (rocks.length) {
-      const im = new THREE.InstancedMesh(this.rockGeo, this.treeMat, rocks.length);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-      rocks.forEach((t, k) => { q.setFromAxisAngle(up, k * 1.7); p.set(t[0], t[1] + t[3] * 0.3, t[2]); sc.set(t[3], t[3] * 0.7, t[3]); m.compose(p, q, sc); im.setMatrixAt(k, m); });
-      im.matrixAutoUpdate = false; im.computeBoundingSphere();
-      g.add(im);
+    const fg = buildFurniture(benches, bins);
+    if (fg) {
+      const m = new THREE.Mesh(fg, vegMaterial());
+      m.castShadow = false; m.receiveShadow = true; m.matrixAutoUpdate = false;
+      g.add(m);
+    }
+
+    // ---- parklar
+    for (const p of this.parks) {
+      if (p.x + p.hw < x0 || p.x - p.hw > x0 + CH || p.z + p.hd < z0 || p.z - p.hd > z0 + CH) continue;
+      const pk = buildParkGeometry(p.x, p.z, p.hw, p.hd, p.y, p.seed, (qx, qz) => roads.groundAt(qx, qz));
+      const mesh = new THREE.Mesh(pk.geometry(), vegMaterial());
+      mesh.receiveShadow = true; mesh.matrixAutoUpdate = false;
+      g.add(mesh);
+      for (const b of pk.benches) this.col.addBox({ minX: b.x - 0.95, maxX: b.x + 0.95, minZ: b.z - 0.5, maxZ: b.z + 0.5, h: roads.groundAt(b.x, b.z) + 0.95 });
+      this.col.addCirc({ x: p.x, z: p.z, r: 2.45, h: p.y + 0.6 });
     }
   }
 
   treeScale = 1;
 
-  private nearBuilding(ch: Chunk, x: number, z: number) {
+  private nearBuilding(ch: Chunk, x: number, z: number, pad = 2.5) {
     for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
       const list = this.byChunk.get((ch.ci + di) * 64 + (ch.cj + dj));
       if (!list) continue;
-      for (const b of list) if (Math.hypot(b.x - x, b.z - z) < b.r + 2.5) return true;
+      for (const b of list) if (Math.hypot(b.x - x, b.z - z) < b.r + pad) return true;
     }
     return false;
   }
@@ -670,6 +773,18 @@ export class OpenWorld {
   private lodFor(d: number) {
     const s = this.lodScale;
     return d < LOD_DIST[0] * s ? 0 : d < LOD_DIST[1] * s ? 1 : d < LOD_DIST[2] * s ? 2 : 3;
+  }
+
+  /** Bina detay LOD'u: 0 tam, 1 orta, 2 uzak siluet. */
+  private bLodFor(d: number) { return d < 110 * this.lodScale ? 0 : d < 280 * this.lodScale ? 1 : 2; }
+
+  private buildBldGroup(ch: Chunk, lod: number): THREE.Group | null {
+    const bl = this.byChunk.get(ch.ci * 64 + ch.cj);
+    if (!bl || !bl.length) return null;
+    const g = new THREE.Group();
+    for (const m of buildBuildingsGeometry(bl, lod, this.archMats)) g.add(m);
+    g.matrixAutoUpdate = false;
+    return g;
   }
 
   update(px: number, pz: number, detailRadius = this.detailRadius, budget = 2) {
@@ -685,8 +800,16 @@ export class OpenWorld {
         ops++;
       }
       const want = d < detailRadius + CH * 0.5;
+      const blod = this.bLodFor(d);
       if (want && !c.detail && ops < budget + 1) {
-        c.detail = this.detailFor(c);
+        c.detail = this.detailFor(c, blod);
+        ops++;
+      } else if (want && c.detail && c.blod !== blod && ops < budget + 2) {
+        // Bina LOD'u mesafeye göre yükselt/düşür (yol geometrisi yeniden kurulmaz).
+        if (c.bg) { c.detail.remove(c.bg); disposeGroup(c.bg); c.bg = null; }
+        const ng = this.buildBldGroup(c, blod);
+        if (ng) { c.detail.add(ng); c.bg = ng; }
+        c.blod = blod;
         ops++;
       } else if (!want && c.detail && d > detailRadius + CH * 1.2) {
         this.disposeDetail(c);
@@ -696,10 +819,11 @@ export class OpenWorld {
 
   private disposeDetail(c: Chunk) {
     if (!c.detail) return;
+    c.bg = null; c.blod = -1;
     this.group.remove(c.detail);
     c.detail.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.geometry && m.geometry !== this.treeGeo && m.geometry !== this.rockGeo && m.geometry !== this.lampGeo) m.geometry.dispose();
+      if (m.geometry && m.geometry !== this.lampGeo) m.geometry.dispose();
     });
     c.detail = null;
     this.stats.detailChunks = Math.max(0, this.stats.detailChunks - 1);
@@ -726,8 +850,9 @@ export class OpenWorld {
       this.disposeDetail(c);
     }
     this.scene.remove(this.group);
-    for (const m of [this.terrainMat, this.roadMat, this.plainMat, this.wallMat, this.roofMat, this.treeMat]) m.dispose();
-    this.treeGeo.dispose(); this.rockGeo.dispose(); this.lampGeo.dispose();
+    for (const m of [this.terrainMat, this.roadMat, this.plainMat, this.wallMat, this.roofMat]) m.dispose();
+    disposeArchMaterials(this.archMats);
+    this.lampGeo.dispose();
   }
 }
 

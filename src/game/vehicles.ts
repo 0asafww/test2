@@ -213,7 +213,9 @@ export function stepCar(g: Game, c: Car, dt: number) {
   c.yaw += c.yawRate * dt;
   c.x += c.vx * dt; c.z += c.vz * dt;
   // dikey
-  const gh = groundHeight(c.x, c.z);
+  // refY = aracın kendi yüksekliği: üst geçidin ALTINDAN geçerken zemin katına
+  // ışınlanmasın; üstündeyken de köprü güvertesini kullansın.
+  const gh = groundHeight(c.x, c.z, c.y);
   const wd = waterDepth(c.x, c.z);
   if (wd > 0.8 && c.y < 0.5) {
     c.sink = (c.sink ?? 0) + dt;
@@ -225,7 +227,8 @@ export function stepCar(g: Game, c: Car, dt: number) {
   } else {
     c.sink = 0;
     c.vy -= 26 * dt; c.y += c.vy * dt;
-    if (c.y <= gh) { if (c.vy < -6) c.rollV += (Math.random() - 0.5) * 2; c.y += (gh - c.y) * Math.min(1, 20 * dt); c.vy = 0; if (c.y < gh - 0.01) c.y = gh; }
+    // Yumuşak süspansiyon: rampa/köprü birleşimlerinde gövde sertçe zıplamasın.
+    if (c.y <= gh) { if (c.vy < -6) c.rollV += (Math.random() - 0.5) * 2; c.vy = 0; c.y = damp(c.y, gh, 16, dt); if (Math.abs(c.y - gh) < 0.02) c.y = gh; }
   }
   // çarpışmalar
   const fx2 = Math.sin(c.yaw), fz2 = Math.cos(c.yaw), rx2 = -fz2, rz2 = fx2;
@@ -255,10 +258,12 @@ export function stepCar(g: Game, c: Car, dt: number) {
   m.group.position.set(c.x, c.y, c.z);
   const fx3 = Math.sin(c.yaw), fz3 = Math.cos(c.yaw), rx3 = -fz3, rz3 = fx3;
   const halfLen = c.halfLen * 0.82, halfW = c.halfW * 0.82;
-  const frontH = groundHeight(c.x + fx3 * halfLen, c.z + fz3 * halfLen), rearH = groundHeight(c.x - fx3 * halfLen, c.z - fz3 * halfLen);
-  const leftH = groundHeight(c.x - rx3 * halfW, c.z - rz3 * halfW), rightH = groundHeight(c.x + rx3 * halfW, c.z + rz3 * halfW);
-  const terrainPitch = Math.atan2(frontH - rearH, halfLen * 2), terrainRoll = Math.atan2(leftH - rightH, halfW * 2);
-  m.group.rotation.set(-terrainPitch, c.yaw, terrainRoll, 'YXZ');
+  const frontH = groundHeight(c.x + fx3 * halfLen, c.z + fz3 * halfLen, c.y), rearH = groundHeight(c.x - fx3 * halfLen, c.z - fz3 * halfLen, c.y);
+  const leftH = groundHeight(c.x - rx3 * halfW, c.z - rz3 * halfW, c.y), rightH = groundHeight(c.x + rx3 * halfW, c.z + rz3 * halfW, c.y);
+  // Ham açı yerine yumuşatılmış açı: köprü kirişleri ve yokuş kırılmaları gövdeyi sarsmaz.
+  c.tp = damp(c.tp ?? 0, Math.atan2(frontH - rearH, halfLen * 2), 9, dt);
+  c.tr = damp(c.tr ?? 0, Math.atan2(leftH - rightH, halfW * 2), 9, dt);
+  m.group.rotation.set(-c.tp, c.yaw, c.tr, 'YXZ');
   m.body.rotation.set(c.pitch, 0, c.roll + c.rollV * 0.15);
   for (const s of m.spins) s.rotation.x += (vF * dt) / m.spec.wheelR;
   for (const s of m.steers) s.rotation.y = -c.steerCur;

@@ -66,7 +66,7 @@ export class World {
   props: Prop[] = [];
   spots: Spot[] = [];
   signalT = 0;
-  private open: OpenWorld;
+  readonly open: OpenWorld;
   private focusX = 0;
   private focusZ = 0;
   hour = 17.6;
@@ -115,7 +115,8 @@ export class World {
   constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, col: Colliders) {
     this.scene = scene; this.col = col; this.renderer = renderer;
     this.pmrem = new THREE.PMREMGenerator(renderer);
-    scene.fog = new THREE.Fog(0x888888, 60, 1100);
+    // Sis şehri 60 m'de yutuyordu: binalar soluk/hayalet gibi görünüyordu. Daha uzaktan başlat.
+    scene.fog = new THREE.Fog(0x888888, 130, 1100);
 
     // Gökyüzü
     this.skyMat = new THREE.ShaderMaterial({
@@ -246,6 +247,8 @@ export class World {
 
     this.open = new OpenWorld(scene, col, this.waterMat, this.lampMat);
     this.winMats.push(this.open.windowMat);
+    // Prosedürel binaların gece yanan pencere camları da saat döngüsüne bağlanır.
+    this.winMats.push(this.open.archMats.lit);
     for (const m of this.open.wetMaterials()) this.wetMats.push({ m, rough: m.roughness, metal: m.metalness, col: m.color.clone() });
     this.spots = buildSpots();
     this.buildDebrisPool();
@@ -344,7 +347,7 @@ export class World {
     this.hemi.color.copy(u.mid.value as THREE.Color).lerp(new THREE.Color(1, 1, 1), 0.3 * (1 - this.night));
     this.hemi.color.lerp(this.tmpA.setRGB(0.4, 0.5, 0.82), this.night * 0.75);
     this.hemi.groundColor.copy(u.bot.value as THREE.Color).multiplyScalar(0.35).lerp(this.tmpA.setRGB(0.1, 0.12, 0.2), this.night * 0.6);
-    this.hemi.intensity = 0.74 + 0.3 * (1 - this.night);
+    this.hemi.intensity = 0.98 + 0.34 * (1 - this.night);
     this.sunBase = this.sun.intensity; this.hemiBase = this.hemi.intensity;
     if (this.indoor) { this.sun.intensity = 0; this.hemi.intensity = 2.2; this.sunBase = 0; this.hemiBase = 2.2; }
     else { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
@@ -370,7 +373,7 @@ export class World {
     this.rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 1000);
     this.scene.environment = this.rt.texture;
     const sc = this.scene as THREE.Scene & { environmentIntensity?: number };
-    sc.environmentIntensity = 0.55;
+    sc.environmentIntensity = 0.72;
     old?.dispose();
   }
 

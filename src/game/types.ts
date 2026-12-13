@@ -9,6 +9,8 @@ export interface Car {
   mode: 'traffic' | 'chase' | 'idle' | 'dispatch';
   throttle: number; steer: number; brake: number; hand: boolean; steerCur: number;
   pitch: number; roll: number; rollV: number; lastVF: number;
+  /** Arazi eğimine oturan gövde açıları (yumuşatılmış: köprü/rampa geçişi sarsmaz). */
+  tp?: number; tr?: number;
   nodeA: number; prevA: number; edge: number; edgeDir: number; pi: number;
   burn: number; dead: boolean; exploded: boolean; halfLen: number; halfW: number; keep: boolean;
   stuck: number; reverse: number; revSteer: number; police: boolean; mass: number; accel: number; maxSpeed: number;

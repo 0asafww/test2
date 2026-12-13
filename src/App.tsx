@@ -3,6 +3,7 @@ import { Game } from './game/Game';
 import { loadGlbAssets } from './game/glbmodels';
 import type { HudState } from './game/types';
 import { Hud, Menu, Pause, Shop, Tutorial } from './Hud';
+import { FullscreenButton } from './FullscreenButton';
 import { Phone } from './Phone';
 import { MapView } from './MapView';
 import { Icon } from './ui/icons';
@@ -93,6 +94,7 @@ export default function App() {
     <div className="fixed inset-0 overflow-hidden bg-black">
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       {hud && <Hud h={hud} miniRef={miniRef} />}
+      {!loading && <FullscreenButton touch={hud?.touch} />}
       {hud && mode === 'playing' && tut && <Tutorial touch={hud.touch} onDone={doneTut} />}
       {hud && mode === 'playing' && <Phone h={hud} game={gameRef.current} />}
       {hud && mode === 'playing' && <MapView h={hud} game={gameRef.current} />}

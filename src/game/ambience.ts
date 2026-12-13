@@ -21,12 +21,11 @@ export class Ambience {
     // Kamera/oyuncu yakınında yoksa kıyı/kuş sesi hiç üretilmez (uzak deniz/martı mesafesiz çalmasın).
     if (this.cool > 0) return;
     const r = Math.random();
+    // Uğultu/rüzgâr katmanı kaldırıldı (rahatsız ediyordu). Kalan sesler seyrek ve kısık.
     if (night) {
-      if (r < 0.06) { g.audio.hum(this.pan(), 0.7); this.cool = 6; }                                    // neon uğultusu
-      else if (r < 0.08) { g.audio.fx2('dog-bark', { volume: 0.12, cooldown: 4, pan: this.pan() }); this.cool = 8; }
-    } else if (coast < 60 && r < 0.35) { g.audio.gull(this.pan(), 0.8); this.cool = 9; }              // kıyıda martı
-    else if (coast >= 60 && r < 0.2) { g.audio.bird(this.pan(), 0.9); this.cool = 7; }                // parkta kuş
-    else if (r < 0.22) { g.audio.whoosh(this.pan(), 0.8); this.cool = 5; }                             // uzak araba geçişi
+      if (r < 0.05) { g.audio.fx2('dog-bark', { volume: 0.08, cooldown: 5, pan: this.pan() }); this.cool = 10; }
+    } else if (coast < 60 && r < 0.3) { g.audio.gull(this.pan(), 0.5); this.cool = 11; }               // kıyıda martı
+    else if (coast >= 60 && r < 0.24) { g.audio.bird(this.pan(), 0.6); this.cool = 8; }               // parkta kuş
   }
 }
 
