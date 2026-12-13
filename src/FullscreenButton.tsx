@@ -27,7 +27,7 @@ const isOn = () => {
   return !!(document.fullscreenElement || d.webkitFullscreenElement || d.msFullscreenElement || d.mozFullScreenElement);
 };
 
-export function FullscreenButton({ touch }: { touch?: boolean }) {
+export function FullscreenButton() {
   const [on, setOn] = useState(false);
   const [ok] = useState(supported);
 

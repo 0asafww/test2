@@ -94,7 +94,7 @@ export default function App() {
     <div className="fixed inset-0 overflow-hidden bg-black">
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       {hud && <Hud h={hud} miniRef={miniRef} />}
-      {!loading && <FullscreenButton touch={hud?.touch} />}
+      {!loading && <FullscreenButton />}
       {hud && mode === 'playing' && tut && <Tutorial touch={hud.touch} onDone={doneTut} />}
       {hud && mode === 'playing' && <Phone h={hud} game={gameRef.current} />}
       {hud && mode === 'playing' && <MapView h={hud} game={gameRef.current} />}

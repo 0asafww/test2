@@ -3,7 +3,7 @@ import { installStorage, type MemoryStorage } from './storage';
 import { SAVE_VERSION, migrate, readSave, readSlot, slotInfo, writeSave, writeSlot } from '../save';
 
 const N_OUTFITS = 5;
-const KEY = 'neoncoast_save_v2';
+const KEY = 'neoncoast_save_v3';
 let db: MemoryStorage;
 beforeEach(() => { db = installStorage(); });
 
