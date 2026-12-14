@@ -1771,8 +1771,11 @@ export class Game {
     if (Math.random() < 0.55) this.damagePed(t, 10, new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw)), false);
   }
   private lastReport = -99;
-  reportCrime(_p: Ped) {
+  private defensiveGunfireUntil = 0;
+  private defensiveGunfireAt = { x: 0, z: 0 };
+  reportCrime(p: Ped) {
     if (this.pl.dead || this.stars >= 1) return;
+    if (this.time < this.defensiveGunfireUntil && Math.hypot(p.x - this.defensiveGunfireAt.x, p.z - this.defensiveGunfireAt.z) < 50) return;
     // Tanık her atışta hemen polisi aramaz: aramalar arasında 8 sn geçer,
     // böylece iki el ateş etmek aranma seviyesini zıplatıp polis getirmez.
     if (this.time - this.lastReport < 8) return;
@@ -1962,9 +1965,15 @@ export class Game {
     const moving = Math.hypot(pl.vx, pl.vz) > 1.5;
     const spread = w.spread * (pl.aiming ? 0.55 : 1) * (moving ? 1.5 : 1);
     this.audio.gun(w.id, 1, { x: muzzle.x, y: muzzle.y, z: muzzle.z });
+    const defending = this.peds.some((p) => p.hostile && (p.kind === 'gang' || p.kind === 'boss')
+      && (p.state === 'attack' || p.state === 'cover' || p.state === 'alert')
+      && Math.hypot(p.x - pl.x, p.z - pl.z) < 48);
+    if (defending) {
+      this.defensiveGunfireUntil = this.time + 7;
+      this.defensiveGunfireAt.x = pl.x; this.defensiveGunfireAt.z = pl.z;
+    }
     this.alertPeds(pl.x, pl.z, 55);
     hearGun(this, pl.x, pl.z, 75);
-    if (this.copNear(26) && w.id !== 0) this.addWanted(1);   // yalnız gerçekten gören polis (60 m → 26 m)
     // Namlu ağzı alevi + kor kıvılcımları (ışık hafif: sahne çakması olmasın)
     this.muzzleLight.position.copy(muzzle); this.muzzleLight.intensity = 22;
     this.fx.muzzleFlash(muzzle.x, muzzle.y, muzzle.z, dir.x, dir.y, dir.z);
@@ -2063,11 +2072,26 @@ export class Game {
   }
 
   enemyShoot(p: Ped, d: number) {
-    const pl = this.pl;
     // namlu ağzı: el hizası (kafa değil), biraz önde
     const mz = new THREE.Vector3(p.x + Math.sin(p.yaw) * 0.8, p.y + 1.2, p.z + Math.cos(p.yaw) * 0.8);
     this.shootAtPlayer(mz, d, p.dmg, p.weapon);
-    void pl;
+  }
+  enemyShootPed(p: Ped, target: Ped, d: number) {
+    const from = new THREE.Vector3(p.x + Math.sin(p.yaw) * 0.8, p.y + 1.2, p.z + Math.cos(p.yaw) * 0.8);
+    const aim = new THREE.Vector3(target.x, target.y + 1.1, target.z);
+    const dv = aim.clone().sub(from), len = dv.length() || 1; dv.divideScalar(len);
+    const hit = this.castRay(from.x, from.y, from.z, dv.x, dv.y, dv.z, len, null);
+    const playerT = raySphere(from.x, from.y, from.z, dv.x, dv.y, dv.z, this.pl.x, this.pl.y + 1.1, this.pl.z, 0.42);
+    const playerBlocks = playerT < hit.t && playerT < len;
+    const t = playerBlocks ? playerT : hit.t;
+    const end = from.clone().addScaledVector(dv, t);
+    this.tracers.add(from, end, new THREE.Color(3, 0.9, 0.5));
+    this.audio.gun(p.weapon, clamp(1 - d / 90, 0.15, 0.8), { x: from.x, y: from.y, z: from.z });
+    this.fx.fireBall(from.x, from.y, from.z, 0, 0, 0, 0.4, 0.06, 0xffc070, 1);
+    if (playerBlocks) return;
+    if (hit.kind === 'ped' && hit.ped) this.damagePed(hit.ped, p.dmg, dv, false);
+    else if (hit.kind === 'car' && hit.car) { this.damageCar(hit.car, p.dmg * 0.6, false); this.fx.spark(end.x, end.y, end.z, 4); }
+    else if (hit.kind === 'world') this.fx.spark(end.x, end.y, end.z, 3);
   }
   private shootAtPlayer(from: THREE.Vector3, d: number, dmg: number, weapon: number) {
     const pl = this.pl;
@@ -2079,7 +2103,7 @@ export class Game {
     const to = new THREE.Vector3(pl.x + (hitIt ? 0 : rand(-1.6, 1.6)), ty + (hitIt ? 0 : rand(-0.8, 0.8)), pl.z + (hitIt ? 0 : rand(-1.6, 1.6)));
     // mermi engel tanır: duvar/araç/prop arada ise oraya çarpar, oyuncuya değmez
     const dv = to.clone().sub(from), dl = dv.length() || 1; dv.divideScalar(dl);
-    const rr = this.castRay(from.x, from.y, from.z, dv.x, dv.y, dv.z, dl, this.inCar);
+    const rr = this.castRay(from.x, from.y, from.z, dv.x, dv.y, dv.z, dl, null);
     let blocked = false;
     if ((rr.kind === 'world' || rr.kind === 'car') && rr.t < dl - 0.4) {
       blocked = true; to.copy(from).addScaledVector(dv, rr.t);
@@ -2259,8 +2283,42 @@ export class Game {
       this.toast(`★ Arananlar seviyesi: ${this.stars}`);
     }
   }
+  private responseT = 0;
+  private updateThreatResponse(dt: number) {
+    if (this.stars > 0) {
+      for (const p of this.peds) if (p.kind === 'cop' && p.combatTarget !== undefined) p.combatTarget = undefined;
+      return;
+    }
+    this.responseT -= dt;
+    if (this.responseT > 0) return;
+    this.responseT = 0.85;
+    let target: Ped | null = null, best = 52;
+    for (const p of this.peds) {
+      if ((p.kind !== 'gang' && p.kind !== 'boss') || !p.hostile || !p.los || p.state === 'dead') continue;
+      if (p.state !== 'attack' && p.state !== 'cover' && p.state !== 'alert') continue;
+      const d = Math.hypot(p.x - this.pl.x, p.z - this.pl.z);
+      if (d < best) { best = d; target = p; }
+    }
+    if (!target) return;
+    let assigned = 0;
+    for (const p of this.peds) if (p.kind === 'cop' && p.combatTarget === target.id) assigned++;
+    if (assigned >= 2) return;
+    let officer: Ped | null = null, officerD = 95;
+    for (const p of this.peds) {
+      if (p.kind !== 'cop' || p.hostile || p.combatTarget !== undefined || p.state === 'dead' || p.script) continue;
+      const d = Math.hypot(p.x - this.pl.x, p.z - this.pl.z);
+      if (d < officerD) { officer = p; officerD = d; }
+    }
+    if (!officer) officer = this.spawnAmbientCop(20, 45);
+    if (!officer) return;
+    officer.combatTarget = target.id;
+    officer.state = 'attack'; officer.los = false; officer.losT = 0;
+    officer.shootCd = rand(0.5, 1.1);
+    if (assigned === 0) this.toast('Polis saldırganlara müdahale ediyor!');
+  }
   private copScratch: Car[] = [];
   private updatePolice(dt: number) {
+    this.updateThreatResponse(dt);
     const pl = this.pl;
     // GC: filter() her karede yeni dizi üretiyordu (60/sn × 2 → çöp toplayıcı FPS'i yiyordu);
     // kalıcı tampon + tek geçiş sayım.
@@ -2702,12 +2760,10 @@ export class Game {
     const car = this.inCar;
     this.camRoll = damp(this.camRoll, 0, 5, dt);
     if (car) {
-      const vF = car.vx * Math.sin(car.yaw) + car.vz * Math.cos(car.yaw);
       const speed = Math.hypot(car.vx, car.vz);
       // yanal kayma (savrulma): kamera gövdenin kaydığı yöne hafifçe yaslanır
       const vLat = car.vx * -Math.cos(car.yaw) + car.vz * Math.sin(car.yaw);
       shoulder += clamp(vLat * 0.022, -0.55, 0.55);
-      this.camVF = vF;
       this.camRoll = damp(this.camRoll, clamp(-car.yawRate * Math.min(speed, 40) * 0.004 - car.roll * 0.3, -0.055, 0.055), 4, dt);
       if (this.mouseIdle > 1.2 && !k.has('ArrowLeft') && !k.has('ArrowRight')) {
         // Kamera aracın BAKTIĞI yöne döner (hız vektörüne değil): geri viteste ve
@@ -2798,7 +2854,6 @@ export class Game {
     cam.fov = damp(cam.fov, Math.min(fov, 100), 6, dt); cam.updateProjectionMatrix();
   }
   private cam0: THREE.Vector3 | null = null;
-  private camVF = 0;
 
   private updateLights(dt: number) {
     this.muzzleLight.intensity = Math.max(0, this.muzzleLight.intensity - dt * 900);

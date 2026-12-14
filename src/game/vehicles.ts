@@ -411,5 +411,6 @@ export function rayCar(c: Car, ox: number, oy: number, oz: number, dx: number, d
   const lx = ox - c.x, lz = oz - c.z;
   const bx = lx * rx + lz * rz, bz = lx * fx + lz * fz;
   const ddx = dx * rx + dz * rz, ddz = dx * fx + dz * fz;
-  return rayBox(bx, oy - c.y, bz, ddx, dy, ddz, { minX: -c.halfW, maxX: c.halfW, minZ: -c.halfLen, maxZ: c.halfLen, h: 1.5 });
+  const height = c.type === 'bus' ? 3.4 : c.type === 'firetruck' ? 3 : c.type === 'van' || c.type === 'ambulance' ? 2.8 : c.type === 'suv' ? 2.2 : c.type === 'moto' ? 1.4 : 1.8;
+  return rayBox(bx, oy - c.y, bz, ddx, dy, ddz, { minX: -c.halfW, maxX: c.halfW, minZ: -c.halfLen, maxZ: c.halfLen, h: height });
 }

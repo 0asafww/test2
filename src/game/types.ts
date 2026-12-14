@@ -40,6 +40,8 @@ export interface Ped {
   shootCd: number; keep: boolean; phase: number; deadT: number; hostile: boolean; speedMul: number;
   weapon: number; dmg: number; strafe: number; strafeT: number; fallT: number; losT: number; los: boolean;
   tough: boolean; dropped: boolean; aimPitch: number;
+  /** Civilian police responding to an armed attacker without making the player wanted. */
+  combatTarget?: number;
   // yapay zekâ
   homeX: number; homeZ: number; lkx: number; lkz: number; reactT: number; stateT: number; role: number; lookYaw?: number; idleKind?: 'talk' | 'phone' | 'look' | 'stretch';
   coverX: number; coverZ: number; hasCover: boolean; coverT: number; peekT: number; burst: number;

@@ -194,6 +194,37 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   }
 
   // ----------------------------------------------------------- silahlı düşmanlar
+  else if (p.kind === 'cop' && p.combatTarget !== undefined) {
+    const target = g.peds.find((q) => q.id === p.combatTarget);
+    const valid = target && target.state !== 'dead' && target.hostile
+      && (target.kind === 'gang' || target.kind === 'boss')
+      && (target.state === 'attack' || target.state === 'cover' || target.state === 'alert')
+      && Math.hypot(target.x - pl.x, target.z - pl.z) < 75;
+    if (!valid || !target) { p.combatTarget = undefined; p.hostile = false; p.state = 'walk'; }
+    else {
+      const dx = target.x - p.x, dz = target.z - p.z, d = Math.hypot(dx, dz) || 0.001;
+      p.losT -= dt;
+      if (p.losT <= 0) {
+        p.losT = 0.28;
+        p.los = d < 60 && !lineBlocked(g.col, p.x, p.z, target.x, target.z, 1.3)
+          && !carBlocked(g, p.x, p.z, target.x, target.z);
+      }
+      p.shootCd -= dt;
+      p.lkx = target.x; p.lkz = target.z;
+      if (p.los) {
+        p.state = 'attack'; aiming = true; faceTarget = Math.atan2(dx, dz);
+        if (d > 13) goTo(g, p, target.x, target.z, 4.8, true);
+        else if (d < 5) { mv.x = -dx / d; mv.z = -dz / d; mv.s = 2; }
+        if (d < 48 && p.shootCd <= 0 && !g.frozen) {
+          p.shootCd = rand(0.85, 1.35);
+          g.enemyShootPed(p, target, d);
+        }
+      } else {
+        p.state = 'search';
+        if (d > 2.5) goTo(g, p, target.x, target.z, 4.2, true);
+      }
+    }
+  }
   else if (p.kind === 'gang' || p.kind === 'boss' || (p.kind === 'cop' && p.hostile)) {
     const isCop = p.kind === 'cop';
     const lethal = !isCop || g.stars >= 3;

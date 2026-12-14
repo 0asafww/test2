@@ -474,57 +474,8 @@ function polishPaint(m: THREE.MeshPhysicalMaterial) {
   };
 }
 
-/** Araba gövdesindeki statik mesh'leri ORİJİNAL materyale göre tek mesh'te birleştirir.
- *  Geometri DOSYA başına önbellekte: her trafik aracı için yeniden üretilmez (sızıntı yok).
- *  HAYALET ARABA HATASI: eski önbellek, ilk arabanın KENDİNE AİT boya/far materyalini de
- *  saklıyordu. İlk araç silinince removeCar o materyalleri serbest bırakıyor; sonraki aynı
- *  dosyadan araç, serbest bırakılmış materyalle birleştirilmiş gövdeyi yeniden ekliyordu →
- *  gövdesi kaybolan/çift çizilen (yalnız tekerleri görünen) arabalar. Artık önbellek yalnız
- *  geometri + orijinal materyal adını tutar; her araç kendi boya/far materyalini atar. */
-const carBodyCache = new Map<string, { geo: THREE.BufferGeometry; mat: THREE.Material; name: string }[]>();
-function planCarBody(root: THREE.Object3D, key: string): { geo: THREE.BufferGeometry; mat: THREE.Material; name: string }[] {
-  let cached = carBodyCache.get(key);
-  if (!cached) {
-    cached = [];
-    root.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
-    const byMat = new Map<string, { mat: THREE.Material; meshes: THREE.Mesh[] }>();
-    for (const o of [...root.children]) {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh || (m as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh) continue;
-      const mat = m.material as THREE.Material;
-      if (Array.isArray(m.material) || !mat) continue;
-      const e = byMat.get(mat.uuid) ?? { mat, meshes: [] };
-      byMat.set(mat.uuid, e); e.meshes.push(m);
-    }
-    for (const g of byMat.values()) {
-      if (g.meshes.length < 2) continue;
-      let common: string[] | null = null;
-      for (const m of g.meshes) {
-        const keys = Object.keys(m.geometry.attributes);
-        common = common ? common.filter((k) => keys.includes(k)) : keys;
-      }
-      if (!common || !common.includes('position')) continue;
-      const geos: THREE.BufferGeometry[] = [];
-      for (const m of g.meshes) {
-        const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-        for (const k of Object.keys(geo.attributes)) if (!common.includes(k)) geo.deleteAttribute(k);
-        for (const k of common) {
-          const a = geo.getAttribute(k);
-          if (!(a.array instanceof Float32Array) || a.normalized) geo.setAttribute(k, new THREE.BufferAttribute(dequantArray(a), a.itemSize));
-        }
-        geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
-        geos.push(geo);
-      }
-      const merged = mergeGeometries(geos, false);
-      for (const geo of geos) if (geo !== merged) geo.dispose();
-      if (merged) cached.push({ geo: merged, mat: g.mat, name: g.mat.name });
-    }
-    carBodyCache.set(key, cached);
-  }
-  return cached;
-}
-
+// Araç GLB gövdeleri özgün mesh hiyerarşileriyle bırakılır. Birleştirme, bazı meshopt
+// modellerinde gövde sınırlarını/koordinatlarını bozup yalnız tekerleri göstermiştir.
 // ------------------------------------------------------------------ Quaternius araçları
 const Q_CARS: Partial<Record<CarType, string[]>> = { sedan: ['c_NormalCar1', 'c_NormalCar2', 'k_sedan', 'k_hatchback_sports', 'c_TownCar'], suv: ['c_SUV', 'k_suv', 'k_suv_luxury'], taxi: ['c_Taxi', 'k_taxi'], police: ['c_Cop', 'k_police_car'], sport: ['c_SportsCar', 'c_SportsCar2', 'k_sedan_sports', 'c_GT3'], ambulance: ['k_ambulance'], van: ['k_delivery_van', 'k_garbage_truck', 'k_truck'], firetruck: ['k_firetruck'], moto: ['c_Motorcycle'] };
 function makeQCar(type: CarType, color: number): CarModel | null {
@@ -553,16 +504,7 @@ function makeQCar(type: CarType, color: number): CarModel | null {
     root.remove(w); spin.add(w); steer.add(spin); root.add(steer);
     spins.push(spin); if (front) steers.push(steer);
   }
-  // Gövde planı: orijinal (paylaşılan) materyale göre gruplanmış tek geometri.
-  const plan = planCarBody(root, file);
-  // Birleştirilen orijinal mesh'leri çıkar (geometri önbellekte).
-  const mergedUuids = new Set(plan.map((p) => p.mat.uuid));
-  for (const o of [...root.children]) {
-    const m = o as THREE.Mesh;
-    if (!m.isMesh) continue;
-    const mat = m.material as THREE.Material;
-    if (!Array.isArray(m.material) && mat && mergedUuids.has(mat.uuid)) root.remove(m);
-  }
+  // Her gövde parçasını özgün geometrisiyle çiz; araç grubu zaten mesafede cull edilir.
   const paintFor = (src: THREE.Material) => {
     if (!bodyMat) {
       const sm = src as THREE.MeshStandardMaterial;
@@ -577,23 +519,14 @@ function makeQCar(type: CarType, color: number): CarModel | null {
     const sm = mat as THREE.MeshStandardMaterial; if (sm.isMeshStandardMaterial) { sm.metalness = Math.min(sm.metalness, 0.35); }
     return mat;
   };
-  // Kalan (birleştirilmemiş) mesh'lere materyal değişimi — birleştirilmiş gövdeler EKLENMEDEN ÖNCE:
-  // aksi halde traverse yeni gövdelerin boyasına da dokunup metalness'i kısar.
+  // Özgün mesh hiyerarşisi korunur; hatalı GLB alt-sınırları araç gövdesini
+  // frustum dışında gösterip yalnız tekerleri bırakabildiğinden alt mesh culling kapalıdır.
   root.traverse((n) => {
     const m = n as THREE.Mesh; if (!m.isMesh) return;
     m.castShadow = true;
+    m.frustumCulled = false;
     m.material = Array.isArray(m.material) ? m.material.map(swap) : swap(m.material);
   });
-  // Birleştirilmiş gövdeler: boya/far materyalleri ARACA AİT (hasar/boya değişimi çalışsın),
-  // diğerleri GLB'nin paylaşılan orijinal materyali.
-  for (const p of plan) {
-    const mesh = new THREE.Mesh(p.geo, p.name === 'Paint' ? paintFor(p.mat) : p.name === 'LampHead' ? head : p.name === 'LampTail' ? tail : p.mat);
-    mesh.castShadow = true; mesh.receiveShadow = true;
-    // Birleştirilmiş gövdenin sınır küresi yanlış olabiliyor: araç gövdesi
-    // kesiliyor, yalnız tekerlekler görünüyordu. Gövde parçaları kuşaklanmaz.
-    mesh.frustumCulled = false;
-    root.add(mesh);
-  }
   if (!bodyMat) bodyMat = new THREE.MeshPhysicalMaterial({ color });
   polishPaint(bodyMat);
   const H = size.y * sc, L = spec.len;
