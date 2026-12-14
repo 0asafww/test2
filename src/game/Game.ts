@@ -24,6 +24,7 @@ import { stepCar, carVsCar, rayCar, circlesOf } from './vehicles';
 import { stepPed, pedPlace, civReact, hearGun } from './peds';
 import { buildActivity } from './activities';
 import { Jobs, JOBS, type JobId, type JobInfo } from './jobs';
+import { Village } from './village';
 import { IncidentManager } from './incidents';
 import { CityEvents } from './events';
 import { Interior } from './interior';
@@ -232,6 +233,8 @@ export class Game {
   interior!: Interior;
   /** Meslekler: taksicilik, pizza, otobüs, soygun (telefondan başlar). */
   jobs!: Jobs;
+  /** Mini köy: dört ev, kuyu ve sohbet edilen yaşlı adam. */
+  village!: Village;
   phoneOpen = false;
   romance: Romance | null = null;
   phoneMsgs: { from: string; text: string; t: string }[] = [{ from: 'Lale', text: 'Hoş geldin. Hazır olunca ara.', t: '18:00' }];
@@ -420,6 +423,7 @@ export class Game {
     this.loadGfx();
     this.initWorldEntities();
     this.jobs = new Jobs(this);
+    this.village = new Village(this);
     this.bindInput();
     if (this.isTouch) this.touch = new TouchControls(this);
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ctxLost = true; try { this.saveGame(true); } catch { /* */ } this.toast('Grafik bağlamı kayboldu, toparlanıyor...'); });
@@ -758,7 +762,16 @@ export class Game {
     const i = this.pickups.indexOf(p); if (i >= 0) this.pickups.splice(i, 1);
   }
 
-  spotById(id: string) { return this.spots.find((q) => q.id === id) ?? null; }
+  /** Noktayı ara: aynı id'den en yakınını verir (her mahallenin kendi karakolu). */
+  spotById(id: string) {
+    let best: Spot | null = null, bd = Infinity;
+    for (const q of this.spots) {
+      if (q.id !== id) continue;
+      const d = Math.hypot(q.x - this.pl.x, q.z - this.pl.z);
+      if (d < bd) { bd = d; best = q; }
+    }
+    return best;
+  }
   private initWorldEntities() {
     this.spots = [
       ...this.world.spots,
@@ -1426,6 +1439,7 @@ export class Game {
     this.animals.petNearest();
   }
   private useSpot(sp: Spot) {
+    if (sp.id === 'sohbet' && this.village?.talk()) return;
     if (this.romance?.use(sp.id)) return;
     if (this.cafe.use(sp.id) || this.venues.use(sp.id)) return;
     if (this.jobs?.use(sp.id)) return;
@@ -1711,8 +1725,13 @@ export class Game {
     this.audio.gun(1, 0.45);
     if (Math.random() < 0.55) this.damagePed(t, 10, new THREE.Vector3(Math.sin(p.yaw), 0, Math.cos(p.yaw)), false);
   }
+  private lastReport = -99;
   reportCrime(_p: Ped) {
     if (this.pl.dead || this.stars >= 1) return;
+    // Tanık her atışta hemen polisi aramaz: aramalar arasında 8 sn geçer,
+    // böylece iki el ateş etmek aranma seviyesini zıplatıp polis getirmez.
+    if (this.time - this.lastReport < 8) return;
+    this.lastReport = this.time;
     this.addWanted(1); this.toast('Biri polisi aradı!');
   }
   private witnessKill(v: Ped) {
@@ -1759,7 +1778,7 @@ export class Game {
       const lx = Math.cos(c.yaw), lz = -Math.sin(c.yaw);
       const p = this.spawnPed(c.driver === 'cop' ? 'cop' : 'civ', c.x + lx * 2.4, c.z + lz * 2.4);
       if (c.driver === 'cop') { p.hostile = true; p.state = 'attack'; this.addWanted(1); }
-      else { p.state = 'flee'; p.fear = 8; p.thx = this.pl.x; p.thz = this.pl.z; if (this.copNear(22)) this.addWanted(1); }
+      else { p.state = 'flee'; p.fear = 8; p.thx = this.pl.x; p.thz = this.pl.z; if (this.copNear(12) && this.stars === 0 && Math.random() < 0.5) this.addWanted(1); }
       p.vx = lx * 3; p.vz = lz * 3;
       this.alertPeds(c.x, c.z, 25);
     }

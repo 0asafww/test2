@@ -324,8 +324,23 @@ export class OpenWorld {
     });
     const lit = canvasTexture(128, 128, (g) => {
       g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
+      const cols = ['#ffd08a', '#ffe6b8', '#cfe4ff', '#ffbf6a', '#eaf4ff', '#ffcf9a'];
       for (let cx = 0; cx < 2; cx++) for (let cy = 0; cy < 2; cy++) {
-        if (Math.random() < 0.55) { g.fillStyle = Math.random() < 0.5 ? '#ffd98a' : '#fff1c2'; g.fillRect(cx * 64 + 16, cy * 64 + 14, 32, 34); }
+        // Pencere camı: 2×2 kanat, sıcak/soğuk oda ışığı; bazı daireler
+        // karanlık, bazılarında perde çekili (düz tek renk levha değil).
+        const r2 = Math.random(), x0 = cx * 64 + 14, y0 = cy * 64 + 12;
+        if (r2 < 0.22) continue;
+        const base = cols[Math.floor(Math.random() * cols.length)];
+        if (r2 > 0.86) {
+          g.globalAlpha = 0.45; g.fillStyle = base; g.fillRect(x0, y0, 36, 40);
+          g.globalAlpha = 1; g.fillStyle = 'rgba(0,0,0,0.5)';
+          for (let k = 0; k < 6; k++) g.fillRect(x0 + k * 6, y0, 2, 40);
+        } else {
+          g.fillStyle = base; g.fillRect(x0, y0, 36, 40);
+          g.fillStyle = 'rgba(0,0,0,0.62)';
+          g.fillRect(x0 + 17, y0, 2, 40); g.fillRect(x0, y0 + 19, 36, 2);
+          g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(x0, y0 + 34, 36, 6);
+        }
       }
     }, true);
     this.wallMat = new THREE.MeshStandardMaterial({ map: facade, vertexColors: true, roughness: 0.82, metalness: 0, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });

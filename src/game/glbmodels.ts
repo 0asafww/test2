@@ -526,7 +526,7 @@ function planCarBody(root: THREE.Object3D, key: string): { geo: THREE.BufferGeom
 }
 
 // ------------------------------------------------------------------ Quaternius araçları
-const Q_CARS: Partial<Record<CarType, string[]>> = { sedan: ['c_NormalCar1', 'c_NormalCar2', 'k_sedan', 'k_hatchback_sports', 'c_BoxySedan', 'c_TownCar'], suv: ['c_SUV', 'k_suv', 'k_suv_luxury'], taxi: ['c_Taxi', 'k_taxi'], police: ['c_Cop', 'k_police_car'], sport: ['c_SportsCar', 'c_SportsCar2', 'k_sedan_sports', 'c_GT3', 'c_Wedge'], ambulance: ['k_ambulance'], van: ['k_delivery_van', 'k_garbage_truck', 'k_truck'], firetruck: ['k_firetruck'], moto: ['c_Motorcycle'] };
+const Q_CARS: Partial<Record<CarType, string[]>> = { sedan: ['c_NormalCar1', 'c_NormalCar2', 'k_sedan', 'k_hatchback_sports', 'c_TownCar'], suv: ['c_SUV', 'k_suv', 'k_suv_luxury'], taxi: ['c_Taxi', 'k_taxi'], police: ['c_Cop', 'k_police_car'], sport: ['c_SportsCar', 'c_SportsCar2', 'k_sedan_sports', 'c_GT3'], ambulance: ['k_ambulance'], van: ['k_delivery_van', 'k_garbage_truck', 'k_truck'], firetruck: ['k_firetruck'], moto: ['c_Motorcycle'] };
 function makeQCar(type: CarType, color: number): CarModel | null {
   const files = Q_CARS[type]; if (!PACK || !files) return null;
   const file = files[Math.floor(Math.random() * files.length)];

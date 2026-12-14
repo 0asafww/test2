@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Colliders, type Circ, clamp, WATER_Y, groundHeight } from './physics';
 import { softTexture } from './fx';
-import { WM, waterDistGrid } from './worldmap';
+import { WM, waterDistGrid, hubRoadside } from './worldmap';
 import { MAP_N } from './mapgen';
 import { OpenWorld } from './openworld';
 
@@ -21,7 +21,7 @@ function shoreTexture() {
 function buildSpots(): Spot[] {
   const L = WM.locs;
   const mk = (id: string, p: [number, number], label: string, color: string, icon: string): Spot => ({ id, x: p[0], z: p[1], r: 3.4, label, color, icon });
-  return [
+  const out: Spot[] = [
     mk('hospital', L.hospital, 'Hastane', '#ff4d6d', '✚'),
     mk('police', L.police, 'Polis Merkezi', '#4da3ff', '★'),
     mk('gun', L.gunshop, 'Silah Dükkanı', '#ff9f43', '⌖'),
@@ -30,6 +30,22 @@ function buildSpots(): Spot[] {
     mk('bank', L.bank, 'Banka', '#5ef2a5', '$'),
     mk('club', L.club, 'Gece Kulübü', '#ff3fa4', '♪'),
   ];
+  // ---- diğer mahalle/kasabaların kendi sağlık ocağı, karakolu, itfaiyesi,
+  // tamircisi: A kasabasında A'nın karakoluna gidilir (şehirdekine değil).
+  WM.roads.hubs.forEach((hb, i) => {
+    if (i === 0) return;
+    const d = Math.hypot(hb.x - WM.roads.hubs[0].x, hb.z - WM.roads.hubs[0].z);
+    if (d < 220) return;
+    const mk2 = (id: string, label: string, color: string, icon: string, along: number, side: number) => {
+      const [x, z] = hubRoadside(i, along, side);
+      out.push({ id, x, z, r: 3.4, label, color, icon });
+    };
+    mk2('hospital', 'Sağlık Ocağı', '#ff4d6d', '✚', 12, 1);
+    mk2('police', 'Karakol', '#4da3ff', '★', 15, -1);
+    mk2('firestation', 'İtfaiye', '#ff7a3a', '▲', 19, 1);
+    mk2('garage', 'Tamirci', '#ffd23f', '⚙', 22, -1);
+  });
+  return out;
 }
 
 export interface Spot { id: string; x: number; z: number; r: number; label: string; color: string; icon: string }
@@ -355,7 +371,7 @@ export class World {
     else { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
     // gece ışıkları
     const lit = smooth(0.08, 0.8, this.night);
-    for (const m of this.winMats) m.emissiveIntensity = lit * 0.75;
+    for (const m of this.winMats) m.emissiveIntensity = lit * 1.25;
     this.lampMat.color.setRGB(1, 0.84, 0.6).multiplyScalar(0.3 + lit * 2.0);
     this.poolMat.opacity = lit * 0.92; this.haloMat.opacity = lit * 1.0;
     // Havuz rengi gece daha sıcak/parlak: koyu asfaltta lamba çemberi net okunur.
