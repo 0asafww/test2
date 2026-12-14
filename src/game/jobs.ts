@@ -7,7 +7,7 @@
 // NPC otobüsü her zaman güncellenir.
 import * as THREE from 'three';
 import type { Game } from './Game';
-import { WM, cityRoadside } from './worldmap';
+import { WM, cityRoadside, hubRoadside } from './worldmap';
 import { groundHeight, rand, clamp } from './physics';
 import { propGeo, propMaterial } from './streetprops';
 import type { Car, Ped } from './types';
@@ -828,7 +828,11 @@ export class Jobs {
   private buildCargo() {
     const g = this.g;
     for (let k = 0; k < 24 && !this.cargo; k++) {
-      const [sx, sz] = cityRoadside(Math.floor(Math.random() * 900) + 211, 26 + Math.random() * 16, Math.random() < 0.5 ? 1 : -1);
+      // Son denemeler şehir ana yolunun kenarına kurar: depo her zaman var.
+      const forced = k >= 20;
+      const [sx, sz] = forced
+        ? hubRoadside(0, 66 + (k - 20) * 9, (k - 20) % 2 ? 1 : -1)
+        : cityRoadside(Math.floor(Math.random() * 900) + 211, 26 + Math.random() * 16, Math.random() < 0.5 ? 1 : -1);
       const hit = WM.roads.nearest(sx, sz, 70);
       if (!hit) continue;
       const e = WM.roads.edges[hit.edge];
@@ -841,8 +845,8 @@ export class Jobs {
       const [x, z] = g.snapFree(hit.x + ox * (half + 2.4 + D / 2), hit.z + oz * (half + 2.4 + D / 2), 4);
       const y = groundHeight(x, z);
       if (y < 0.5 || WM.map.slopeAt(x, z) > 0.16 || WM.map.isWater(x, z)) continue;
-      if (this.pizzerias.some((p) => Math.hypot(p.x - x, p.z - z) < 80)) continue;
-      if (this.depots.some((p) => Math.hypot(p.x - x, p.z - z) < 80)) continue;
+      if (!forced && this.pizzerias.some((p) => Math.hypot(p.x - x, p.z - z) < 80)) continue;
+      if (!forced && this.depots.some((p) => Math.hypot(p.x - x, p.z - z) < 80)) continue;
       const yaw = Math.atan2(-ox, -oz);
       const ca = Math.cos(yaw), sa = Math.sin(yaw);
       const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
@@ -869,6 +873,23 @@ export class Jobs {
       this.box(3.8, 3.3, 3.4, of0, y + 1.65, of1, yaw, 0x3f4650);
       const [wd0, wd1] = P(W / 2 - 3.4, -D / 2 + 1.65);
       this.box(2.6, 1.6, 0.1, wd0, y + 2.2, wd1, yaw, 0x9fd8ff);
+      // ---- forklift, paletler ve tavan floresanları (depo içi detay)
+      const [fk0, fk1] = P(6.2, 2.6);
+      this.box(1.7, 1.3, 2.8, fk0, y + 0.75, fk1, yaw, 0xd8a020);
+      this.box(0.95, 0.95, 0.95, fk0, y + 1.75, fk1 - 0.6, yaw, 0x2a2f36);
+      for (const sd of [-1, 1]) {
+        const [w0, w1] = P(6.2 + sd * 0.72, 2.6);
+        this.box(0.45, 0.5, 0.5, w0, y + 0.3, w1, yaw, 0x1a1d22);
+      }
+      for (let i = 0; i < 3; i++) {
+        const [p0, p1] = P(-6.4 + i * 3.2, 4.2);
+        this.box(2.0, 0.16, 1.3, p0, y + 0.26, p1, yaw, 0x9a7a4a);
+        this.box(1.7, 0.42, 1.1, p0, y + 0.56, p1, yaw, 0xc8b48a);
+      }
+      for (let i = 0; i < 6; i++) {
+        const [l0, l1] = P(-7 + i * 2.8, 0);
+        this.box(2.0, 0.09, 0.5, l0, y + H - 0.12, l1, yaw, 0xfff4dc);
+      }
       // ---- tabela (arka duvarda, cepheye bakar)
       const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.8), this.plate('NEON KARGO', '#141a24', '#7dd3fc'));
       const [sg0, sg1] = P(0, D / 2 - 0.92);

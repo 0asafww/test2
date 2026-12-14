@@ -353,15 +353,15 @@ export class OpenWorld {
     this.lampGeo = mergeGeometries([pole, arm, head])!;
     this.buildings = buildingsList();
     for (const b of this.buildings) {
-      const n = Math.max(1, Math.ceil(Math.max(b.w, b.d) / (Math.min(b.w, b.d) * 0.95)));
-      const long = b.w >= b.d, thick = Math.min(b.w, b.d) / 2;
-      const ca = Math.cos(b.ang), sa = Math.sin(b.ang);
-      const span = Math.max(b.w, b.d) - 2 * thick;
-      for (let k = 0; k < n; k++) {
-        const t = n === 1 ? 0 : (k / (n - 1) - 0.5) * span;
-        const lx = long ? t : 0, lz = long ? 0 : t;
-        this.col.addCirc({ x: b.x + lx * ca + lz * sa, z: b.z - lx * sa + lz * ca, r: thick * 1.02, h: b.y0 + b.h });
-      }
+      // Bina çarpışması görsel gövdeyle aynı döndürülmüş dikdörtgen: köşeden
+      // ve cepheden içeri girilmez (eskiden daireler köşeleri boşta bırakıyordu).
+      const ca2 = Math.cos(b.ang), sa2 = Math.sin(b.ang);
+      const hx2 = Math.abs((b.w / 2) * ca2) + Math.abs((b.d / 2) * sa2);
+      const hz2 = Math.abs((b.w / 2) * sa2) + Math.abs((b.d / 2) * ca2);
+      this.col.addBox({
+        minX: b.x - hx2, maxX: b.x + hx2, minZ: b.z - hz2, maxZ: b.z + hz2, h: b.y0 + b.h,
+        rotation: { x: b.x, z: b.z, c: ca2, s: sa2, w: b.w / 2, d: b.d / 2, base: b.y0 },
+      });
       const ci = Math.floor((b.x + HALF) / CH), cj = Math.floor((b.z + HALF) / CH);
       const kk = ci * 64 + cj;
       const arr = this.byChunk.get(kk);
