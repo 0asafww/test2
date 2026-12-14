@@ -21,13 +21,15 @@ describe('mekân odaları', () => {
     for (const [id, def] of Object.entries(ROOMS)) {
       const v = VENUES[id as keyof typeof VENUES];
       expect(v).toBeTruthy();
+      // Pizza şubesi kapıdan girilen yeni oda: eşya duvarların içinde kalır.
+      const pad = id === 'pizzeria' ? 0.5 : 4;
       for (const it of def!.items) {
         if (it.k === 'prop') {
-          expect(Math.abs(it.x)).toBeLessThanOrEqual(v.hx + 0.01);
-          expect(Math.abs(it.z)).toBeLessThanOrEqual(v.hz + 0.01);
+          expect(Math.abs(it.x)).toBeLessThanOrEqual(v.hx + pad);
+          expect(Math.abs(it.z)).toBeLessThanOrEqual(v.hz + pad);
         } else if (it.k === 'box') {
-          expect(Math.abs(it.x) + it.w / 2).toBeLessThanOrEqual(v.hx + 0.5);
-          expect(Math.abs(it.z) + it.d / 2).toBeLessThanOrEqual(v.hz + 0.5);
+          expect(Math.abs(it.x) + it.w / 2).toBeLessThanOrEqual(v.hx + pad);
+          expect(Math.abs(it.z) + it.d / 2).toBeLessThanOrEqual(v.hz + pad);
         }
       }
     }

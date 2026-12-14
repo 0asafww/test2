@@ -317,6 +317,8 @@ export class Jobs {
   /** Mesleğe başla (telefondan). Zaten bir meslek/etkinlik varsa reddeder. */
   start(id: JobId): boolean {
     if (this.active) { this.g.toast('Zaten bir mesai içindesin'); return false; }
+    // Kapalı mekânda başlatılan mesai aracı duvarın içinde doğar: dışarı çık.
+    if (this.g.world.indoor) { this.g.toast('Kapalı mekânda mesai başlamaz — dışarı çık'); return false; }
     if (!this.pizzerias.length && id === 'pizza') { this.g.toast('Pizza şubesi bulunamadı'); return false; }
     if (!this.depots.length && id === 'heist') { this.g.toast('Soygun yeri bulunamadı'); return false; }
     this.active = id;
