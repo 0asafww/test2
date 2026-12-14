@@ -192,12 +192,12 @@ export class Jobs {
    */
   private buildPizzerias() {
     const g = this.g;
-    for (let k = 0; k < 3; k++) {
+    // Rastgele noktalar çakışabilir: 3 şube kurulana kadar denenir.
+    for (let k = 0; k < 14 && this.pizzerias.length < 3; k++) {
       const [sx, sz] = cityRoadside(Math.floor(Math.random() * 900) + k * 37, 18 + Math.random() * 22, Math.random() < 0.5 ? 1 : -1);
       const hit = WM.roads.nearest(sx, sz, 60);
       if (!hit) continue;
       const e = WM.roads.edges[hit.edge];
-      const i = Math.min(e.xs.length - 2, Math.max(0, hit.i));
       // Cephe yolu gösterir: bina, yolun gerisinde ve kapısı yola bakar.
       let ox = sx - hit.x, oz = sz - hit.z;
       const ol = Math.hypot(ox, oz);
@@ -263,7 +263,8 @@ export class Jobs {
 
   /** Soygun depoları: haritanın 6 ayrı yerinde, içine girilebilen açık cepheli yapı. */
   private buildDepots() {
-    for (let k = 0; k < 6; k++) {
+    // Rastgele noktalar çakışabilir: 6 depo kurulana kadar denenir.
+    for (let k = 0; k < 30 && this.depots.length < 6; k++) {
       // Depo: rastgele yol kenarı; eğimli/sulu yer reddedilir (mantıklı konum).
       const [sx, sz] = cityRoadside(Math.floor(Math.random() * 900) + k * 53, 22 + Math.random() * 16, Math.random() < 0.5 ? 1 : -1);
       const [x, z] = this.g.snapFree(sx, sz, 3);
