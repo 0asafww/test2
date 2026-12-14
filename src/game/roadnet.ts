@@ -49,7 +49,7 @@ const GRADE = 0.13;
 /** Asfalt üst yüzeyi, yol merkez çizgisinin bu kadar üstünde (m). */
 export const ROAD_LIFT = 0.05;
 /** Kaldırım üst yüzeyi, yol merkez çizgisinin bu kadar üstünde (m). */
-export const SIDEWALK_LIFT = 0.15;
+export const SIDEWALK_LIFT = 0.2;
 /** Yol koridorunun altındaki arazi, asfalt üst yüzeyinin bu kadar altına çöker (m). */
 export const ROAD_SINK = 0.26;
 /** Yol koridoru altındaki arazi, yol merkez çizgisine göre (m, işaretli). */

@@ -9,15 +9,19 @@ import * as THREE from 'three';
 import type { Game } from './Game';
 import { WM, cityRoadside } from './worldmap';
 import { groundHeight, rand, clamp } from './physics';
+import { propGeo, propMaterial } from './streetprops';
 import type { Car, Ped } from './types';
 
-export type JobId = 'taxi' | 'pizza' | 'bus' | 'heist';
+export type JobId = 'taxi' | 'pizza' | 'bus' | 'heist' | 'cargo' | 'garbage' | 'tow';
 
 export interface JobMeta { id: JobId; name: string; blurb: string }
 export const JOBS: JobMeta[] = [
   { id: 'taxi', name: 'Taksicilik', blurb: 'Müşteriyi al, adrese götür. Mesafe ve bekleme ücreti belirler.' },
   { id: 'pizza', name: 'Pizza Dağıtımı', blurb: 'Şubeden sıcak pizzayı al, adrese yetiştir. Soğursa ücret düşer.' },
   { id: 'bus', name: 'Otobüs Şoförü', blurb: 'Duraklara uğra, yolcu indir bindir. Yolcu başına ücret.' },
+  { id: 'cargo', name: 'Kargo Şoförü', blurb: 'Depodaki kolileri kamyonete yükle, 8 adrese kapıya teslim et.' },
+  { id: 'garbage', name: 'Çöp Toplama', blurb: 'Sokaklardaki poşetleri topla. Mesai bitince kalanlar silinir.' },
+  { id: 'tow', name: 'Çekici', blurb: 'Yolda kalan araçları kancayla bağla, garaja çek. Araç başına ücret.' },
   { id: 'heist', name: 'Soygun', blurb: 'Depoya gir, eşyaları kamyonete taşı, polise yakalanma.' },
 ];
 
@@ -77,6 +81,8 @@ export class Jobs {
     shop: number;
     /** Taksi: müşterinin bekleme bahşişi (ücrete eklenir). */
     tip: number;
+    /** Kargo/çöp/çekici: tamamlanan ve hedeflenen iş sayısı. */
+    done: number; goal: number;
     watch: Ped[];
   } | null = null;
 
@@ -96,6 +102,8 @@ export class Jobs {
     this.buildStops();
     this.buildPizzerias();
     this.buildDepots();
+    this.buildCargo();
+    this.buildTowYard();
   }
 
   // ---------------------------------------------------------------- kalıcı seviye
@@ -320,18 +328,33 @@ export class Jobs {
     // Kapalı mekânda başlatılan mesai aracı duvarın içinde doğar: dışarı çık.
     if (this.g.world.indoor) { this.g.toast('Kapalı mekânda mesai başlamaz — dışarı çık'); return false; }
     if (!this.pizzerias.length && id === 'pizza') { this.g.toast('Pizza şubesi bulunamadı'); return false; }
+    if (!this.cargo && id === 'cargo') { this.g.toast('Kargo deposu bulunamadı'); return false; }
+    if (!this.towYard && id === 'tow') { this.g.toast('Çekici garajı bulunamadı'); return false; }
     if (!this.depots.length && id === 'heist') { this.g.toast('Soygun yeri bulunamadı'); return false; }
     this.active = id;
     this.run = {
       id, phase: 0, car: null, ped: null, target: null, timer: 0, heat: 1,
-      carried: [], van: [], depot: null, stop: -1, onboard: 0, shop: 0, tip: 0, watch: [],
+      carried: [], van: [], depot: null, stop: -1, onboard: 0, shop: 0, tip: 0, done: 0, goal: 0, watch: [],
     };
     this.g.setBanner(JOBS.find((j) => j.id === id)!.name, `Mesai · Seviye ${this.level(id)}`, 'info', 3);
     if (id === 'taxi') this.startTaxi();
     else if (id === 'pizza') this.startPizza();
     else if (id === 'bus') this.startBus();
+    else if (id === 'cargo') this.startCargo();
+    else if (id === 'garbage') this.startGarbage();
+    else if (id === 'tow') this.startTow();
     else this.startHeist();
     return true;
+  }
+
+  /** Meslek noktaları: kargo kolisi, kargo bırakma, çöp, kanca, garaj. */
+  use(sid: string): boolean {
+    const r = this.run;
+    if (!r) return false;
+    if (r.id === 'cargo') return this.cargoUse(sid);
+    if (r.id === 'garbage') return this.garbageUse(sid);
+    if (r.id === 'tow') return this.towUse(sid);
+    return false;
   }
 
   /** Mesaiyi bitir (iptal). Kazanılmamış ganimet kaybolur. */
@@ -343,6 +366,13 @@ export class Jobs {
     for (const p of r.watch) this.g.removePed(p);
     if (r.ped) this.g.removePed(r.ped);
     if (r.depot) for (const l of r.depot.loot) if (l.taken) l.mesh.visible = false;
+    // Kargo/çöp/çekici kalıntıları: noktalar, koliler, poşetler, çekilen araç.
+    this.clearExtra();
+    this.clearTrash();
+    this.clearBroken();
+    this.holdBox(false);
+    if (this.towed) { if (this.g.cars.includes(this.towed)) this.g.removeCar(this.towed); this.towed = null; }
+    this.piles.length = 0; this.drops.length = 0;
     this.g.toast(reason);
     this.active = null; this.run = null;
     this.g.hud.objective = ''; this.g.hud.progress = ''; this.g.hud.timer = -1; this.g.hud.mission = 'Serbest Dolaşım';
@@ -706,7 +736,427 @@ export class Jobs {
     void dt;
   }
 
-  // ---------------------------------------------------------------- otobüs sistemi (her zaman)
+  /** Tabela dokusu: kargo/çekici/pizza cephelerinde kullanılır. */
+  private plate(text: string, bg: string, fg: string, w = 512) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = 128;
+    const g2 = c.getContext('2d')!;
+    g2.fillStyle = bg; g2.fillRect(0, 0, w, 128);
+    g2.strokeStyle = fg; g2.lineWidth = 7; g2.strokeRect(9, 9, w - 18, 110);
+    let fs = 62;
+    g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillStyle = fg;
+    g2.font = `bold ${fs}px system-ui, sans-serif`;
+    while (g2.measureText(text).width > w - 60 && fs > 22) { fs -= 4; g2.font = `bold ${fs}px system-ui, sans-serif`; }
+    g2.fillText(text, w / 2, 66);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+    this.mats.push(m);
+    return m;
+  }
+
+  // ---------------------------------------------------------------- kargo / çöp / çekici
+  /** Mesai sırasında eklenen noktalar (mesai bitince hepsi kaldırılır). */
+  private extra: { id: string; x: number; z: number; r: number; label: string; color: string; icon: string }[] = [];
+  private cargo: { x: number; z: number; yaw: number; van: [number, number] } | null = null;
+  private towYard: { x: number; z: number; yaw: number } | null = null;
+  /** Depodaki koliler, sokaktaki çöp poşetleri ve yolda kalan araçlar. */
+  private piles: Loot[] = [];
+  private trash: Loot[] = [];
+  private broken: Car[] = [];
+  /** Kuryenin belinde taşıdığı koli (görünür mesh). */
+  private held: THREE.Mesh | null = null;
+  /** Kargo teslimat adresleri ve arkasına bağlanan araç. */
+  private drops: [number, number][] = [];
+  private towed: Car | null = null;
+
+  private addSpot(id: string, x: number, z: number, label: string, color: string, icon: string, r = 2.2) {
+    const sp = { id, x, z, r, label, color, icon };
+    this.g.spots.push(sp);
+    this.extra.push(sp);
+    return sp;
+  }
+  private dropSpot(id: string) {
+    const i = this.extra.findIndex((s) => s.id === id);
+    if (i < 0) return;
+    const sp = this.extra[i];
+    this.extra.splice(i, 1);
+    const k = this.g.spots.indexOf(sp);
+    if (k >= 0) this.g.spots.splice(k, 1);
+  }
+  private clearExtra() {
+    for (const sp of this.extra) {
+      const i = this.g.spots.indexOf(sp);
+      if (i >= 0) this.g.spots.splice(i, 1);
+    }
+    this.extra.length = 0;
+  }
+  private clearTrash() {
+    for (const t of this.trash) this.group.remove(t.mesh);
+    this.trash.length = 0;
+    for (const sp of [...this.extra]) if (sp.id.startsWith('cop_')) this.dropSpot(sp.id);
+  }
+  private clearBroken() {
+    for (const c of this.broken) if (this.g.cars.includes(c)) this.g.removeCar(c);
+    this.broken.length = 0;
+    for (const sp of [...this.extra]) if (sp.id.startsWith('cekilen_')) this.dropSpot(sp.id);
+  }
+  /** Koli belde taşınır: göğüs hizasında görünür, yoksa serbest bırakılır. */
+  private holdBox(on: boolean) {
+    if (!on) {
+      if (!this.held) return;
+      this.group.remove(this.held);
+      this.held.geometry.dispose();
+      (this.held.material as THREE.Material).dispose();
+      this.held = null;
+      return;
+    }
+    if (this.held) return;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.55, 0.62), new THREE.MeshStandardMaterial({ color: 0xb08a5a, roughness: 0.85 }));
+    m.castShadow = true;
+    this.held = m;
+    this.group.add(m);
+  }
+
+  /** Kargo deposu: açık kepenkli tek bina, raflar ve koliler; rampa önünde. */
+  private buildCargo() {
+    const g = this.g;
+    for (let k = 0; k < 24 && !this.cargo; k++) {
+      const [sx, sz] = cityRoadside(Math.floor(Math.random() * 900) + 211, 26 + Math.random() * 16, Math.random() < 0.5 ? 1 : -1);
+      const hit = WM.roads.nearest(sx, sz, 70);
+      if (!hit) continue;
+      const e = WM.roads.edges[hit.edge];
+      let ox = sx - hit.x, oz = sz - hit.z;
+      const ol = Math.hypot(ox, oz);
+      if (ol < 1) continue;
+      ox /= ol; oz /= ol;
+      const half = e.width * 0.5 + 4.4;
+      const W = 20, D = 13, H = 6;
+      const [x, z] = g.snapFree(hit.x + ox * (half + 2.4 + D / 2), hit.z + oz * (half + 2.4 + D / 2), 4);
+      const y = groundHeight(x, z);
+      if (y < 0.5 || WM.map.slopeAt(x, z) > 0.16 || WM.map.isWater(x, z)) continue;
+      if (this.pizzerias.some((p) => Math.hypot(p.x - x, p.z - z) < 80)) continue;
+      if (this.depots.some((p) => Math.hypot(p.x - x, p.z - z) < 80)) continue;
+      const yaw = Math.atan2(-ox, -oz);
+      const ca = Math.cos(yaw), sa = Math.sin(yaw);
+      const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
+      // ---- beton zemin, arka ve yan duvarlar (ön açık: içeri yürünür)
+      this.box(W, 0.4, D, x, y + 0.2, z, yaw, 0x70767e);
+      const [bw0, bw1] = P(0, D / 2 - 0.4);
+      this.box(W, H, 0.8, bw0, y + H / 2, bw1, yaw, 0x8f959d);
+      for (const sd of [-1, 1]) {
+        const [sw0, sw1] = P(sd * (W / 2 - 0.4), 0);
+        this.box(0.8, H, D, sw0, y + H / 2, sw1, yaw, 0x8f959d);
+      }
+      // ---- çatı, kepenk rulosu ve yükleme rampası
+      this.box(W + 0.6, 0.3, D + 0.6, x, y + H, z, yaw, 0x6f767e);
+      const [rr0, rr1] = P(0, -D / 2 + 0.2);
+      this.box(W - 1.4, 1.0, 0.7, rr0, y + H - 0.55, rr1, yaw, 0x5a6068);
+      const [dk0, dk1] = P(0, -D / 2 - 1.7);
+      this.box(W - 2, 1.0, 2.8, dk0, y + 0.5, dk1, yaw, 0x9aa0a8);
+      // ---- raflar (arkada) + ofis (sağ önde cam bölme)
+      for (let i = 0; i < 4; i++) {
+        const [sh0, sh1] = P(-W / 2 + 2.4 + i * 4.4, D / 2 - 2.2);
+        this.box(3.8, 3.4, 0.9, sh0, y + 1.7, sh1, yaw, 0x4a5058);
+      }
+      const [of0, of1] = P(W / 2 - 3.4, -D / 2 + 3.4);
+      this.box(3.8, 3.3, 3.4, of0, y + 1.65, of1, yaw, 0x3f4650);
+      const [wd0, wd1] = P(W / 2 - 3.4, -D / 2 + 1.65);
+      this.box(2.6, 1.6, 0.1, wd0, y + 2.2, wd1, yaw, 0x9fd8ff);
+      // ---- tabela (arka duvarda, cepheye bakar)
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.8), this.plate('NEON KARGO', '#141a24', '#7dd3fc'));
+      const [sg0, sg1] = P(0, D / 2 - 0.92);
+      sign.position.set(sg0, y + H - 1.5, sg1);
+      sign.rotation.y = yaw + Math.PI;
+      this.group.add(sign);
+      // ---- çarpışma: yalnız duvarlar (ön açık kalır)
+      const walls: [number, number, number, number][] = [[0, D / 2 - 0.4, W, 0.9], [-(W / 2 - 0.4), 0, 0.9, D], [W / 2 - 0.4, 0, 0.9, D]];
+      for (const [lx, lz, w2, d2] of walls) {
+        const [bx0, bz0] = P(lx, lz);
+        const hx2 = Math.abs((w2 / 2) * ca) + Math.abs((d2 / 2) * sa) + 0.2;
+        const hz2 = Math.abs((w2 / 2) * sa) + Math.abs((d2 / 2) * ca) + 0.2;
+        g.col.addBox({ minX: bx0 - hx2, maxX: bx0 + hx2, minZ: bz0 - hz2, maxZ: bz0 + hz2, h: y + H });
+      }
+      const [vx, vz] = P(0, -D / 2 - 5.6);
+      this.cargo = { x, z, yaw, van: [vx, vz] };
+    }
+  }
+
+  /** Çekici garajı: ofis, kanopi, iki arızalı araç ve çekici tabelası. */
+  private buildTowYard() {
+    const g = this.g;
+    for (let k = 0; k < 24 && !this.towYard; k++) {
+      const [sx, sz] = cityRoadside(Math.floor(Math.random() * 900) + 419, 24 + Math.random() * 18, Math.random() < 0.5 ? 1 : -1);
+      const hit = WM.roads.nearest(sx, sz, 70);
+      if (!hit) continue;
+      const e = WM.roads.edges[hit.edge];
+      let ox = sx - hit.x, oz = sz - hit.z;
+      const ol = Math.hypot(ox, oz);
+      if (ol < 1) continue;
+      ox /= ol; oz /= ol;
+      const half = e.width * 0.5 + 4.2;
+      const W = 13, D = 10, H = 4.2;
+      const [x, z] = g.snapFree(hit.x + ox * (half + 2.2 + D / 2), hit.z + oz * (half + 2.2 + D / 2), 3.4);
+      const y = groundHeight(x, z);
+      if (y < 0.5 || WM.map.slopeAt(x, z) > 0.17 || WM.map.isWater(x, z)) continue;
+      if (this.pizzerias.some((p) => Math.hypot(p.x - x, p.z - z) < 70)) continue;
+      if (this.depots.some((p) => Math.hypot(p.x - x, p.z - z) < 70)) continue;
+      if (this.cargo && Math.hypot(this.cargo.x - x, this.cargo.z - z) < 80) continue;
+      const yaw = Math.atan2(-ox, -oz);
+      const ca = Math.cos(yaw), sa = Math.sin(yaw);
+      const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
+      // ---- ofis (küçük bina, cam cephe) + garaj kanopisi
+      const [of0, of1] = P(-3.2, 1.6);
+      this.box(6.4, 3.6, 5.2, of0, y + 1.8, of1, yaw, 0xd8d2c4);
+      const [ofw0, ofw1] = P(-3.2, -1.05);
+      this.box(4.6, 1.6, 0.1, ofw0, y + 2.2, ofw1, yaw, 0x2f4a5a);
+      // kanopi: 4 direk + çatı (iki çekici yeri)
+      for (const [px, pz] of [[2.6, -2.6], [2.6, 2.6], [7.4, -2.6], [7.4, 2.6]] as [number, number][]) {
+        const [cx2, cz2] = P(px, pz);
+        this.box(0.3, 4.0, 0.3, cx2, y + 2.0, cz2, yaw, 0x6a7078);
+      }
+      const [cn0, cn1] = P(5.0, 0);
+      this.box(6.6, 0.25, 7.2, cn0, y + 4.1, cn1, yaw, 0x7a828a);
+      // ---- tabela + varil ve alet rafı
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.4), this.plate('ÇEKİCİ 7/24', '#1a1408', '#ffb347'));
+      const [sg0, sg1] = P(-3.2, -1.12);
+      sign.position.set(sg0, y + 3.35, sg1);
+      sign.rotation.y = yaw;
+      this.group.add(sign);
+      for (const [bx, bz] of [[-5.6, -2.6], [-5.0, -3.4]] as [number, number][]) {
+        const [ox2, oz2] = P(bx, bz);
+        this.box(0.7, 0.9, 0.7, ox2, y + 0.45, oz2, yaw, 0x3f5a3a);
+      }
+      const [tl0, tl1] = P(6.4, 4.2);
+      this.box(3.2, 1.6, 0.5, tl0, y + 0.8, tl1, yaw, 0x4a4a52);
+      // ---- çarpışma: ofis gövdesi + kanopi direkleri
+      const hx2 = Math.abs(3.2 * ca) + Math.abs(2.6 * sa), hz2 = Math.abs(3.2 * sa) + Math.abs(2.6 * ca);
+      g.col.addBox({ minX: of0 - hx2, maxX: of0 + hx2, minZ: of1 - hz2, maxZ: of1 + hz2, h: y + 3.6 });
+      this.towYard = { x, z, yaw };
+      // Garajda park hâlinde bir çekici durur (mesai başında kullanılır).
+      const [tx, tz] = P(5.0, 0);
+      const truck = g.spawnCar('van', 0xd8a020, tx, tz, yaw + Math.PI / 2, 'none', 'idle', true);
+      truck.keep = true;
+    }
+  }
+
+  /** Kargo: kolileri belde taşı, kamyonetin arkasına yükle, adreslere bırak. */
+  private startCargo() {
+    const r = this.run!, g = this.g, c = this.cargo;
+    if (!c) { this.stop('Kargo deposu yok'); return; }
+    r.car = g.spawnCar('van', 0x2f6f9a, c.van[0], c.van[1], c.yaw, 'none', 'idle', true);
+    this.piles = [];
+    const ca = Math.cos(c.yaw), sa = Math.sin(c.yaw);
+    for (let i = 0; i < 8; i++) {
+      const lx = -7.2 + (i % 4) * 4.0, lz = i < 4 ? -1.4 : 1.6;
+      const px = c.x + lx * ca + lz * sa, pz = c.z - lx * sa + lz * ca;
+      const py = groundHeight(px, pz) + 0.4;
+      const mesh = this.box(0.9, 0.8, 0.9, px, py, pz, c.yaw + i * 0.3, i % 2 ? 0xb08a5a : 0xa07c4c);
+      this.piles.push({ mesh, x: px, z: pz, price: 110 + Math.floor(Math.random() * 90), taken: false });
+      this.addSpot(`koli_${i}`, px, pz, 'Koli al (belinde taşınır)', '#c8a05a', '▣', 1.9);
+    }
+    r.phase = 0; r.done = 0; r.goal = 8; r.target = null;
+    this.setObj('Kolileri kamyonete yükle (0/8)');
+    g.hud.progress = '0/8 kolide';
+  }
+  private cargoUse(sid: string) {
+    const r = this.run!;
+    if (sid.startsWith('koli_')) {
+      if (this.held) { this.g.toast('Elinde koli var — kamyonetin arkasına götür'); return true; }
+      const pile = this.piles[Number(sid.slice(5))];
+      if (!pile || pile.taken) return true;
+      pile.taken = true; pile.mesh.visible = false;
+      this.holdBox(true);
+      this.dropSpot(sid);
+      this.g.toast('Koli belinde · kamyonetin arkasına götür');
+      return true;
+    }
+    if (sid === 'kargo_birak') {
+      if (r.phase === 0) { this.g.toast('Önce kolileri kamyonete yükle'); return true; }
+      const pay = 90 + Math.floor(Math.random() * 40);
+      this.g.earn(pay, 'job:cargo');
+      this.g.audio.cash();
+      this.g.toast(`Koli kapıya bırakıldı · +$${pay}`);
+      this.nextDrop();
+      return true;
+    }
+    return false;
+  }
+  private updateCargo(dt: number) {
+    const r = this.run!, g = this.g, pl = g.pl;
+    // Beldeki koli göğüs hizasında taşınır (görünür).
+    if (this.held) {
+      this.held.position.set(pl.x + Math.sin(pl.yaw) * 0.42, pl.y + 0.98, pl.z + Math.cos(pl.yaw) * 0.42);
+      this.held.rotation.y = pl.yaw;
+    }
+    const van = r.car;
+    if (van && !g.cars.includes(van)) r.car = null;
+    if (r.phase === 0) {
+      // Koli yalnız kamyonetin arkasına, araç dururken yüklenir.
+      if (this.held && r.car) {
+        const rx = r.car.x - Math.sin(r.car.yaw) * 2.8, rz = r.car.z - Math.cos(r.car.yaw) * 2.8;
+        if (Math.hypot(pl.x - rx, pl.z - rz) < 4.4 && Math.hypot(r.car.vx, r.car.vz) < 3) {
+          this.holdBox(false);
+          r.done++;
+          g.audio.cash();
+          g.toast(`Koli kamyonete yüklendi · ${r.done}/${r.goal}`);
+          g.hud.progress = `${r.done}/${r.goal} kolide`;
+          if (r.done >= r.goal) {
+            this.drops = [];
+            for (let i = 0; i < 8; i++) this.drops.push(this.pickTarget(60, 700));
+            this.addSpot('kargo_birak', this.drops[0][0], this.drops[0][1], 'Koli bırak (kapıya)', '#c8a05a', '▼', 4.2);
+            this.nextDrop(true);
+          } else this.setObj(`Kolileri yükle (${r.done}/${r.goal})`);
+        }
+      }
+      return;
+    }
+    const t = r.target;
+    if (t) this.setObj(Math.hypot(pl.x - t[0], pl.z - t[1]) < 12 ? 'Kapıya bırak (E)' : `Adrese git · kalan ${this.drops.length + 1}`);
+    void dt;
+  }
+  /** Sıradaki teslimat: kalan adres yoksa mesai ödemeyle biter. */
+  private nextDrop(silent = false) {
+    const r = this.run;
+    if (!r) return;
+    if (!this.drops.length) {
+      this.dropSpot('kargo_birak');
+      this.payRun(760, 'job:cargo', 40);
+      this.stop('Kargo teslim edildi');
+      return;
+    }
+    const d = this.drops.shift()!;
+    r.target = d;
+    const sp = this.extra.find((s) => s.id === 'kargo_birak');
+    if (sp) { sp.x = d[0]; sp.z = d[1]; }
+    if (!silent) this.setObj(`Adrese git · kalan ${this.drops.length + 1}`);
+    this.g.hud.progress = `kalan ${this.drops.length + 1} adres`;
+  }
+
+  /** Çöp: mesai sırasında sokaklara poşet serilir; bitince hepsi silinir. */
+  private startGarbage() {
+    const r = this.run!, g = this.g;
+    this.clearTrash();
+    for (let i = 0; i < 14; i++) {
+      const [x, z] = this.pickTarget(25, 220);
+      const mesh = new THREE.Mesh(propGeo('bag'), propMaterial);
+      mesh.position.set(x, groundHeight(x, z) + 0.02, z);
+      mesh.rotation.y = Math.random() * 6.28;
+      mesh.scale.setScalar(0.9 + Math.random() * 0.5);
+      mesh.castShadow = true;
+      this.group.add(mesh);
+      this.trash.push({ mesh, x, z, price: 18 + Math.floor(Math.random() * 24), taken: false });
+      this.addSpot(`cop_${i}`, x, z, 'Çöp poşetini al', '#6f7a5a', '▢', 2.0);
+    }
+    r.phase = 0; r.done = 0; r.goal = this.trash.length; r.target = null;
+    this.setObj(`Çöp topla (0/${r.goal})`);
+    g.hud.progress = `0/${r.goal} poşet`;
+  }
+  private garbageUse(sid: string) {
+    const r = this.run!;
+    if (!sid.startsWith('cop_')) return false;
+    const t = this.trash[Number(sid.slice(4))];
+    if (!t || t.taken) return true;
+    t.taken = true;
+    this.group.remove(t.mesh);
+    this.dropSpot(sid);
+    r.done++;
+    this.g.earn(t.price, 'job:garbage');
+    this.g.audio.cash();
+    this.g.toast(`Poşet toplandı · +$${t.price} · ${r.done}/${r.goal}`);
+    this.g.hud.progress = `${r.done}/${r.goal} poşet`;
+    if (r.done >= r.goal) { this.payRun(420, 'job:garbage', 30); this.stop('Sokaklar temiz'); }
+    return true;
+  }
+  private updateGarbage() {
+    const r = this.run!, pl = this.g.pl;
+    let best: Loot | null = null, bd = 1e9;
+    for (const t of this.trash) {
+      if (t.taken) continue;
+      const d = Math.hypot(pl.x - t.x, pl.z - t.z);
+      if (d < bd) { bd = d; best = t; }
+    }
+    r.target = best ? [best.x, best.z] : null;
+  }
+
+  /** Çekici: yolda kalan araçları bağla, garaja çek. */
+  private startTow() {
+    const r = this.run!, g = this.g, pl = g.pl, yard = this.towYard;
+    if (!yard) { this.stop('Çekici garajı yok'); return; }
+    const [x, z] = g.snapFree(pl.x + Math.cos(pl.yaw) * 7, pl.z + Math.sin(pl.yaw) * 7, 2.4);
+    r.car = g.spawnCar('van', 0xd8a020, x, z, pl.yaw, 'none', 'idle', true);
+    this.clearBroken();
+    this.towed = null;
+    for (let i = 0; i < 3; i++) {
+      const [bx, bz] = this.pickTarget(80, 420);
+      const c = g.spawnCar('sedan', 0x3a3d46, bx, bz, Math.random() * 6.28, 'none', 'idle', true);
+      c.keep = true;
+      c.hp = Math.max(1, Math.round(c.maxHp * 0.22));
+      c.hand = true;
+      this.broken.push(c);
+      this.addSpot(`cekilen_${i}`, bx, bz, 'Kancayı tak (çekiciyle yanaş)', '#d8a020', '⌁', 5.5);
+    }
+    this.addSpot('cekici_birak', yard.x, yard.z, 'Garaja bırak (E)', '#ffd28a', '▤', 6.0);
+    r.phase = 0; r.done = 0; r.goal = 3;
+    this.setObj('Yolda kalan aracın yanına çekiciyle yanaş · E ile bağla');
+    g.hud.progress = `0/${r.goal} araç`;
+  }
+  private towUse(sid: string) {
+    const r = this.run!, g = this.g;
+    if (sid.startsWith('cekilen_')) {
+      if (g.inCar !== r.car) { g.toast('Çekicinin direksiyonuna geç'); return true; }
+      if (this.towed) { g.toast('Arkanda zaten bir araç var — garaja bırak'); return true; }
+      const c = this.broken[Number(sid.slice(8))];
+      if (!c || !g.cars.includes(c)) return true;
+      this.towed = c;
+      c.driver = 'none'; c.mode = 'idle'; c.hand = true; c.vx = 0; c.vz = 0;
+      this.dropSpot(sid);
+      g.audio.cash();
+      g.toast('Araç bağlandı · garaja çek');
+      this.setObj('Aracı garaja çek');
+      return true;
+    }
+    if (sid === 'cekici_birak') {
+      if (!this.towed) { g.toast('Arkanda araç yok — yolda kalan bir aracı bağla'); return true; }
+      const t = this.towed; this.towed = null;
+      if (g.cars.includes(t)) g.removeCar(t);
+      const pay = 260 + Math.floor(Math.random() * 160);
+      g.earn(pay, 'job:tow');
+      g.audio.cash();
+      r.done++;
+      g.hud.progress = `${r.done}/${r.goal} araç`;
+      g.toast(`Araç garaja çekildi · +$${pay}`);
+      if (r.done >= r.goal) { this.payRun(620, 'job:tow', 45); this.stop('Çekici mesaisi tamam'); }
+      else this.setObj('Sıradaki bozuk aracı bağla');
+      return true;
+    }
+    return false;
+  }
+  private updateTow() {
+    const r = this.run!, g = this.g, pl = g.pl, yard = this.towYard;
+    if (!yard) return;
+    if (this.towed) {
+      r.target = [yard.x, yard.z];
+      const t = this.towed;
+      if (!g.cars.includes(t)) { this.towed = null; return; }
+      // Çekilen araç çekicinin arkasında kalır (kanca).
+      const bx = (r.car ? r.car.x : pl.x) - Math.sin(r.car ? r.car.yaw : pl.yaw) * 6.4;
+      const bz = (r.car ? r.car.z : pl.z) - Math.cos(r.car ? r.car.yaw : pl.yaw) * 6.4;
+      t.x = bx; t.z = bz; t.y = groundHeight(bx, bz);
+      t.yaw = r.car ? r.car.yaw : pl.yaw;
+      t.vx = 0; t.vz = 0;
+      return;
+    }
+    let best: Car | null = null, bd = 1e9;
+    for (const c of this.broken) {
+      if (!g.cars.includes(c)) continue;
+      const d = Math.hypot(pl.x - c.x, pl.z - c.z);
+      if (d < bd) { bd = d; best = c; }
+    }
+    r.target = best ? [best.x, best.z] : [yard.x, yard.z];
+  }
+
+
   /** Oyuncu otobüsçü olmasa da hat çalışır: durak yolcuları + NPC otobüsü. */
   private updateAmbient(dt: number) {
     this.tick += dt;
@@ -774,6 +1224,9 @@ export class Jobs {
     if (r.id === 'taxi') this.updateTaxi(dt);
     else if (r.id === 'pizza') this.updatePizza(dt);
     else if (r.id === 'bus') this.updateBusJob(dt);
+    else if (r.id === 'cargo') this.updateCargo(dt);
+    else if (r.id === 'garbage') this.updateGarbage();
+    else if (r.id === 'tow') this.updateTow();
     else this.updateHeist(dt);
     this.g.hud.mission = JOBS.find((j) => j.id === r.id)!.name;
   }

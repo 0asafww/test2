@@ -1428,6 +1428,7 @@ export class Game {
   private useSpot(sp: Spot) {
     if (this.romance?.use(sp.id)) return;
     if (this.cafe.use(sp.id) || this.venues.use(sp.id)) return;
+    if (this.jobs?.use(sp.id)) return;
     if (sp.id === 'fuel') { this.startRefuel(); return; }
     if (sp.id === 'arcade') { this.interior.enter(); return; }
     if (sp.id === 'exit') { this.interior.exit(); return; }

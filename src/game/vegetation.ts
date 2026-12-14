@@ -222,7 +222,7 @@ function pit(M: Builder, x: number, y: number, z: number, s: number) {
 
 interface Spot { x: number; z: number; y: number; r: number }
 
-export interface VegResult { mesh: THREE.Mesh | null; trees: number; palms: number; bushes: number; flowers: number; grasses: number }
+export interface VegResult { mesh: THREE.Mesh | null; trees: number; palms: number; bushes: number; flowers: number; grasses: number; trunks: { x: number; z: number; h: number }[] }
 
 export function buildVegetation(ctx: VegCtx): VegResult {
   const M = new Builder();
@@ -281,6 +281,8 @@ export function buildVegetation(ctx: VegCtx): VegResult {
   };
 
   let trees = 0, palms = 0, bushes = 0, flowersN = 0, grasses = 0;
+  // Gövdeler çarpışma olarak eklenir (ağacın içinden geçilmesin).
+  const trunks: { x: number; z: number; h: number }[] = [];
   const tries = Math.round(760 * ctx.scale);
   for (let t = 0; t < tries; t++) {
     const x = x0 + rnd() * size, z = z0 + rnd() * size;
@@ -298,6 +300,7 @@ export function buildVegetation(ctx: VegCtx): VegResult {
         const s = 0.85 + rnd() * 0.45;
         palm(M, x, y - 0.1, z, s, rnd);
         pit(M, x, y, z, 0.75 * s);
+        trunks.push({ x, z, h: 7 * s });
         add(x, z, 2.2); palms++;
       } else if (dune) {
         if (!free(x, z, 1.0)) continue;
@@ -332,6 +335,7 @@ export function buildVegetation(ctx: VegCtx): VegResult {
       else if (roll < 0.93) { cypress(M, x, y - 0.1, z, s, rnd); trees++; }
       else { broadleaf(M, x, y - 0.1, z, s * 0.9, rnd, rgb(pick(BLOSSOM, rnd))); trees++; }
       pit(M, x, y, z, 0.65 * s);
+      trunks.push({ x, z, h: 6 * s });
       add(x, z, 2.0);
       continue;
     }
@@ -348,6 +352,7 @@ export function buildVegetation(ctx: VegCtx): VegResult {
         else if (kind < 0.88) cypress(M, x, y - 0.1, z, s * 0.9, rnd);
         else broadleaf(M, x, y - 0.1, z, s * 0.85, rnd, rgb(pick(BLOSSOM, rnd)));
         pit(M, x, y, z, 0.6 * s);
+        trunks.push({ x, z, h: 5.5 * s });
         add(x, z, 2.1); trees++;
       } else if (roll < 0.12) {
         if (!ok(x, z, 5) || !free(x, z, 1.2)) continue;
@@ -387,17 +392,18 @@ export function buildVegetation(ctx: VegCtx): VegResult {
       if (rnd() < 0.5) broadleaf(M, sx, y - 0.1, sz, s, rnd, rgb(pick(LEAF, rnd)));
       else broadleaf(M, sx, y - 0.1, sz, s * 0.95, rnd, rgb(pick(BLOSSOM, rnd)));
       pit(M, sx, y, sz, 0.9);
+      trunks.push({ x: sx, z: sz, h: 5.4 });
       add(sx, sz, 1.9);
       trees++;
     }
   }
 
-  if (!M.tris) return { mesh: null, trees: 0, palms: 0, bushes: 0, flowers: 0, grasses: 0 };
+  if (!M.tris) return { mesh: null, trees: 0, palms: 0, bushes: 0, flowers: 0, grasses: 0, trunks: [] };
   const mat = vegMaterial();
   const mesh = new THREE.Mesh(M.geometry(), mat);
   mesh.castShadow = false; mesh.receiveShadow = false;
   mesh.matrixAutoUpdate = false;
-  return { mesh, trees, palms, bushes, flowers: flowersN, grasses };
+  return { mesh, trees, palms, bushes, flowers: flowersN, grasses, trunks };
 }
 
 let sharedMat: THREE.MeshStandardMaterial | null = null;

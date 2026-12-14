@@ -273,6 +273,8 @@ export class OpenWorld {
   /** Prosedürel mimari malzemeleri (chunk'lar arasında paylaşılır). */
   readonly archMats: ArchMaterials;
   private river: THREE.Mesh | null = null;
+  /** Sokak lambası çarpışmaları: chunk yeniden kurulunca yinelenmesin. */
+  private lampCols = new Set<number>();
 
   constructor(private scene: THREE.Scene, private col: Colliders, waterMat: THREE.Material, lampMat: THREE.MeshBasicMaterial) {
     this.waterMat = waterMat;
@@ -749,6 +751,14 @@ export class OpenWorld {
       }
     }
     if (lampPts.length) {
+      // Direkler katı: sokak lambasının içinden geçilmez. Chunk yeniden
+      // kurulsa da çarpışma bir kez eklenir (yinelenen yok).
+      for (const l of lampPts) {
+        const k = Math.round(l[0] * 4) * 100003 + Math.round(l[2] * 4);
+        if (this.lampCols.has(k)) continue;
+        this.lampCols.add(k);
+        this.col.addCirc({ x: l[0], z: l[2], r: 0.28, h: l[1] + 6.7 });
+      }
       const im = new THREE.InstancedMesh(this.lampGeo, this.lampMat, lampPts.length);
       const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc2 = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
       lampPts.forEach((l, k) => { q.setFromAxisAngle(up, -l[3]); p.set(l[0], l[1], l[2]); mat.compose(p, q, sc2); im.setMatrixAt(k, mat); });
@@ -817,6 +827,11 @@ export class OpenWorld {
       g.add(res.mesh);
       const n = res.trees + res.palms;
       this.stats.trees += n; this.stats.palms = Math.max(this.stats.palms, 0) + res.palms; ch.nt += n;
+    }
+    // Ağaç gövdeleri katı: ağacın içinden geçilmez (gövde çapı kadar itme).
+    for (const t of res.trunks) {
+      const gy = roads.groundAt(t.x, t.z);
+      this.col.addCirc({ x: t.x, z: t.z, r: 0.34, h: gy + t.h });
     }
 
     // ---- sokak mobilyası: kaldırım/tepe bankları ve çöp kutuları
