@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { Surface } from './mapgen';
 
 type RGB = [number, number, number];
-const rgb = (hex: number, k = 1): RGB => [((hex >> 16) & 255) / 255 * k, ((hex >> 8) & 255) / 255 * k, (hex & 255) / 255 * k];
+const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+const rgb = (hex: number, k = 1): RGB => [lin(((hex >> 16) & 255) / 255) * k, lin(((hex >> 8) & 255) / 255) * k, lin((hex & 255) / 255) * k];
 
 /** Renk paletleri — doygun ve çeşitli. */
 const LEAF: number[] = [0x3f7f2c, 0x4c9235, 0x336d22, 0x5aa03d, 0x2c6320, 0x69ab45, 0x7bbf52];

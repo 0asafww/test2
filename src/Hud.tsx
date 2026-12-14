@@ -177,7 +177,6 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: RefObject<HTMLCanvas
   return (
     <div className="pointer-events-none absolute inset-0 z-20 select-none" style={{ fontFamily: BODY, opacity: hide ? 0 : 1, transition: 'opacity .2s' }}>
       {h.perf && <div className="absolute left-1/2 top-1 -translate-x-1/2 rounded bg-black/70 px-2.5 py-1 font-mono text-[10px] text-lime-300">{h.perf}</div>}
-      {h.intro > 0 && <div className="absolute inset-0 bg-black" style={{ opacity: h.intro }} />}
       {h.swimming && !h.cine && (
         <div className="absolute left-1/2 top-[56%] flex -translate-x-1/2 items-center gap-2 tracking-widest text-cyan-200" style={{ fontFamily: FONT, fontSize: touch ? 16 : 20 }}>
           <Icon name="waves" size={20} /> YÜZÜYORSUN

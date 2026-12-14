@@ -27,7 +27,7 @@ function carBlocked(g: Game, ax: number, az: number, bx: number, bz: number, ski
 
 export function pedPlace(p: Ped) {
   ROADS.place(p);
-  p.side = Math.random() < 0.5 ? 1 : -1;
+  p.side = ROADS.sideOf(p);
 }
 
 export function pickPedNext(p: Ped) {

@@ -172,6 +172,7 @@ export function stepCar(g: Game, c: Car, dt: number) {
   // Hava direnci hızın karesiyle artar; yüksek hızda gaz kesince araç kendi kendine yavaşlar.
   vF -= Math.sign(vF) * Math.min(Math.abs(vF), 0.0016 * vF * vF) * dt;
   vF *= Math.exp(-0.03 * dt);
+  if (c.vy > -2 && c.y - (c.lastGh ?? c.y) < 0.35) vF -= Math.sin(c.tp ?? 0) * 9.81 * 0.4 * dt;
   // Islak asfalt tutuşu düşürür: yağmurda araç daha kolay kayar.
   const wet = g.weather ? g.weather.k : 0;
   let skid = 0;
@@ -217,8 +218,6 @@ export function stepCar(g: Game, c: Car, dt: number) {
   c.yaw += c.yawRate * dt;
   c.x += c.vx * dt; c.z += c.vz * dt;
   // dikey
-  // refY = aracın kendi yüksekliği: üst geçidin ALTINDAN geçerken zemin katına
-  // ışınlanmasın; üstündeyken de köprü güvertesini kullansın.
   const gh = groundHeight(c.x, c.z, c.y);
   const wd = waterDepth(c.x, c.z);
   if (wd > 0.8 && c.y < 0.5) {
@@ -230,10 +229,19 @@ export function stepCar(g: Game, c: Car, dt: number) {
     if (c.sink > 2.2 && !c.dead) g.damageCar(c, 99999, false);
   } else {
     c.sink = 0;
-    c.vy -= 26 * dt; c.y += c.vy * dt;
-    // Yumuşak süspansiyon: rampa/köprü birleşimlerinde gövde sertçe zıplamasın.
-    if (c.y <= gh) { if (c.vy < -6) c.rollV += (Math.random() - 0.5) * 2; c.vy = 0; c.y = damp(c.y, gh, 16, dt); if (Math.abs(c.y - gh) < 0.02) c.y = gh; }
+    const prevGh = c.lastGh ?? gh;
+    const grounded = c.y - gh <= 0.5 && c.vy <= 2 && Math.abs(gh - prevGh) < 1.6;
+    if (grounded) {
+      c.y += gh - prevGh;
+      c.y += (gh - c.y) * Math.min(1, 14 * dt);
+      if (c.y < gh - 0.01) c.y = gh;
+      c.vy = 0;
+    } else {
+      c.vy -= 26 * dt; c.y += c.vy * dt;
+      if (c.y <= gh) { if (c.vy < -6) c.rollV += (Math.random() - 0.5) * 2; c.y += (gh - c.y) * Math.min(1, 20 * dt); c.vy = 0; if (c.y < gh - 0.01) c.y = gh; }
+    }
   }
+  c.lastGh = gh;
   // çarpışmalar
   const fx2 = Math.sin(c.yaw), fz2 = Math.cos(c.yaw), rx2 = -fz2, rz2 = fx2;
   for (const o of circlesOf(c)) {
@@ -264,9 +272,8 @@ export function stepCar(g: Game, c: Car, dt: number) {
   const halfLen = c.halfLen * 0.82, halfW = c.halfW * 0.82;
   const frontH = groundHeight(c.x + fx3 * halfLen, c.z + fz3 * halfLen, c.y), rearH = groundHeight(c.x - fx3 * halfLen, c.z - fz3 * halfLen, c.y);
   const leftH = groundHeight(c.x - rx3 * halfW, c.z - rz3 * halfW, c.y), rightH = groundHeight(c.x + rx3 * halfW, c.z + rz3 * halfW, c.y);
-  // Ham açı yerine yumuşatılmış açı: köprü kirişleri ve yokuş kırılmaları gövdeyi sarsmaz.
-  c.tp = damp(c.tp ?? 0, Math.atan2(frontH - rearH, halfLen * 2), 9, dt);
-  c.tr = damp(c.tr ?? 0, Math.atan2(leftH - rightH, halfW * 2), 9, dt);
+  c.tp = damp(c.tp ?? 0, clamp(Math.atan2(frontH - rearH, halfLen * 2), -0.5, 0.5), 9, dt);
+  c.tr = damp(c.tr ?? 0, clamp(Math.atan2(leftH - rightH, halfW * 2), -0.4, 0.4), 9, dt);
   m.group.rotation.set(-c.tp, c.yaw, c.tr, 'YXZ');
   m.body.rotation.set(c.pitch, 0, c.roll + c.rollV * 0.15);
   for (const s of m.spins) s.rotation.x += (vF * dt) / m.spec.wheelR;

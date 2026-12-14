@@ -8,8 +8,7 @@ export interface Car {
   hp: number; maxHp: number; driver: 'none' | 'ai' | 'cop' | 'player';
   mode: 'traffic' | 'chase' | 'idle' | 'dispatch';
   throttle: number; steer: number; brake: number; hand: boolean; steerCur: number;
-  pitch: number; roll: number; rollV: number; lastVF: number;
-  /** Arazi eğimine oturan gövde açıları (yumuşatılmış: köprü/rampa geçişi sarsmaz). */
+  pitch: number; roll: number; rollV: number; lastVF: number; lastGh?: number;
   tp?: number; tr?: number;
   nodeA: number; prevA: number; edge: number; edgeDir: number; pi: number;
   burn: number; dead: boolean; exploded: boolean; halfLen: number; halfW: number; keep: boolean;
@@ -86,7 +85,7 @@ export interface HudState {
   banner: { title: string; sub: string; kind: 'pass' | 'fail' | 'info' } | null;
   toasts: { id: number; text: string; kind: ToastKind }[]; area: string; areaKey: number;
   prompt: string; aiming: boolean; armed: boolean; hit: boolean; hurt: number; speedFx: number; muted: boolean; night: number;
-  wasted: boolean; progress: string; intro: number;
+  wasted: boolean; progress: string;
   shop: ShopState | null; boss: { name: string; hp: number } | null; swimming: boolean; arrest: number; busted: boolean;
   hasSave: boolean; packages: string; side: string;
   map: boolean; gps: { dist: number; eta: number; wp: boolean } | null;

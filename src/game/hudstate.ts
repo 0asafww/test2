@@ -42,7 +42,7 @@ export function makeHud(): HudState {
     mode: 'loading', hp: 100, armor: 0, money: 0, stars: 0, starsFlash: false,
     weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, fuel: 100, radio: STATIONS[0],
     clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
-    prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '', intro: 0,
+    prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '',
     shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: EMPTY_PHONE, map: false, gps: null, mini: null,
     touch: false,
     gfx: { preset: 'high', scale: 1, shadows: 2, bloom: true, tex: 512 },
@@ -68,7 +68,6 @@ export function emitHud(g: Game, force = false) {
   h.clock = clock(g);
   h.subtitle = g.subtitle;
   h.cine = g.dialog.active && g.dialog.blocking && g.mode === 'playing';
-  h.intro = Math.min(1, Math.max(0, g.introT / 1.6));
   h.banner = g.banner ? { title: g.banner.title, sub: g.banner.sub, kind: g.banner.kind } : null;
   h.toasts = g.toasts.map((t) => ({ id: t.id, text: t.text, kind: t.kind }));
   h.touch = g.isTouch;
