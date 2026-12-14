@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateMap } from '../mapgen';
-import { generateRoads, DECK, RC } from '../roadnet';
+import { generateRoads, DECK, RC, ROAD_LIFT } from '../roadnet';
 import { sidewalkWidth } from '../urbanlayout';
 
 const map = generateMap(1337);
@@ -102,41 +102,34 @@ describe('roadnet', () => {
 
   it('yol üstü fiziksel yükseklik asfalt profilinden hesaplanır', () => {
     for (const e of net.edges) {
-      if (e.xs.length < 3 || e.deck.some(Boolean)) continue;
+      if (e.xs.length < 3 || e.deck.some((d) => d !== DECK.None)) continue;
       const mid = Math.floor(e.xs.length / 2);
-      const lane = e.width * 0.5;
-      const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
-      const half = lane + walk + 0.3;
       const x = e.xs[mid], z = e.zs[mid];
       const hit = net.nearest(x, z, 10, true);
       expect(hit).not.toBeNull();
-      // Aynı noktada fiziksel zemin ve kaplama yüzeyi aynı profilden gelir.
-      expect(net.groundAt(x, z)).toBeCloseTo(net.surfaceAt(x, z) ?? hit!.y, 0.5);
-      expect(net.roadHoleAt(x, z)).toBe(true);
+      const under = net.terrainAt(x, z);
+      const g = net.groundAt(x, z);
+      // Fizik yüzeyi (asfalt) yol profilinden gelir ve arazinin üstünde durur.
+      expect(g).toBeCloseTo(e.ys[mid] + ROAD_LIFT, 0.6);
+      expect(g).toBeGreaterThan(under - 0.01);
     }
   });
 
-  it('koridor içi arazi yüksekliği asfaltın altında kalır', () => {
+  it('koridor içi arazi kaplamanın altında kalır', () => {
     for (const e of net.edges) {
-      if (e.xs.length < 3 || e.deck.some(Boolean)) continue;
+      if (e.xs.length < 3 || e.deck.some((d) => d !== DECK.None)) continue;
       const mid = Math.floor(e.xs.length / 2);
       const x = e.xs[mid], z = e.zs[mid];
       const top = net.surfaceAt(x, z);
       if (top === null) continue;
-      // Her LOD çözünürlüğünde arazi düğümü kaplamanın en az 34 cm altına
-      // kırpılır: 40 m'lik kaba ızgarada bile çimen asfaltı örtemez.
-      for (const res of [4, 8, 20, 40]) {
-        const natural = net.terrainAt(x, z);
-        const cap = net.corridorCap(x, z, res);
-        const y = cap === Infinity ? natural : Math.min(natural, cap - 0.34);
-        expect(y).toBeLessThanOrEqual(top - 0.3);
-      }
+      // Arazi örgüsü kaplamanın altında kalır: çimen asfaltın üstüne çıkamaz.
+      expect(net.terrainAt(x, z)).toBeLessThan(top + 0.01);
     }
   });
 
   it('koridor dışında arazi doğal yüksekliğe döner', () => {
     for (const e of net.edges) {
-      if (e.xs.length < 3 || e.deck.some(Boolean)) continue;
+      if (e.xs.length < 3 || e.deck.some((d) => d !== DECK.None)) continue;
       const mid = Math.floor(e.xs.length / 2);
       const lane = e.width * 0.5;
       const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
@@ -145,8 +138,7 @@ describe('roadnet', () => {
       const l = Math.hypot(dx, dz) || 1;
       const nx = dz / l, nz = -dx / l;
       const x = e.xs[mid] + nx * (half + 40), z = e.zs[mid] + nz * (half + 40);
-      // Yoldan uzakta kırpma devrede değil: doğal arazi ve yokuş fiziği korunur.
-      expect(net.corridorCap(x, z, 4)).toBe(Infinity);
+      // Yoldan uzakta kaplama yok: doğal arazi ve yokuş fiziği korunur.
       expect(net.surfaceAt(x, z)).toBeNull();
       expect(net.terrainAt(x, z)).toBeCloseTo(net.groundAt(x, z), 1);
     }

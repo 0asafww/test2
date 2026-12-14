@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { WM, inlandDistAt } from './worldmap';
 import { sidewalkWidth } from './urbanlayout';
 import { SEA_LEVEL, Surface } from './mapgen';
-import { DECK, RC, LANE_LIFT, WALK_LIFT, type REdge } from './roadnet';
+import { DECK, RC, ROAD_LIFT, SIDEWALK_LIFT, TERRAIN_SHELF, ROAD_MESH_RES, type REdge } from './roadnet';
 import type { Colliders } from './physics';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
@@ -224,7 +224,7 @@ function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, li
  * Yatay bir şerit alçak kamera açısında görünmediği için asfalt zemine
  * yapışmış bir desen gibi okunuyordu; bu yüz asfaltı gerçek bir katman yapar.
  */
-function curbFace(e: REdge, i0: number, i1: number, off: number, lo: number, hi: number, pos: number[], uv: number[], col: number[], idx: number[], tint: [number, number, number]) {
+function curbFace(e: REdge, i0: number, i1: number, off: number, lo: number, hi: number, outward: boolean, pos: number[], uv: number[], col: number[], idx: number[], tint: [number, number, number]) {
   const base = pos.length / 3;
   for (let i = i0; i <= i1; i++) {
     const a = Math.max(0, i - 1), b = Math.min(e.xs.length - 1, i + 1);
@@ -238,7 +238,9 @@ function curbFace(e: REdge, i0: number, i1: number, off: number, lo: number, hi:
   }
   for (let k = 0; k < i1 - i0; k++) {
     const a = base + k * 2;
-    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    // Sarma yönü offset işaretine göre aynalanır; dış yüzler ayrıca ters çevrilir.
+    if ((off > 0) !== outward) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
   }
 }
 
@@ -479,61 +481,85 @@ export class OpenWorld {
     const res = LOD_RES[lod];
     const n = CH / res;
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH;
-    const { map, roads } = WM;
-    const vc = (n + 1) * (n + 1);
-    const skirtCount = (n + 1) * 4;
-    const pos = new Float32Array((vc + skirtCount) * 3), nor = new Float32Array((vc + skirtCount) * 3), col = new Float32Array((vc + skirtCount) * 3), uv = new Float32Array((vc + skirtCount) * 2);
-    const nv = { x: 0, y: 1, z: 0 };
-    for (let j = 0; j <= n; j++) {
-      for (let i = 0; i <= n; i++) {
-        const x = x0 + i * res, z = z0 + j * res, k = j * (n + 1) + i;
-        // Arazi düğümü, çevresindeki kaplama tepesinin altına kırpılır. Izgara
-        // 4/8/20/40 m olsa da bir üçgenin iki ucu da kırpıldığı için çimen
-        // asfaltın üzerine çıkamaz; delik kesmek kenarda boşluk bırakıyordu.
-        const cap = roads.corridorCap(x, z, res);
-        const natural = roads.terrainAt(x, z);
-        const y = cap === Infinity ? natural : Math.min(natural, cap - 0.34);
-        pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
-        map.normalAt(x, z, nv);
-        nor[k * 3] = nv.x; nor[k * 3 + 1] = nv.y; nor[k * 3 + 2] = nv.z;
-        uv[k * 2] = x / 9; uv[k * 2 + 1] = z / 9;
-        this.vertexColor(x, z, y, col, k * 3);
+    const x1 = x0 + CH, z1 = z0 + CH;
+    const { roads } = WM;
+    // Yol koridoru hücreleri 4 m'lik alt hücrelere bölünür. Kaba LOD üçgeni
+    // asfaltın üstüne köprü kurmaz; düz omuzda T-birleşim çatlağı oluşmaz.
+    const refine = res > ROAD_MESH_RES ? roads.refineCells(x0, z0, CH, n, res) : null;
+    const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
+    const seen = new Map<number, number>();
+    const border: number[][] = [[], [], [], []];
+    const tmp = new Float32Array(3);
+    // 4 m ızgarasına hizalı anahtar: komşu hücreler aynı köşeyi paylaşır.
+    const key = (x: number, z: number) => (Math.round(x / 4) + 4096) * 8192 + (Math.round(z / 4) + 4096);
+    const vtx = (x: number, z: number) => {
+      const k = key(x, z);
+      const hit = seen.get(k);
+      if (hit !== undefined) return hit;
+      const y = roads.terrainAt(x, z);
+      const id = pos.length / 3;
+      pos.push(x, y, z);
+      // Normal gerçek arazi örgüsünden gelir: düz yol omzu yokuş gibi görünmez.
+      const e = 1.5;
+      const gx = roads.terrainAt(x + e, z) - roads.terrainAt(x - e, z);
+      const gz = roads.terrainAt(x, z + e) - roads.terrainAt(x, z - e);
+      const gl = Math.hypot(gx, 2 * e, gz) || 1;
+      nor.push(-gx / gl, (2 * e) / gl, -gz / gl);
+      uv.push(x / 9, z / 9);
+      this.vertexColor(x, z, y, tmp, 0);
+      col.push(tmp[0], tmp[1], tmp[2]);
+      seen.set(k, id);
+      if (Math.abs(z - z0) < 1e-6) border[0].push(id);
+      if (Math.abs(z - z1) < 1e-6) border[1].push(id);
+      if (Math.abs(x - x0) < 1e-6) border[2].push(id);
+      if (Math.abs(x - x1) < 1e-6) border[3].push(id);
+      return id;
+    };
+    const quad = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number) => {
+      const a = vtx(ax, az), b = vtx(bx, bz), c = vtx(cx, cz), d = vtx(dx, dz);
+      idx.push(a, c, b, b, c, d);
+    };
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const bx0 = x0 + i * res, bz0 = z0 + j * res;
+        if (refine && refine[j * n + i]) {
+          const k = Math.max(1, Math.round(res / ROAD_MESH_RES));
+          const s = res / k;
+          for (let jj = 0; jj < k; jj++) for (let ii = 0; ii < k; ii++) {
+            const sx = bx0 + ii * s, sz = bz0 + jj * s;
+            quad(sx, sz, sx + s, sz, sx, sz + s, sx + s, sz + s);
+          }
+        } else {
+          quad(bx0, bz0, bx0 + res, bz0, bx0, bz0 + res, bx0 + res, bz0 + res);
+        }
       }
     }
-    const skirt = (i: number, j: number, s: number) => {
-      const k = j * (n + 1) + i, sk = vc + s;
-      pos[sk * 3] = pos[k * 3]; pos[sk * 3 + 1] = pos[k * 3 + 1] - 5; pos[sk * 3 + 2] = pos[k * 3 + 2];
-      nor[sk * 3] = nor[k * 3]; nor[sk * 3 + 1] = nor[k * 3 + 1]; nor[sk * 3 + 2] = nor[k * 3 + 2];
-      col[sk * 3] = col[k * 3]; col[sk * 3 + 1] = col[k * 3 + 1]; col[sk * 3 + 2] = col[k * 3 + 2];
-      uv[sk * 2] = uv[k * 2]; uv[sk * 2 + 1] = uv[k * 2 + 1];
-    };
-    const idx: number[] = [];
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
-      idx.push(a, c, b, b, c, d);
-    }
-    let s = 0;
-    const edgeS: number[][] = [[], [], [], []];
-    for (let i = 0; i <= n; i++) { skirt(i, 0, s); edgeS[0].push(vc + s); s++; }
-    for (let i = 0; i <= n; i++) { skirt(i, n, s); edgeS[1].push(vc + s); s++; }
-    for (let j = 0; j <= n; j++) { skirt(0, j, s); edgeS[2].push(vc + s); s++; }
-    for (let j = 0; j <= n; j++) { skirt(n, j, s); edgeS[3].push(vc + s); s++; }
-    for (let i = 0; i < n; i++) {
-      idx.push(i, edgeS[0][i], i + 1, i + 1, edgeS[0][i], edgeS[0][i + 1]);
-      const t0 = n * (n + 1) + i;
-      idx.push(t0, t0 + 1, edgeS[1][i], t0 + 1, edgeS[1][i + 1], edgeS[1][i]);
-    }
-    for (let j = 0; j < n; j++) {
-      const l0 = j * (n + 1), l1 = (j + 1) * (n + 1);
-      idx.push(l0, l1, edgeS[2][j], l1, edgeS[2][j + 1], edgeS[2][j]);
-      const r0 = j * (n + 1) + n, r1 = (j + 1) * (n + 1) + n;
-      idx.push(r0, edgeS[3][j], r1, r1, edgeS[3][j], edgeS[3][j + 1]);
+    // Chunk sınırı eteği: farklı LOD'daki komşu chunk ile çatlağı kapatır.
+    border[0].sort((a, b) => pos[a * 3] - pos[b * 3]);
+    border[1].sort((a, b) => pos[a * 3] - pos[b * 3]);
+    border[2].sort((a, b) => pos[a * 3 + 2] - pos[b * 3 + 2]);
+    border[3].sort((a, b) => pos[a * 3 + 2] - pos[b * 3 + 2]);
+    for (let e = 0; e < 4; e++) {
+      const arr = border[e];
+      if (arr.length < 2) continue;
+      const base = pos.length / 3;
+      for (const id of arr) {
+        pos.push(pos[id * 3], pos[id * 3 + 1] - 6, pos[id * 3 + 2]);
+        nor.push(nor[id * 3], nor[id * 3 + 1], nor[id * 3 + 2]);
+        col.push(col[id * 3], col[id * 3 + 1], col[id * 3 + 2]);
+        uv.push(uv[id * 2], uv[id * 2 + 1]);
+      }
+      for (let q = 0; q < arr.length - 1; q++) {
+        const a = arr[q], b = arr[q + 1], sa = base + q, sb = base + q + 1;
+        if (e === 0 || e === 3) idx.push(a, sa, b, b, sa, sb);
+        else idx.push(a, b, sa, b, sb, sa);
+      }
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     g.computeBoundingSphere();
     this.stats.terrainTris += idx.length / 3;
@@ -591,24 +617,25 @@ export class OpenWorld {
       let runStart = -1;
       const flush = (iEnd: number) => {
         if (runStart < 0 || iEnd <= runStart) { runStart = -1; return; }
-        // Asfalt ve kaldırım yükseklikleri roadnet'teki tek kaynaktan gelir;
-        // fizik de (surfaceAt) bu aynı değerleri döndürür.
-        ribbon(e, runStart, iEnd, -e.width / 2, e.width / 2, LANE_LIFT, rp, ru, rc, ri, tint, bandU, 8, 0);
+        const lane = e.width / 2;
+        ribbon(e, runStart, iEnd, -lane, lane, ROAD_LIFT, rp, ru, rc, ri, tint, bandU, 8, 0);
         if (e.cls !== RC.Highway) {
           // Kaldırım genişliği sokak tipine göre (bulvar 3.2 m, servis 1.7 m).
           const sw = sidewalkWidth(e.cls, e.street);
-          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + sw, WALK_LIFT, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - sw, -e.width / 2, WALK_LIFT, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
-          // Bordür: kaldırımın yol kenarındaki ince koyu şerit (kaldırımı yoldan ayırır)
-          ribbon(e, runStart, iEnd, e.width / 2 - 0.02, e.width / 2 + 0.24, 0.24, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - 0.24, -e.width / 2 + 0.02, 0.24, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
-          // Bordürün araziye bakan dikey yüzü: alçak kamera açısında yatay şerit
-          // görünmediği için asfalt zemine yapışmış bir desen gibi okunuyordu.
-          curbFace(e, runStart, iEnd, e.width / 2 + 0.24, -0.34, 0.24, sp, su, sc, si, [0.5, 0.49, 0.46]);
-          curbFace(e, runStart, iEnd, -e.width / 2 - 0.24, -0.34, 0.24, sp, su, sc, si, [0.5, 0.49, 0.46]);
+          ribbon(e, runStart, iEnd, lane, lane + sw, SIDEWALK_LIFT, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -lane - sw, -lane, SIDEWALK_LIFT, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
+          // Bordür üst şeridi: kaldırımı yoldan ayıran ince koyu kenar.
+          ribbon(e, runStart, iEnd, lane - 0.03, lane + 0.05, SIDEWALK_LIFT + 0.01, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -lane - 0.05, -lane + 0.03, SIDEWALK_LIFT + 0.01, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
+          // Bordürün asfalt ile kaldırım arasındaki dikey yüzü.
+          curbFace(e, runStart, iEnd, lane - 0.02, ROAD_LIFT - 0.01, SIDEWALK_LIFT, false, sp, su, sc, si, [0.5, 0.49, 0.46]);
+          curbFace(e, runStart, iEnd, -lane + 0.02, ROAD_LIFT - 0.01, SIDEWALK_LIFT, false, sp, su, sc, si, [0.5, 0.49, 0.46]);
+          // Kaldırımın dış yüzü: çimen omzuna inen gerçek bordür geometrisi.
+          curbFace(e, runStart, iEnd, lane + sw - 0.01, TERRAIN_SHELF - 0.05, SIDEWALK_LIFT, true, sp, su, sc, si, [0.54, 0.53, 0.5]);
+          curbFace(e, runStart, iEnd, -lane - sw + 0.01, TERRAIN_SHELF - 0.05, SIDEWALK_LIFT, true, sp, su, sc, si, [0.54, 0.53, 0.5]);
         } else {
-          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 1.8, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - 1.8, -e.width / 2, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, lane, lane + 1.8, ROAD_LIFT - 0.01, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -lane - 1.8, -lane, ROAD_LIFT - 0.01, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
         }
         runStart = -1;
       };
@@ -652,14 +679,14 @@ export class OpenWorld {
       for (const ei of nd.edges) w = Math.max(w, roads.edges[ei].width);
       // Kavşak yaması yalnız asfalt uçlarını örtsün; eskiden kaldırımları da
       // yutan çok büyük koyu bir daire çiziyordu ("kaldırım yok" görünümü).
-      const cg = new THREE.CircleGeometry(w * 0.5 + 0.4, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + 0.14, nd.z);
+      const cg = new THREE.CircleGeometry(w * 0.5 + 0.4, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + ROAD_LIFT + 0.004, nd.z);
       const col: number[] = [];
       for (let k = 0; k < cg.attributes.position.count; k++) col.push(0.24, 0.245, 0.26);
       cg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       structs.push(cg.toNonIndexed());
       if (nd.edges.length < 3) continue;
       // Kavşağın her ağzında zebra: yol enine beyaz şeritler.
-      const zy = nd.y + 0.17;
+      const zy = nd.y + ROAD_LIFT + 0.01;
       for (const ei of nd.edges) {
         const e = roads.edges[ei];
         if (e.cls === RC.Highway || e.street === 'circle') continue;
