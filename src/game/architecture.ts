@@ -10,6 +10,7 @@
 //    maliyeti getirir, çeşitlilik sabitlenir.
 //  - Bu motor aynı kaliteyi 0 ek varlıkla, mobilde LOD ile üretir.
 import * as THREE from 'three';
+import { patchWall } from './terrainfx';
 
 export type ArchKind =
   | 'house' | 'duplex' | 'villa' | 'apartment' | 'tower'
@@ -103,20 +104,25 @@ function tex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void) 
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
 
 function plasterTex() {
-  return tex(128, 128, (g) => {
-    g.fillStyle = '#d9d9d6'; g.fillRect(0, 0, 128, 128);
-    for (let i = 0; i < 2600; i++) {
-      const v = 205 + Math.floor(Math.random() * 45);
-      g.fillStyle = `rgba(${v},${v},${v - 2},0.7)`;
-      g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2);
+  return tex(256, 256, (g) => {
+    g.fillStyle = '#d9d9d6'; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 9000; i++) {
+      const v = 196 + Math.floor(Math.random() * 56);
+      g.fillStyle = `rgba(${v},${v},${v - 3},0.6)`;
+      const sz = Math.random() < 0.15 ? 3 : 1.5;
+      g.fillRect(Math.random() * 256, Math.random() * 256, sz, sz);
     }
-    g.strokeStyle = 'rgba(120,120,118,0.16)'; g.lineWidth = 1;
-    for (let y = 0; y < 128; y += 32) { g.beginPath(); g.moveTo(0, y); g.lineTo(128, y); g.stroke(); }
+    for (let i = 0; i < 40; i++) {
+      g.fillStyle = `rgba(140,138,132,${0.05 + Math.random() * 0.06})`;
+      g.beginPath(); g.ellipse(Math.random() * 256, Math.random() * 256, 8 + Math.random() * 22, 6 + Math.random() * 16, Math.random() * 3, 0, 6.283); g.fill();
+    }
+    g.strokeStyle = 'rgba(120,120,118,0.2)'; g.lineWidth = 1.5;
+    for (let y = 0; y < 256; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
   });
 }
 
@@ -170,7 +176,8 @@ export function createArchMaterials(): ArchMaterials {
   const brick = mk(brickTex(), 0.92);
   const stone = mk(stoneTex(), 0.9);
   const trim = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.22 });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.12, metalness: 0.62, envMapIntensity: 1.3 });
+  for (const m of [plaster, brick, stone, trim]) patchWall(m);
+  const glass = new THREE.MeshStandardMaterial({ color: 0x8a99a2, roughness: 0.09, metalness: 0.55, envMapIntensity: 1.25 });
   const lit = new THREE.MeshStandardMaterial({ color: 0x121417, emissive: 0xffcf92, emissiveIntensity: 0, roughness: 0.5 });
   const shop = new THREE.MeshStandardMaterial({ color: 0x2b2320, emissive: 0xffc47a, emissiveIntensity: 0.5, roughness: 0.38, metalness: 0.1 });
   return { plaster, brick, stone, trim, glass, lit, shop };
@@ -181,6 +188,15 @@ export function disposeGroup(g: THREE.Group) {
     const m = o as THREE.Mesh;
     if (m.isMesh && m.geometry) m.geometry.dispose();
   });
+}
+
+export function setArchRich(m: ArchMaterials, on: boolean) {
+  const k: [THREE.MeshStandardMaterial, number][] = [[m.plaster, 0.5], [m.brick, 1.4], [m.stone, 1.2]];
+  for (const [x, s] of k) {
+    const want = on ? x.map : null;
+    if (x.bumpMap === want) continue;
+    x.bumpMap = want; x.bumpScale = s; x.needsUpdate = true;
+  }
 }
 
 export function disposeArchMaterials(m: ArchMaterials) {

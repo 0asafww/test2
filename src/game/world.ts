@@ -458,9 +458,10 @@ export class World {
     }
   }
 
-  setDetail(radius: number, trees: number) {
+  setDetail(radius: number, trees: number, rich = true) {
     this.detailRadius = radius;
     this.open.setTrees(trees);
+    this.open.setRich(rich);
   }
 
   update(dt: number, time: number, cam: THREE.Camera, target: THREE.Vector3) {

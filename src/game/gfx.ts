@@ -71,7 +71,7 @@ export function applyGfx(g: Game) {
   // geometrisi tamamen çizilmez (ağaçlar/binalar/arabalar/toplam FPS yükü düşer).
   const lodK = g.isTouch ? 0.75 : 1.05;
   { const far = Math.min(640, Math.max(300, gf.dist * 0.92)); g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * lodK); }
-  g.world.setDetail(gf.detail, gf.trees);
+  g.world.setDetail(gf.detail, gf.trees, gf.tex >= 512);
   // Doku kalitesi bütçesi: telefonda 512 ile SINIRLI (1024 = iOS'ta doku bozulması/bellek
   // baskısı). Yeni değer bir SONRAKİ açılışta uygulanır (dokular yüklemede küçültülür).
   TEX.max = Math.min(gf.tex, g.isTouch ? 512 : 1024);

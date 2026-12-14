@@ -54,6 +54,13 @@ class Builder {
     this.tri(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], col);
     this.tri(a[0], a[1], a[2], c[0], c[1], c[2], d[0], d[1], d[2], col);
   }
+  smooth(p: number[][], n: number[][], c: RGB[]) {
+    for (const k of [0, 1, 2]) {
+      this.pos.push(p[k][0], p[k][1], p[k][2]);
+      this.nor.push(n[k][0], n[k][1], n[k][2]);
+      this.col.push(c[k][0], c[k][1], c[k][2]);
+    }
+  }
   get tris() { return this.pos.length / 9; }
   geometry() {
     const g = new THREE.BufferGeometry();
@@ -69,34 +76,52 @@ type Rng = () => number;
 const pick = <T,>(a: T[], r: Rng): T => a[Math.floor(r() * a.length) % a.length];
 const jitter = (c: RGB, r: Rng, k = 0.12): RGB => { const f = 1 - k + r() * k * 2; return [Math.min(1.6, c[0] * f), Math.min(1.6, c[1] * f), Math.min(1.6, c[2] * f)]; };
 
-/** Alçak poli küre (gövde/taç kütlesi). */
-function ball(M: Builder, cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, col: RGB, r: Rng, lat = 3, lon = 6) {
+const shade = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
+
+/** Yumuşak gölgeli küre: köşe normalleri ve alttan üste aydınlık geçişi. */
+function ball(M: Builder, cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, col: RGB, r: Rng, lat = 4, lon = 8) {
+  const P = (t: number, a: number) => [cx + Math.cos(t) * Math.cos(a) * rx, cy + Math.sin(t) * ry, cz + Math.cos(t) * Math.sin(a) * rz];
+  const N = (t: number, a: number) => {
+    const x = Math.cos(t) * Math.cos(a) / rx, y = Math.sin(t) / ry, z = Math.cos(t) * Math.sin(a) / rz;
+    const l = Math.hypot(x, y, z) || 1;
+    return [x / l, y / l, z / l];
+  };
+  const G = (t: number, base: RGB): RGB => shade(base, 0.6 + 0.5 * (Math.sin(t) * 0.5 + 0.5));
   for (let i = 0; i < lat; i++) {
     const t0 = (i / lat - 0.5) * Math.PI, t1 = ((i + 1) / lat - 0.5) * Math.PI;
     for (let j = 0; j < lon; j++) {
       const a0 = (j / lon) * Math.PI * 2, a1 = ((j + 1) / lon) * Math.PI * 2;
-      const p = (t: number, a: number) => [cx + Math.cos(t) * Math.cos(a) * rx, cy + Math.sin(t) * ry, cz + Math.cos(t) * Math.sin(a) * rz];
-      const c = jitter(col, r, 0.1);
-      M.quad(p(t0, a0), p(t0, a1), p(t1, a1), p(t1, a0), c);
+      const c = jitter(col, r, 0.06);
+      const A = P(t0, a0), B = P(t0, a1), C = P(t1, a1), D = P(t1, a0);
+      const nA = N(t0, a0), nB = N(t0, a1), nC = N(t1, a1), nD = N(t1, a0);
+      const cA = G(t0, c), cB = G(t0, c), cC = G(t1, c), cD = G(t1, c);
+      M.smooth([A, B, C], [nA, nB, nC], [cA, cB, cC]);
+      M.smooth([A, C, D], [nA, nC, nD], [cA, cC, cD]);
     }
   }
 }
 
-function trunk(M: Builder, x: number, y: number, z: number, h: number, r0: number, r1: number, col: RGB, sides = 5, lean = 0) {
+function trunk(M: Builder, x: number, y: number, z: number, h: number, r0: number, r1: number, col: RGB, sides = 6, lean = 0) {
   const top = [x + lean * h, y + h, z];
+  const lo = shade(col, 0.62), hi = shade(col, 1.05);
   for (let i = 0; i < sides; i++) {
     const a0 = (i / sides) * 6.2832, a1 = ((i + 1) / sides) * 6.2832;
     const b0 = [x + Math.cos(a0) * r0, y, z + Math.sin(a0) * r0], b1 = [x + Math.cos(a1) * r0, y, z + Math.sin(a1) * r0];
     const t0 = [top[0] + Math.cos(a0) * r1, top[1], top[2] + Math.sin(a0) * r1], t1 = [top[0] + Math.cos(a1) * r1, top[1], top[2] + Math.sin(a1) * r1];
-    M.quad(b0, b1, t1, t0, col);
+    const n0 = [Math.cos(a0), 0, Math.sin(a0)], n1 = [Math.cos(a1), 0, Math.sin(a1)];
+    M.smooth([b0, b1, t1], [n0, n1, n1], [lo, lo, hi]);
+    M.smooth([b0, t1, t0], [n0, n1, n0], [lo, hi, hi]);
   }
 }
 
-function cone(M: Builder, x: number, y: number, z: number, r: number, h: number, col: RGB, sides = 7) {
+function cone(M: Builder, x: number, y: number, z: number, r: number, h: number, col: RGB, sides = 8) {
+  const lo = shade(col, 0.62), hi = shade(col, 1.12);
+  const slope = r / h;
   for (let i = 0; i < sides; i++) {
-    const a0 = (i / sides) * 6.2832, a1 = ((i + 1) / sides) * 6.2832;
+    const a0 = (i / sides) * 6.2832, a1 = ((i + 1) / sides) * 6.2832, am = (a0 + a1) / 2;
     const b0 = [x + Math.cos(a0) * r, y, z + Math.sin(a0) * r], b1 = [x + Math.cos(a1) * r, y, z + Math.sin(a1) * r];
-    M.tri(b0[0], b0[1], b0[2], b1[0], b1[1], b1[2], x, y + h, z, col);
+    const nn = (a: number) => { const l = Math.hypot(1, slope); return [Math.cos(a) / l, slope / l, Math.sin(a) / l]; };
+    M.smooth([b0, b1, [x, y + h, z]], [nn(a0), nn(a1), nn(am)], [lo, lo, hi]);
   }
 }
 

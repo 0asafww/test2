@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { createNoiseTexture, patchTerrain, srgbHex, mixRgb, fbm, type Rgb } from './terrainfx';
+import { createNoiseTexture, patchTerrain, patchWall, srgbHex, mixRgb, fbm, type Rgb } from './terrainfx';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WM, inlandDistAt } from './worldmap';
 import { SEA_LEVEL, Surface } from './mapgen';
 import { DECK, RC, type REdge } from './roadnet';
 import type { Colliders } from './physics';
 import { disposeGroup } from './architecture';
-import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
+import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, setArchRich, type ArchKind, type ArchMaterials } from './architecture';
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
 
 type ParkSite = { x: number; z: number; hw: number; hd: number; y: number; seed: number };
@@ -277,25 +277,39 @@ export class OpenWorld {
     asphalt.anisotropy = 8;
     this.roadMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.9, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    const facade = canvasTexture(128, 128, (g) => {
-      g.fillStyle = '#f2f2f0'; g.fillRect(0, 0, 128, 128);
-      for (let i = 0; i < 700; i++) { const v = 215 + Math.floor(Math.random() * 30); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
+    const facade = canvasTexture(256, 256, (g) => {
+      g.fillStyle = '#efefec'; g.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 4200; i++) { const v = 208 + Math.floor(Math.random() * 38); g.fillStyle = `rgba(${v},${v},${v - 2},0.65)`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
       for (let cx = 0; cx < 2; cx++) for (let cy = 0; cy < 2; cy++) {
-        const x = cx * 64 + 14, y = cy * 64 + 12;
-        g.fillStyle = '#26364a'; g.fillRect(x, y, 36, 40);
-        g.fillStyle = '#4b6585'; g.fillRect(x + 2, y + 2, 32, 14);
-        g.fillStyle = '#d8d8d4'; g.fillRect(x - 2, y + 40, 40, 4);
+        const x = cx * 128 + 28, y = cy * 128 + 24;
+        g.fillStyle = '#8c8c88'; g.fillRect(x - 5, y - 5, 82, 90);
+        g.fillStyle = '#e6e6e2'; g.fillRect(x - 3, y - 3, 78, 86);
+        const gr = g.createLinearGradient(x, y, x + 72, y + 80);
+        gr.addColorStop(0, '#6f98c0'); gr.addColorStop(0.45, '#31465f'); gr.addColorStop(1, '#1d2b3c');
+        g.fillStyle = gr; g.fillRect(x, y, 72, 80);
+        g.fillStyle = 'rgba(255,255,255,0.16)';
+        g.beginPath(); g.moveTo(x, y + 6); g.lineTo(x + 40, y); g.lineTo(x + 18, y + 80); g.lineTo(x, y + 80); g.fill();
+        g.fillStyle = '#d4d4cf'; g.fillRect(x + 34, y, 4, 80); g.fillRect(x, y + 36, 72, 4);
+        g.fillStyle = '#b3b3ae'; g.fillRect(x - 6, y + 82, 84, 7);
+        g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(x - 6, y + 89, 84, 3);
       }
     });
-    const lit = canvasTexture(128, 128, (g) => {
-      g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128);
+    const lit = canvasTexture(256, 256, (g) => {
+      g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
       for (let cx = 0; cx < 2; cx++) for (let cy = 0; cy < 2; cy++) {
-        if (Math.random() < 0.55) { g.fillStyle = Math.random() < 0.5 ? '#ffd98a' : '#fff1c2'; g.fillRect(cx * 64 + 16, cy * 64 + 14, 32, 34); }
+        if (Math.random() < 0.55) {
+          const gr = g.createLinearGradient(0, cy * 128 + 28, 0, cy * 128 + 104);
+          const warm = Math.random() < 0.5;
+          gr.addColorStop(0, warm ? '#ffd98a' : '#fff1c2'); gr.addColorStop(1, warm ? '#e8a95c' : '#f4d98a');
+          g.fillStyle = gr; g.fillRect(cx * 128 + 28, cy * 128 + 24, 72, 80);
+          g.fillStyle = '#000'; g.fillRect(cx * 128 + 62, cy * 128 + 24, 4, 80); g.fillRect(cx * 128 + 28, cy * 128 + 60, 72, 4);
+        }
       }
     }, true);
     this.wallMat = new THREE.MeshStandardMaterial({ map: facade, vertexColors: true, roughness: 0.82, metalness: 0, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });
     this.windowMat = this.wallMat;
     this.roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+    for (const m of [this.wallMat, this.roofMat, this.plainMat]) patchWall(m);
     this.archMats = createArchMaterials();
     const pole = new THREE.BoxGeometry(0.22, 6.6, 0.22).translate(0, 3.3, 0);
     const arm = new THREE.BoxGeometry(1.7, 0.18, 0.22).translate(0.85, 6.5, 0);
@@ -847,6 +861,12 @@ export class OpenWorld {
     this.stats.buildings = Math.max(0, this.stats.buildings - c.nb);
     this.stats.trees = Math.max(0, this.stats.trees - c.nt);
     c.nb = 0; c.nt = 0;
+  }
+
+  setRich(on: boolean) {
+    const want = on ? this.wallMat.map : null;
+    if (this.wallMat.bumpMap !== want) { this.wallMat.bumpMap = want; this.wallMat.bumpScale = 0.9; this.wallMat.needsUpdate = true; }
+    setArchRich(this.archMats, on);
   }
 
   setTrees(scale: number) {
