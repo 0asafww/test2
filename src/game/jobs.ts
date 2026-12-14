@@ -1264,8 +1264,8 @@ export class Jobs {
     this.updateWalkers(dt);
     const r = this.run;
     if (!r) return;
-    // İşaretçiler yalnız mesai sırasında, ana görev/yan etkinlik yokken çizilir.
-    if (!this.g.mActive && !this.g.side && r.target) this.g.markers = [r.target];
+    // İşaretçi: ana görev/etkinlik sürse de mesai hedefi haritada kalır.
+    if (r.target) this.g.markers = (this.g.mActive || this.g.side ? [...this.g.markers, r.target] : [r.target]).slice(-6);
     if (r.id === 'taxi') this.updateTaxi(dt);
     else if (r.id === 'pizza') this.updatePizza(dt);
     else if (r.id === 'bus') this.updateBusJob(dt);
@@ -1273,7 +1273,8 @@ export class Jobs {
     else if (r.id === 'garbage') this.updateGarbage();
     else if (r.id === 'tow') this.updateTow();
     else this.updateHeist(dt);
-    this.g.hud.mission = JOBS.find((j) => j.id === r.id)!.name;
+    // Görev/etkinlik sürerken HUD'daki görev adı onlarda kalır (çakışmaz).
+    if (!this.g.mActive && !this.g.side) this.g.hud.mission = JOBS.find((j) => j.id === r.id)!.name;
   }
 
   dispose() {

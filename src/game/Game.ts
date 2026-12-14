@@ -1692,9 +1692,8 @@ export class Game {
   // ---------------------------------------------------------------- meslekler
   /** Telefon "Meslekler": seviye, kazanç ve aktif mesai. */
   jobList(): JobInfo[] { return this.jobs ? this.jobs.info() : JOBS.map((j) => ({ ...j, level: 1, xp: 0, pay: 0, active: false })); }
-  /** Mesaiye başla: ana görev/yan etkinlik sürerken reddeder. */
+  /** Mesaiye başla: süren görev/etkinlik engel değil (ikisi birlikte yürür). */
   startJob(id: JobId) {
-    if (this.mActive || this.side) { this.toast('Önce süren görevi/etkinliği bitir'); return false; }
     return this.jobs?.start(id) ?? false;
   }
   stopJob() { this.jobs?.stop('Mesai bırakıldı'); }
@@ -2171,7 +2170,7 @@ export class Game {
     if (this.inCar) this.exitCar();
     this.endSide('Öldün');
     this.respawnT = 4.2;
-    if (this.mActive) { this.mActive = false; this.retryT = 7.5; this.dialog.active = false; this.subtitle = null; this.hud.objective = ''; this.hud.timer = -1; this.ms.timer = -1; }
+    if (this.mActive) { this.mActive = false; this.retryT = 2.5; this.dialog.active = false; this.subtitle = null; this.hud.objective = ''; this.hud.timer = -1; this.ms.timer = -1; }
     this.hud.wasted = true; this.hud.mode = 'dead';
     this.emitHud(true);
   }
