@@ -3,7 +3,7 @@
 // renkler vertex başına pişirilir → örnek (instance) rengi yok, soluk görünüm yok.
 import * as THREE from 'three';
 import { Surface } from './mapgen';
-import { sidewalkWidth } from './urbanlayout';
+import { sidewalkWidth, type StreetKind } from './urbanlayout';
 
 type RGB = [number, number, number];
 const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
@@ -22,7 +22,13 @@ const GRASS_C: number[] = [0x7fae45, 0x93bd52, 0x6d9c3b, 0xa3c860];
 
 export interface VegRoads {
   nearest(x: number, z: number, maxD: number): { d: number; edge: number } | null;
-  edges: { xs: ArrayLike<number>; zs: ArrayLike<number>; width: number; cls: number; deck: ArrayLike<number> }[];
+  /**
+   * Asfalt parçasına kesin yanal uzaklık ve bordür çizgisi. Örnek noktasına
+   * (8 m aralıklı) göre ölçmek yolun üstünde çimen bırakıyordu; bitki, çalı ve
+   * ağaç bu kesin değerle kaplamanın dışına yerleşir.
+   */
+  distAt?(x: number, z: number, maxR: number): { d: number; lane: number; edge: number } | null;
+  edges: { xs: ArrayLike<number>; zs: ArrayLike<number>; width: number; cls: number; deck: ArrayLike<number>; street?: StreetKind }[];
   groundAt(x: number, z: number): number;
 }
 
@@ -241,26 +247,30 @@ export function buildVegetation(ctx: VegCtx): VegResult {
     if (a) a.push(id); else grid.set(k, [id]);
   };
 
-  const roadClear = (x: number, z: number) => {
-    const hit = roads.nearest(x, z, 26);
-    if (!hit) return true;
+  /**
+   * Kaplama kenarından (asfalt + kaldırım) uzaklık. `distAt` varsa kesin
+   * segment uzaklığı kullanılır: eskiden 8 m aralıklı örnek noktalarına göre
+   * ölçülüyordu ve yolun üstüne çimen/çalı düşebiliyordu.
+   */
+  const roadGap = (x: number, z: number, maxR: number) => {
+    const q = roads.distAt?.(x, z, maxR);
+    if (q) return q.d - q.edge;
+    const hit = roads.nearest(x, z, maxR);
+    if (!hit) return Infinity;
     const e = roads.edges[hit.edge];
-    const lane = e.width * 0.5;
-    const walk = e.cls === RC.Highway ? 5.2 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
-    // Bitki, asfalt ve kaldırım koridorunun dışında kalmalı; kenarda 1,5 m
-    // boşluk bırakarak bordür/doğal geçişi bozmasın.
-    return hit.d > lane + walk + 1.5;
+    return hit.d - (e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)));
+  };
+  const roadClear = (x: number, z: number) => {
+    // Bitki asfalt ve kaldırım koridorunun dışında kalmalı; bordürün dibinde
+    // 1,2 m boşluk bırakır, doğal geçişi bozmaz.
+    return roadGap(x, z, 30) > 1.2;
   };
   const ok = (x: number, z: number, minRoad: number) => {
     if (!ctx.inBounds(x, z)) return false;
     if (ctx.nearBuilding(x, z, 3.2)) return false;
     if (ctx.inPark && ctx.inPark(x, z)) return false;
     if (!roadClear(x, z)) return false;
-    const hit = roads.nearest(x, z, minRoad + 6);
-    if (hit) {
-      const e = roads.edges[hit.edge];
-      if (hit.d < e.width * 0.5 + minRoad) return false;
-    }
+    if (roadGap(x, z, minRoad + 10) < minRoad) return false;
     return true;
   };
 
@@ -365,12 +375,13 @@ export function buildVegetation(ctx: VegCtx): VegResult {
       const dx = e.xs[i + 1] - e.xs[i - 1], dz = e.zs[i + 1] - e.zs[i - 1], l = Math.hypot(dx, dz) || 1;
       const nx = dz / l, nz = -dx / l;
       const side = ((i * 31) % 2 === 0) ? 1 : -1;
-      const off = e.width / 2 + 3.4;
+      // Ağaç kaldırımın dışına dikilir: bordür çizgisinden 1,7 m dışarı.
+      const off = e.width / 2 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 1.7;
       const sx = x + nx * off * side, sz = z + nz * off * side;
       const y = roads.groundAt(sx, sz);
       if (y < 1.5 || ctx.nearBuilding(sx, sz, 2.6) || (ctx.inPark && ctx.inPark(sx, sz))) continue;
-      const hit = roads.nearest(sx, sz, 12);
-      if (hit && hit.d < e.width * 0.5 + 2.4) continue;
+      // Kesin segment uzaklığı: ağaç asfalta veya kaldırıma taşmaz.
+      if (roadGap(sx, sz, 14) < 1.5) continue;
       if (!free(sx, sz, 2.6)) continue;
       const s = 0.78 + rnd() * 0.2;
       if (rnd() < 0.5) broadleaf(M, sx, y - 0.1, sz, s, rnd, rgb(pick(LEAF, rnd)));

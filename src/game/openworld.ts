@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { WM, inlandDistAt } from './worldmap';
 import { sidewalkWidth } from './urbanlayout';
 import { SEA_LEVEL, Surface } from './mapgen';
-import { DECK, RC, ROAD_LIFT, SIDEWALK_LIFT, TERRAIN_SHELF, ROAD_MESH_RES, type REdge } from './roadnet';
+import { DECK, RC, ROAD_LIFT, SIDEWALK_LIFT, SHOULDER_FLAT, SHOULDER_RAMP, TERRAIN_SHELF, ROAD_MESH_RES, terrainHeight, type REdge } from './roadnet';
 import type { Colliders } from './physics';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
@@ -53,6 +53,11 @@ function rngOf(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, srgb = true) {
   const c = document.createElement('canvas');
@@ -482,10 +487,12 @@ export class OpenWorld {
     const n = CH / res;
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH;
     const x1 = x0 + CH, z1 = z0 + CH;
-    const { roads } = WM;
-    // Yol koridoru hücreleri 4 m'lik alt hücrelere bölünür. Kaba LOD üçgeni
-    // asfaltın üstüne köprü kurmaz; düz omuzda T-birleşim çatlağı oluşmaz.
-    const refine = res > ROAD_MESH_RES ? roads.refineCells(x0, z0, CH, n, res) : null;
+    const { roads, map } = WM;
+    // Yol koridoru ve düz çimen omuz 4 m'lik alt hücrelere bölünür. Kaba LOD
+    // üçgeni asfaltın üstüne köprü kuramaz; yakın LOD'da omuz da bölününce
+    // bordürün dibinde çimen duvarı oluşmaz. Uzak LOD'da kaplama çizilmediği
+    // için omzu 4 m'ye bölmek boşa üçgen maliyeti olurdu.
+    const refine = res > ROAD_MESH_RES ? roads.refineCells(x0, z0, CH, n, res, lod <= 1 ? SHOULDER_FLAT : 0.5) : null;
     const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
     const seen = new Map<number, number>();
     const border: number[][] = [[], [], [], []];
@@ -496,13 +503,19 @@ export class OpenWorld {
       const k = key(x, z);
       const hit = seen.get(k);
       if (hit !== undefined) return hit;
-      const y = roads.terrainAt(x, z);
+      // Yükseklik yol profilinden gelir (4 m ızgara enterpolasyonu yok):
+      // eğimli ve kavşaklı yollarda arazi asfaltın üstüne taşamaz.
+      const p = roads.profileAt(x, z);
+      const nat = map.heightAt(x, z);
+      const y = p ? terrainHeight(p, nat) : nat;
       const id = pos.length / 3;
       pos.push(x, y, z);
-      // Normal gerçek arazi örgüsünden gelir: düz yol omzu yokuş gibi görünmez.
+      // Normal: düz omuzda yukarı bakar, rampa boyunca doğal arazi eğimine
+      // geçer. Profil sorgusu köşe başına bir kez yapılır (kare maliyeti yok).
       const e = 1.5;
-      const gx = roads.terrainAt(x + e, z) - roads.terrainAt(x - e, z);
-      const gz = roads.terrainAt(x, z + e) - roads.terrainAt(x, z - e);
+      const ramp = p ? smoothstep(p.edge + SHOULDER_FLAT, p.edge + SHOULDER_FLAT + SHOULDER_RAMP, p.d) : 1;
+      const gx = (map.heightAt(x + e, z) - map.heightAt(x - e, z)) * ramp;
+      const gz = (map.heightAt(x, z + e) - map.heightAt(x, z - e)) * ramp;
       const gl = Math.hypot(gx, 2 * e, gz) || 1;
       nor.push(-gx / gl, (2 * e) / gl, -gz / gl);
       uv.push(x / 9, z / 9);
@@ -634,8 +647,12 @@ export class OpenWorld {
           curbFace(e, runStart, iEnd, lane + sw - 0.01, TERRAIN_SHELF - 0.05, SIDEWALK_LIFT, true, sp, su, sc, si, [0.54, 0.53, 0.5]);
           curbFace(e, runStart, iEnd, -lane - sw + 0.01, TERRAIN_SHELF - 0.05, SIDEWALK_LIFT, true, sp, su, sc, si, [0.54, 0.53, 0.5]);
         } else {
+          // Otoban: asfaltın yanında çakıl omuz, sonra araziye inen şev yüzü.
+          // Şev yüzü olmadan omzun altında açık bir çukur kalıyordu.
           ribbon(e, runStart, iEnd, lane, lane + 1.8, ROAD_LIFT - 0.01, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -lane - 1.8, -lane, ROAD_LIFT - 0.01, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
+          curbFace(e, runStart, iEnd, lane + 1.79, TERRAIN_SHELF - 0.05, ROAD_LIFT - 0.01, true, sp, su, sc, si, [0.5, 0.5, 0.42]);
+          curbFace(e, runStart, iEnd, -lane - 1.79, TERRAIN_SHELF - 0.05, ROAD_LIFT - 0.01, true, sp, su, sc, si, [0.5, 0.5, 0.42]);
         }
         runStart = -1;
       };
@@ -650,7 +667,7 @@ export class OpenWorld {
           const side = ((i + e.id) / 5) % 2 === 0 ? 1 : -1;
           const dx = e.xs[i + 1] - e.xs[i], dz = e.zs[i + 1] - e.zs[i], l = Math.hypot(dx, dz) || 1;
           const off = e.width / 2 + 1.1;
-          lampPts.push([e.xs[i] - (dz / l) * off * side, e.ys[i], e.zs[i] + (dx / l) * off * side, Math.atan2(dz, dx) + (side > 0 ? Math.PI / 2 : -Math.PI / 2)]);
+          lampPts.push([e.xs[i] - (dz / l) * off * side, e.ys[i] + SIDEWALK_LIFT, e.zs[i] + (dx / l) * off * side, Math.atan2(dz, dx) + (side > 0 ? Math.PI / 2 : -Math.PI / 2)]);
         }
       }
     }

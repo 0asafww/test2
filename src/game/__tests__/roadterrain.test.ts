@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { WM } from '../worldmap';
 import { CH, LOD_RES } from '../openworld';
-import { DECK, ROAD_LIFT, ROAD_MESH_RES } from '../roadnet';
+import { DECK, ROAD_LIFT, ROAD_MESH_RES, TERRAIN_SHELF } from '../roadnet';
 
 const net = WM.roads;
 const HALF = WM.map.half;
@@ -62,6 +62,63 @@ function lonelSamples(step = 11) {
   return out;
 }
 
+describe('yol profili sorgusu', () => {
+  // Örnekler bir kez toplanır: her testte tüm ağı yeniden taramak yavaştı.
+  const S = lonelSamples();
+
+  it('en yakın parçayı kaba noktalar yerine kesin segment uzaklığıyla bulur', () => {
+    let checked = 0;
+    for (const s of S) {
+      const p = net.profileAt(s.x, s.z);
+      expect(p).not.toBeNull();
+      // Kaba kuvvet: bütün karadaki asfalt parçaları üzerinde en kısa uzaklık.
+      let bd = Infinity;
+      for (const e of net.edges) {
+        if (e.deck.some((d) => d !== DECK.None)) continue;
+        for (let i = 0; i + 1 < e.xs.length; i++) {
+          const ax = e.xs[i], az = e.zs[i], dx = e.xs[i + 1] - ax, dz = e.zs[i + 1] - az;
+          const t = Math.max(0, Math.min(1, ((s.x - ax) * dx + (s.z - az) * dz) / (dx * dx + dz * dz || 1)));
+          const d = Math.hypot(ax + dx * t - s.x, az + dz * t - s.z);
+          if (d < bd) bd = d;
+        }
+      }
+      expect(p!.d).toBeCloseTo(bd, 3);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(200);
+  });
+
+  it('asfalt şeridinin her noktasında arazi asfaltın altında kalır', () => {
+    let checked = 0;
+    for (const s of S) {
+      for (let du = -1; du <= 1; du++) {
+        for (let dv = -1; dv <= 1; dv++) {
+          const x = s.x + du * 1.5, z = s.z + dv * 1.5;
+          const surf = surfaceOf(s.e, x, z);
+          // Yalnız asfalt şeridinin içi: kaplama ile arazi arasındaki katman.
+          if (surf.d > s.e.width * 0.5 - 0.2) continue;
+          expect(net.terrainAt(x, z)).toBeLessThan(surf.y - 0.05);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(200);
+  });
+
+  it('asfalt zemini arazi örgüsünden ayrı, gerçek bir katmandır', () => {
+    let checked = 0;
+    for (const s of S) {
+      const p = net.profileAt(s.x, s.z);
+      if (!p || p.d > p.lane * 0.5) continue;
+      const lift = net.groundAt(s.x, s.z) - net.terrainAt(s.x, s.z);
+      expect(lift).toBeCloseTo(ROAD_LIFT - TERRAIN_SHELF, 2);
+      expect(lift).toBeGreaterThan(0.2);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(100);
+  });
+});
+
 describe('yol-arazi profili', () => {
   it('fizik zemini asfalt yüzeyiyle aynı profili izler', () => {
     let worst = 0, checked = 0;
@@ -71,8 +128,8 @@ describe('yol-arazi profili', () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(200);
-    // 4 m'lik fizik ızgarası şerit sınırında birkaç cm yumuşatır.
-    expect(worst).toBeLessThan(0.15);
+    // Profil kesin: fizik zemini artık arazi ızgarasından yumuşatılmaz.
+    expect(worst).toBeLessThan(0.02);
   });
 
   it('yol üzerinde yükseklik sıçraması yok', () => {
