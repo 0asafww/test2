@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createNoiseTexture, patchTerrain, srgbHex, mixRgb, fbm, type Rgb } from './terrainfx';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WM, inlandDistAt } from './worldmap';
 import { SEA_LEVEL, Surface } from './mapgen';
@@ -31,6 +32,10 @@ interface Chunk {
   bg: THREE.Group | null; blod: number;
   nb: number; nt: number;
 }
+
+const C_GRASS = srgbHex(0x3f9a2b), C_MEADOW = srgbHex(0x62ad34), C_DRY = srgbHex(0x9aa83a), C_FOREST = srgbHex(0x2a6a29);
+const C_SAND = srgbHex(0xeedaa8), C_SAND_DK = srgbHex(0xd9c08a), C_WET = srgbHex(0xb89f72), C_ROCK = srgbHex(0x8d867b), C_ROCK_DK = srgbHex(0x6f6a62);
+const C_ALPINE = srgbHex(0xf2f5f9), C_BED = srgbHex(0x4f8f86);
 
 function hash2(a: number, b: number) {
   let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263);
@@ -218,6 +223,7 @@ export class OpenWorld {
   readonly buildings: Building[];
   private chunks: Chunk[] = [];
   private terrainMat: THREE.MeshStandardMaterial;
+  private noiseTex: THREE.DataTexture;
   private roadMat: THREE.MeshStandardMaterial;
   private plainMat: THREE.MeshStandardMaterial;
   private wallMat: THREE.MeshStandardMaterial;
@@ -246,6 +252,8 @@ export class OpenWorld {
       for (let i = 0; i < 3500; i++) { const v = 150 + Math.floor(Math.random() * 90); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.5); }
     });
     this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.96, metalness: 0 });
+    this.noiseTex = createNoiseTexture(256);
+    patchTerrain(this.terrainMat, this.noiseTex);
     const asphalt = canvasTexture(192, 128, (g) => {
       g.fillStyle = '#3b3d42'; g.fillRect(0, 0, 192, 128);
       for (let i = 0; i < 2600; i++) { const v = 40 + Math.floor(Math.random() * 40); g.fillStyle = `rgb(${v},${v},${v + 3})`; g.fillRect(Math.random() * 192, Math.random() * 128, 1.5, 1.5); }
@@ -508,30 +516,28 @@ export class OpenWorld {
     const { map } = WM;
     const s = map.surfaceAt(x, z), slope = map.slopeAt(x, z);
     const n = hash2(Math.floor(x / 6), Math.floor(z / 6));
-    // geniş ölçekli çayır lekesi: tek düz yeşil yerine açık/koyu yamalar
-    const patch = hash2(Math.floor(x / 41) + 900, Math.floor(z / 41) + 300);
-    let r = 0.35, g = 0.6, b = 0.21;
+    const m1 = fbm(x * 0.0055, z * 0.0055, 11);
+    const m2 = fbm(x * 0.027, z * 0.027, 23);
+    let c: Rgb;
     switch (s) {
-      case Surface.Sand: r = 0.93; g = 0.85; b = 0.65; break;
-      case Surface.Rock: r = 0.52; g = 0.49; b = 0.45; break;
-      case Surface.Forest: r = 0.21; g = 0.44; b = 0.17; break;
-      case Surface.Alpine: r = 0.9; g = 0.91; b = 0.94; break;
-      case Surface.Water: r = 0.62; g = 0.7; b = 0.62; break;
-      default: break;
-    }
-    if (s === Surface.Grass || s === Surface.Forest) {
-      const k2 = 0.78 + patch * 0.44;
-      r *= k2; g *= k2; b *= k2 * 0.98;
+      case Surface.Sand: c = mixRgb(C_SAND, C_SAND_DK, m2 * 0.8); break;
+      case Surface.Rock: c = mixRgb(C_ROCK, C_ROCK_DK, m2); break;
+      case Surface.Forest: c = mixRgb(C_FOREST, C_GRASS, m2 * 0.55); break;
+      case Surface.Alpine: c = C_ALPINE; break;
+      case Surface.Water: c = C_BED; break;
+      default: c = mixRgb(mixRgb(C_GRASS, C_MEADOW, m2), C_DRY, (m1 - 0.5) * 2.2 + 0.1); break;
     }
     if (s === Surface.Grass || s === Surface.Forest) {
       const rock = Math.min(1, Math.max(0, (slope - 0.38) / 0.35));
-      r += (0.5 - r) * rock; g += (0.47 - g) * rock; b += (0.44 - b) * rock;
+      c = mixRgb(c, C_ROCK, rock);
     }
+    if (s === Surface.Sand && y < SEA_LEVEL + 0.9) c = mixRgb(c, C_WET, 1 - (y - SEA_LEVEL) / 0.9);
+    let r = c[0], g = c[1], b = c[2];
     if (y < SEA_LEVEL) {
       const d = Math.min(1, (SEA_LEVEL - y) / 6);
-      r *= 0.8 - d * 0.45; g *= 0.9 - d * 0.35; b *= 0.95 - d * 0.2;
+      r *= 0.75 - d * 0.5; g *= 0.92 - d * 0.4; b *= 0.95 - d * 0.25;
     }
-    const k = 0.9 + n * 0.2;
+    const k = 0.94 + n * 0.12;
     out[o] = Math.min(1, r * k); out[o + 1] = Math.min(1, g * k); out[o + 2] = Math.min(1, b * k);
   }
 
@@ -864,6 +870,7 @@ export class OpenWorld {
     }
     this.scene.remove(this.group);
     for (const m of [this.terrainMat, this.roadMat, this.plainMat, this.wallMat, this.roofMat]) m.dispose();
+    this.noiseTex.dispose();
     disposeArchMaterials(this.archMats);
     this.lampGeo.dispose();
   }
