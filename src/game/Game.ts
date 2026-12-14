@@ -20,7 +20,7 @@ import { TouchControls, isTouchDevice } from './touch';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
 import { Particles, Tracers, softTexture } from './fx';
-import { stepCar, carVsCar, rayCar, circlesOf } from './vehicles';
+import { stepCar, carVsCar, resolveCarOverlaps, rayCar, circlesOf } from './vehicles';
 import { stepPed, pedPlace, civReact, hearGun } from './peds';
 import { buildActivity } from './activities';
 import { Jobs, JOBS, type JobId, type JobInfo } from './jobs';
@@ -96,6 +96,7 @@ import { BeachCrowd } from './beachcrowd';
 import { Cafe } from './cafe';
 import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, slotKey, type SaveData, type SlotInfo } from './save';
+import { HOUSES, houseDoor } from './housing';
 import { Ledger } from './economy';
 import { money as fmtMoney } from '../ui/format';
 export const SAVE_KEY = 'neoncoast_save_v3', GFX_KEY = 'neoncoast_gfx_v1';
@@ -204,7 +205,7 @@ export class Game {
     fireT: number; footT: number; punchT: number; model: ReturnType<typeof makeHuman>;
   };
   get player() { return this.pl; }
-  get frozen() { return this.phoneOpen || this.mapOpen || !!this.interior?.busy || !!this.romance?.busy || (this.dialog.active && this.dialog.blocking) || this.mode !== 'playing' || this.bustedT > 0 || this.downT > 0; }
+  get frozen() { return this.phoneOpen || this.mapOpen || this.housingOpen || !!this.interior?.busy || !!this.romance?.busy || (this.dialog.active && this.dialog.blocking) || this.mode !== 'playing' || this.bustedT > 0 || this.downT > 0; }
 
   // kamera
   camYaw = -Math.PI / 2; camPitch = -0.12; camKick = 0; shake = 0; camMode = 0; mouseIdle = 0; camRoll = 0;
@@ -544,12 +545,41 @@ export class Game {
     this.emitHud(true);
   }
 
-  /** Yeni oyun kendi evinde başlar; ilk görev kapının hemen dışında bekler. */
+  /** Yeni oyun kendi evinde başlar; ilk görev kapının hemen dışında bekler.
+   *  Satın alınmış ev varsa oyun her açılışta o evin kapısında başlar. */
   startAtHome() {
+    if (this.ownedHouse >= 0) {
+      const d = houseDoor(this.ownedHouse);
+      const [x, z] = this.snapFree(d.x, d.z, 1.4);
+      this.teleportPlayer(x, z, d.yaw);
+      this.toast(`${HOUSES[this.ownedHouse].name} — kendi evinin önünde uyandın`);
+      return;
+    }
     try {
       this.venues.spawnInside('home');
       this.toast('Evin — kapıdan çıkıp şehre karış (P: telefon, C: omuz değiştir)');
     } catch { /* iç mekan kurulamazsa açıkta başla */ }
+  }
+
+  // ---------------------------------------------------------------- emlakçı
+  openHousing() { this.housingOpen = true; this.emitHud(true); }
+  closeHousing() { this.housingOpen = false; this.emitHud(true); }
+  /** Satın alma: para düşer, ev kayda yazılır ve oyuncu evin kapısına taşınır. */
+  buyHouse(i: number) {
+    const h = HOUSES[i]; if (!h) return false;
+    if (this.ownedHouse === i) { this.toast('Bu ev zaten senin'); return false; }
+    if (!this.charge(h.price, 'emlak')) { this.toast('Yeterli para yok', 'danger'); return false; }
+    this.ownedHouse = i;
+    this.housingOpen = false;
+    this.saveGame(true);
+    const d = houseDoor(i);
+    const [x, z] = this.snapFree(d.x, d.z, 1.4);
+    this.camSnap = true;
+    this.teleportPlayer(x, z, d.yaw);
+    this.setBanner('EV SATIN ALINDI', `${h.name} · ${h.city}/${h.district}`, 'pass', 4);
+    this.toast('Anahtar sende — oyun her açılışta burada başlar');
+    this.emitHud(true);
+    return true;
   }
 
   requestLock() {
@@ -783,6 +813,8 @@ export class Game {
     ];
     this.interior = new Interior(this); this.cafe = new Cafe(this); this.venues = new Venues(this);
     this.spots.push({ id: 'home', x: LOC.safe[0] + 6, z: LOC.safe[1], r: 2.6, label: 'Evin · içeri gir', color: '#ffd9a0', icon: '⌂' });
+    // Emlakçı: başlangıç evinin sokağında, kapı önünde duran danışman.
+    this.spots.push({ id: 'realtor', x: LOC.safe[0] + 11, z: LOC.safe[1] + 4, r: 2.6, label: 'Neon Emlak · ev satın al', color: '#5ef2a5', icon: '⌂' });
     for (const sp of this.spots) {
       const col = new THREE.Color(sp.color).multiplyScalar(2.2);
       const g = new THREE.Group();
@@ -1073,6 +1105,8 @@ export class Game {
     }
     probe.begin('carVsCar');
     for (let i = 0; i < this.cars.length; i++) for (let j = i + 1; j < this.cars.length; j++) carVsCar(this, this.cars[i], this.cars[j]);
+    // Sıkışma çözümü: darbeden sonra üst üste binen gövdeleri ayır (iç içe girme yok).
+    resolveCarOverlaps(this);
     probe.end('carVsCar');
     this.carInteractions(dt);
     this.carSolidTick = (this.carSolidTick + 1) % 2;
@@ -1441,6 +1475,7 @@ export class Game {
   private useSpot(sp: Spot) {
     if (sp.id === 'sohbet' && this.village?.talk()) return;
     if (this.romance?.use(sp.id)) return;
+    if (sp.id === 'realtor') { this.openHousing(); return; }
     if (this.cafe.use(sp.id) || this.venues.use(sp.id)) return;
     if (this.jobs?.use(sp.id)) return;
     if (sp.id === 'fuel') { this.startRefuel(); return; }
@@ -1550,6 +1585,9 @@ export class Game {
   readonly roads = ROADS;
   /** Oturulan bank (null = ayakta). */
   seat: { x: number; z: number; y: number; yaw: number } | null = null;
+  /** Emlakçı ekranı ve sahip olunan ev (kayıtta saklanır). */
+  housingOpen = false;
+  ownedHouse = -1;
   fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter; ambience!: Ambience; beachLife!: BoardwalkLife; wildlife!: Wildlife;
   gpsInfo() { return this.gpsRoute ? this.gpsRoute.length : 0; }
   /** QA: iskeletli gövde birleştirme sayıları (kaç model, kaç parça, kaç başarısız). */
@@ -1557,7 +1595,7 @@ export class Game {
   private saveN = 0;
   private snapshot(): SaveData {
     const pl = this.pl;
-    return { v: SAVE_VERSION, money: this.money, mIdx: this.mIdx, storyDone: this.storyDone, owned: pl.owned.slice(), mag: pl.mag.slice(), reserve: pl.reserve.slice(), hour: this.hour, outfit: this.outfit, ownedOutfits: this.ownedOutfits.slice(), packages: [...this.packagesFound], t: Date.now(), n: ++this.saveN, bankBalance: this.bankBalance, bankHour: this.bankHour, hairColor: this.hairColor, fitness: this.fitness };
+    return { v: SAVE_VERSION, money: this.money, mIdx: this.mIdx, storyDone: this.storyDone, owned: pl.owned.slice(), mag: pl.mag.slice(), reserve: pl.reserve.slice(), hour: this.hour, outfit: this.outfit, ownedOutfits: this.ownedOutfits.slice(), packages: [...this.packagesFound], t: Date.now(), n: ++this.saveN, bankBalance: this.bankBalance, bankHour: this.bankHour, hairColor: this.hairColor, fitness: this.fitness, house: this.ownedHouse };
   }
   saveGame(silent: boolean) {
     if (writeSave(SAVE_KEY, this.snapshot(), OUTFITS.length)) { this.saveExists = true; this.toast(silent ? 'Otomatik kayıt' : 'Oyun kaydedildi'); }
@@ -1616,6 +1654,7 @@ export class Game {
     this.hour = d.hour;
     this.bankBalance = d.bankBalance; this.bankHour = d.bankHour;
     this.hairColor = d.hairColor; this.fitness = d.fitness;
+    this.ownedHouse = Number.isInteger(d.house) && d.house >= 0 && d.house < HOUSES.length ? d.house : -1;
     this.ownedOutfits = OUTFITS.map((_, i) => !!d.ownedOutfits[i] || i === 0);
     if (this.ownedOutfits[d.outfit]) this.applyOutfit(d.outfit);
     for (const n of d.packages) this.packagesFound.add(n);
@@ -2192,6 +2231,8 @@ export class Game {
   // ---------------------------------------------------------------- polis & arananlar
   private lastSeen = { x: 0, z: 0 };
   private roadblockT = 0;
+  /** Araç içinde tutuklanma sayacı: polis araçları etrafını sarınca dolar. */
+  private carArrestT = 0;
   /** 3+ yıldızda oyuncunun ilerlediği yönde, ilerideki kavşağa park etmiş barikat aracı. */
   private spawnRoadblock() {
     const v = this.targetVel;
@@ -2222,15 +2263,18 @@ export class Game {
     for (const c of this.cars) if (c.police && !c.dead && c.driver === 'cop') cops.push(c);
     this.policeResetDone = false;
     if (this.stars > 0 && !pl.dead) {
-      const desired = [0, 1, 2, 3, 4, 6][this.stars];
+      // AŞAMALI TAKVİYE: yıldız bir anda 4 araç doğurmaz. Sayaç her seferinde tek
+      // ekip çağırır; ekip oyuncunun görüş menzilinin dışında (120-190 m) yola girer.
+      const desired = [0, 1, 1, 2, 3, 4][this.stars];
       this.copSpawnT -= dt;
       if (cops.length < desired && this.copSpawnT <= 0) {
-        this.copSpawnT = 7 - this.stars * 0.8; // aynı anda yığılma yok: araçlar arka arkaya, uzaktan gelir
-        const r = this.roadPoint(170, 260);
+        this.copSpawnT = rand(3.4, 5.6);
+        const r = this.roadPoint(120, 190);
         if (r) {
           const c = this.spawnCar('police', 0x15151a, r.x, r.z, r.yaw, 'cop', 'chase');
           ROADS.adopt(c, r); c.accel *= 1.1;
           c.vx = Math.sin(r.yaw) * 12; c.vz = Math.cos(r.yaw) * 12;
+          if (Math.random() < 0.6) this.toast('Takviye ekip yolda — telsiz anonsu');
         }
       }
       let seen = false;
@@ -2240,8 +2284,9 @@ export class Game {
         const d = Math.hypot(c.x - this.targetPos.x, c.z - this.targetPos.z);
         if (d < 30 || (d < 85 && !lineBlocked(this.col, c.x, c.z, this.targetPos.x, this.targetPos.z, 0.8))) seen = true; // görüş hattı kesilince gözden kaybolursun
         if (d > 340) { this.removeCar(c); continue; }
-        // yaya polis çıkarma
-        if (!this.inCar && d < 30 && Math.hypot(c.vx, c.vz) < 10 && !c.copsSpawned && copPedCount < 2 + this.stars * 2) {
+        // Yaya polis çıkarma: oyuncu araçta ama durmuşsa da inerler (araçta tutuklama).
+        const playerSlow = !this.inCar || Math.hypot(this.inCar.vx, this.inCar.vz) < 3;
+        if (playerSlow && d < 30 && Math.hypot(c.vx, c.vz) < 10 && !c.copsSpawned && copPedCount < 2 + this.stars * 2) {
           c.copsSpawned = true; c.mode = 'idle'; c.driver = 'none'; c.hand = true;
           const n = this.stars >= 3 ? 3 : 2;
           for (let i = 0; i < n; i++) {
@@ -2260,6 +2305,17 @@ export class Game {
           }
         }
       }
+      // ARAÇ İÇİNDE TUTUKLAMA: araç durunca etrafı saran ekipler 2,2 sn içinde
+      // kapıyı açar. Eskiden araçtayken hiç tutuklanmıyordun.
+      if (this.inCar && !pl.dead) {
+        const sp = Math.hypot(this.inCar.vx, this.inCar.vz);
+        let near = 0;
+        for (const c of cops) if (Math.hypot(c.x - this.inCar.x, c.z - this.inCar.z) < 13) near++;
+        if (near > 0 && sp < 2.5) this.carArrestT += dt * Math.min(2, near);
+        else this.carArrestT = Math.max(0, this.carArrestT - dt * 1.6);
+        if (this.carArrestT > 0.6 && this.carArrestT - dt * Math.min(2, near) <= 0.6) this.toast('Polis aracı çevirdi — teslim ol!', 'danger');
+        if (this.carArrestT > 2.2) { this.carArrestT = 0; this.bust(); }
+      } else this.carArrestT = Math.max(0, this.carArrestT - dt);
       for (const p of this.peds) {
         if (p.kind === 'cop' && p.state !== 'dead') {
           if (!p.hostile) { p.hostile = true; p.warned = false; p.state = this.stars >= 3 ? 'attack' : 'arrest'; }
@@ -2656,20 +2712,20 @@ export class Game {
       // yanal kayma (savrulma): kamera gövdenin kaydığı yöne hafifçe yaslanır
       const vLat = car.vx * -Math.cos(car.yaw) + car.vz * Math.sin(car.yaw);
       shoulder += clamp(vLat * 0.022, -0.55, 0.55);
-      // hızlanma/yavaşlama: kamera hafifçe geri çekilip öne gelir (ağırlık hissi)
-      const accF = (vF - (this.camVF ?? vF)) / Math.max(dt, 0.001);
       this.camVF = vF;
       this.camRoll = damp(this.camRoll, clamp(-car.yawRate * Math.min(speed, 40) * 0.004 - car.roll * 0.3, -0.055, 0.055), 4, dt);
       if (this.mouseIdle > 1.2 && !k.has('ArrowLeft') && !k.has('ArrowRight')) {
-        const tgt = vF > 4 ? Math.atan2(car.vx, car.vz) * 0.55 + car.yaw * 0.45 : car.yaw;
-        this.camYaw += angleDiff(this.camYaw, tgt) * Math.min(1, 3.2 * dt);
-        this.camPitch = damp(this.camPitch, -0.16, 2, dt);
+        // Kamera aracın BAKTIĞI yöne döner (hız vektörüne değil): geri viteste ve
+        // yan kaymada kendi kendine arkaya dönme/titreme biter.
+        this.camYaw += angleDiff(this.camYaw, car.yaw) * Math.min(1, 5.5 * dt);
+        this.camPitch = damp(this.camPitch, -0.15, 2.4, dt);
       }
       yaw = this.camYaw;
-      pivot = _camPivot.set(car.x, car.y + (car.type === 'moto' ? 1.05 : 1.3), car.z);
-      // motosiklette kamera daha yakın: motor hissi
-      dist = (car.type === 'moto' ? (this.camMode === 1 ? 3.9 : 4.9) : (this.camMode === 1 ? 5.1 : 6.7)) + Math.min(speed, 55) * 0.05 + clamp(accF * 0.08, -0.4, 0.8);
-      fov = 61 + Math.min(speed, 60) * 0.32 + clamp(accF * 0.25, -2, 4);
+      // Öngörü: pivot aracın birkaç santim ilerisinde; kamera gecikmesi azalır.
+      pivot = _camPivot.set(car.x + car.vx * 0.05, car.y + (car.type === 'moto' ? 1.05 : 1.3), car.z + car.vz * 0.05);
+      // motosiklette kamera daha yakın: motor hissi. Hızda yalnız çok az açılır (titreme yok).
+      dist = (car.type === 'moto' ? (this.camMode === 1 ? 3.7 : 4.6) : (this.camMode === 1 ? 4.8 : 5.8)) + Math.min(speed, 55) * 0.028;
+      fov = 61 + Math.min(speed, 60) * 0.3;
       if (this.camMode === 2) {
         pivot.set(car.x + Math.sin(car.yaw) * 0.4, car.y + 1.2, car.z + Math.cos(car.yaw) * 0.4); dist = 0.01; fov = 74 + Math.min(speed, 60) * 0.2;
         yaw = car.yaw + (this.camYaw - car.yaw) * 0.0; this.camYaw = damp(this.camYaw, car.yaw, 4, dt);
@@ -2722,7 +2778,8 @@ export class Game {
       this.camFarT += dt;
       if (this.camFarT > 2) { this.camPos.copy(desired); this.camFarT = 0; }
     } else this.camFarT = 0;
-    if (car) this.camPos.lerp(desired, Math.min(1, 14 * dt)); else this.camPos.lerp(desired, Math.min(1, 24 * dt));
+    // Araçta kamera gövdeye sıkı bağlı: yüksek lerp = gecikme ve sallanma yok.
+    if (car) this.camPos.lerp(desired, Math.min(1, 22 * dt)); else this.camPos.lerp(desired, Math.min(1, 24 * dt));
     if (this.camMode === 2 && car) this.camPos.copy(desired);
     cam.position.copy(this.camPos);
     // yürüyüş sallanması (head bob): hıza bağlı, çok küçük
@@ -2736,7 +2793,7 @@ export class Game {
       }
     }
     if (this.shake > 0) {
-      const s = this.shake * this.shake * 0.35;
+      const s = this.shake * this.shake * 0.16;
       cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s; cam.position.z += (Math.random() - 0.5) * s;
     }
     const look = _camLook.copy(pivot).addScaledVector(R, shoulder).addScaledVector(F, 30);

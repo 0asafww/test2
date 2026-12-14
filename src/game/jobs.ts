@@ -88,7 +88,7 @@ export class Jobs {
   } | null = null;
 
   /** Otobüs durakları (şehir içinde, yola bakar) ve bekleyen yolcular. */
-  private stops: (Site & { waiting: number; peds: Ped[]; t: number })[] = [];
+  private stops: (Site & { waiting: number; peds: Ped[]; t: number; noticeT?: number })[] = [];
   private buses: Car[] = [];
   private pizzerias: (Site & { door: [number, number] })[] = [];
   private depots: Depot[] = [];
@@ -164,8 +164,8 @@ export class Jobs {
       .map((n) => ({ n, d: Math.hypot(n.x - city.x, n.z - city.z) }))
       .sort((a, b) => a.d - b.d);
     for (const { n } of cand) {
-      if (this.stops.length >= 8) break;
-      if (this.stops.some((s) => Math.hypot(s.x - n.x, s.z - n.z) < 160)) continue;
+      if (this.stops.length >= 12) break;
+      if (this.stops.some((s) => Math.hypot(s.x - n.x, s.z - n.z) < 95)) continue;
       const e = WM.roads.edges[n.edges[0]];
       const dx = e.xs[e.xs.length - 1] - e.xs[0], dz = e.zs[e.zs.length - 1] - e.zs[0];
       const l = Math.hypot(dx, dz) || 1;
@@ -176,9 +176,15 @@ export class Jobs {
       if (y < 0.4) continue;
       // Durak: direk + tabela + bank (yolcular burada bekler).
       const yaw = Math.atan2(dx, dz);
+      // Durak: direk + hat tabelası + camlı barınak + bank.
       this.box(0.16, 3.2, 0.16, x, y + 1.6, z, 0, 0x9aa4ae);
-      this.box(2.2, 0.9, 0.1, x, y + 3.0, z, yaw, 0x1f4f8a);
+      this.box(2.6, 0.95, 0.1, x, y + 3.0, z, yaw, 0x1f4f8a);
       this.box(0.5, 0.5, 0.9, x + 0.9, y + 0.52, z, yaw, 0x2b3a4a);
+      // barınak: çatı + arka cam + iki yan
+      const bx = x - Math.sin(yaw) * 1.6, bz = z - Math.cos(yaw) * 1.6;
+      this.box(3.4, 0.1, 1.8, bx, y + 2.55, bz, yaw, 0x2a3a4a);
+      this.box(3.4, 1.3, 0.06, bx - Math.cos(yaw) * 0.85, y + 1.9, bz + Math.sin(yaw) * 0.85, yaw, 0x7fa8c8);
+      this.box(3.2, 0.08, 0.5, bx, y + 0.48, bz, yaw, 0x8a6a44);
       this.g.col.addBox({ minX: x - 0.2, maxX: x + 0.2, minZ: z - 0.2, maxZ: z + 0.2, h: y + 3.4 });
       this.stops.push({ x, z, yaw, waiting: stopQueue(Math.random), peds: [], t: 0 });
     }
@@ -572,6 +578,8 @@ export class Jobs {
       const p = stop.peds.pop();
       if (!p) break;
       p.state = 'walk';
+      p.keep = true;   // binen yolcu, kalabalık temizliğinde silinmesin
+      p.reachT = 0.9;
       this.walkers.push({ p, bus, away: false, t: 0 });
     }
   }
@@ -599,10 +607,11 @@ export class Jobs {
         w.p.yaw = Math.atan2(dx, dz);
         if (d > 17 || w.t > 9) { g.removePed(w.p); this.walkers.splice(i, 1); continue; }
       } else {
-        // Binen yolcu kapıya yürür; varınca kaybolur (binmiş sayılır).
-        w.p.x -= (dx / d) * sp; w.p.z -= (dz / d) * sp;
+        // Binen yolcu kapıya yürür, kapıda UZANIR, sonra biner (binmiş sayılır).
+        if (d > 2.6) { w.p.x -= (dx / d) * sp; w.p.z -= (dz / d) * sp; }
+        else w.p.reachT = Math.max(w.p.reachT ?? 0, 0.05);
         w.p.yaw = Math.atan2(-dx, -dz);
-        if (d < 2.2 || w.t > 9) { g.removePed(w.p); this.walkers.splice(i, 1); continue; }
+        if ((d < 2.6 && (w.p.reachT ?? 0) <= 0 && w.t > 1.2) || d < 1.2 || w.t > 9) { g.removePed(w.p); this.walkers.splice(i, 1); continue; }
       }
       w.p.y = groundHeight(w.p.x, w.p.z);
     }
@@ -657,7 +666,10 @@ export class Jobs {
     const st = this.stops[r.stop];
     if (!st) return;
     r.target = [st.x, st.z];
-    this.setObj(`Durağa yanaş · ${r.stop + 1}/${this.stops.length}`);
+    // Tahmini varış süresi her durakta güncellenir (yol/uzaklık değişir).
+    const px = this.g.inCar?.x ?? this.g.pl.x, pz = this.g.inCar?.z ?? this.g.pl.z;
+    const sec = Math.round(Math.hypot(px - st.x, pz - st.z) / 9);
+    this.setObj(`Durağa yanaş · ${r.stop + 1}/${this.stops.length} · tahmini ${Math.max(8, sec)} sn`);
   }
 
   // ---------------------------------------------------------------- soygun
@@ -1222,9 +1234,15 @@ export class Jobs {
           p.state = 'idle';
           st.peds.push(p);
         }
+        // Fazla bekleyen: yakında görünüyorsa ANİDEN SİLİNMEZ (eski hata: binen
+        // yolcularla birlikte duraktaki NPC'ler bir anda kayboluyordu). Yürüyerek
+        // uzaklaşır; yalnız oyuncudan uzaktakiler kaldırılır.
         while (st.peds.length > st.waiting) {
           const p = st.peds.pop();
-          if (p) g.removePed(p);
+          if (!p) break;
+          const near = Math.hypot(p.x - pl.x, p.z - pl.z) < 45;
+          if (near) { p.state = 'walk'; p.fear = 0; p.lkx = p.x + rand(-12, 12); p.lkz = p.z + rand(-12, 12); }
+          else g.removePed(p);
         }
       }
     }
@@ -1246,17 +1264,42 @@ export class Jobs {
         if (Math.random() < 0.5) this.alightFrom(b, 1 + Math.floor(Math.random() * 2));
       }
     }
-    if (!this.buses.length && this.stops.length && Math.random() < dt * 0.05) {
+    // Hat her zaman işler: aynı anda 3 otobüs, farklı renklerde. Oyuncu uzaktayken de
+    // trafik yapay zekâsı sürer; durakta bekleme hesabı yalnız 320 m içinde yapılır.
+    const BUS_COLORS = [0x2a5aa8, 0xc23a3a, 0x2f8a5a, 0xd4a017];
+    if (this.buses.length < 3 && this.stops.length && Math.random() < dt * 0.12) {
       const st = this.stops[Math.floor(Math.random() * this.stops.length)];
       if (Math.hypot(st.x - pl.x, st.z - pl.z) < 300) {
-        const b = g.spawnCar('bus', 0x2a5aa8, st.x, st.z, st.yaw, 'ai', 'traffic', false);
+        const b = g.spawnCar('bus', BUS_COLORS[this.buses.length % BUS_COLORS.length], st.x, st.z, st.yaw, 'ai', 'traffic', false);
         this.buses.push(b);
+      }
+    }
+    // Durak bekçisi: yakındaki durakta tahmini varış süresini ara sıra bildir.
+    if (tickNow) for (const st of this.stops) {
+      const d = Math.hypot(st.x - pl.x, st.z - pl.z);
+      if (d > 10) continue;
+      st.noticeT = Math.max(0, (st.noticeT ?? 0) - 0.4);
+      if (st.noticeT <= 0) {
+        st.noticeT = 12;
+        g.toast(`Durak · ${st.waiting} yolcu · otobüs ~${this.busEta(st)} sn`);
       }
     }
   }
 
+  /** Durağa en yakın otobüsün tahmini varış süresi (saniye). */
+  busEta(st: { x: number; z: number }): number {
+    let best = 1e9;
+    for (const b of this.buses) {
+      const d = Math.hypot(b.x - st.x, b.z - st.z);
+      const sp = Math.hypot(b.vx, b.vz);
+      best = Math.min(best, d / Math.max(5, sp) + (sp < 1.5 ? 10 : 0));
+    }
+    if (!this.buses.length || best === 1e9) return 60;
+    return Math.max(8, Math.min(240, Math.round(best)));
+  }
+
   /** Durak listesi (telefon/teşhis için). */
-  stopList() { return this.stops.map((s, i) => ({ i, x: s.x, z: s.z, waiting: s.waiting })); }
+  stopList() { return this.stops.map((s, i) => ({ i, x: s.x, z: s.z, waiting: s.waiting, eta: this.busEta(s) })); }
 
   // ---------------------------------------------------------------- ana güncelleme
   update(dt: number) {

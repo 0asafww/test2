@@ -359,6 +359,46 @@ export function carVsCar(g: Game, a: Car, b: Car) {
   }
 }
 
+/** İkinci geçiş: darbe çözüldükten sonra üst üste binen gövdeleri konumla ayır.
+ *  Eskiden iki araç aynı yöne sıkışınca iç içe girip kilitleniyordu; bu geçiş
+ *  her karede en fazla 2 tur çalışır ve araçları temas yüzeyinde tutar. */
+export function resolveCarOverlaps(g: Game) {
+  const cars = g.cars;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < cars.length; i++) {
+      const a = cars[i];
+      if (a.dead || a.type === 'boat') continue;
+      for (let j = i + 1; j < cars.length; j++) {
+        const b = cars[j];
+        if (b.dead || b.type === 'boat') continue;
+        const dx = b.x - a.x, dz = b.z - a.z;
+        const reach = a.halfLen + b.halfLen;
+        if (dx * dx + dz * dz > reach * reach) continue;
+        const fa = [Math.sin(a.yaw), Math.cos(a.yaw)], fb = [Math.sin(b.yaw), Math.cos(b.yaw)];
+        const wa = b.mass / (a.mass + b.mass), wb = 1 - wa;
+        for (const oa of circlesOf(a)) for (const ob of circlesOf(b)) {
+          const ax = a.x + fa[0] * oa, az = a.z + fa[1] * oa;
+          const bx = b.x + fb[0] * ob, bz = b.z + fb[1] * ob;
+          const ddx = bx - ax, ddz = bz - az;
+          const rr = a.halfW + b.halfW;
+          const d2 = ddx * ddx + ddz * ddz;
+          if (d2 >= rr * rr || d2 < 1e-6) continue;
+          const d = Math.sqrt(d2), pen = rr - d;
+          const nx = ddx / d, nz = ddz / d;
+          a.x -= nx * pen * wa * 0.85; a.z -= nz * pen * wa * 0.85;
+          b.x += nx * pen * wb * 0.85; b.z += nz * pen * wb * 0.85;
+          // Birbirine doğru kalan hızı sıfırla: araçlar titreyerek iç içe geçmez.
+          const vrel = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+          if (vrel < 0) {
+            a.vx += nx * vrel * wa; a.vz += nz * vrel * wa;
+            b.vx -= nx * vrel * wb; b.vz -= nz * vrel * wb;
+          }
+        }
+      }
+    }
+  }
+}
+
 export function rayCar(c: Car, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number): number {
   const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw), rx = -fz, rz = fx;
   const lx = ox - c.x, lz = oz - c.z;
