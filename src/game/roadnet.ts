@@ -23,6 +23,19 @@ export interface RoadHit { d: number; edge: number; i: number; x: number; z: num
 const WIDTH = [14, 11, 8];
 const SAMPLE = 8;
 const GRADE = 0.13;
+/**
+ * Kaplama yükseklikleri. Ribbon geometrisi (openworld) ve fizik (physics) aynı
+ * sabitleri okur; böylece görünen asfalt ile yürünen zemin birbirinden ayrışmaz.
+ */
+export const LANE_LIFT = 0.08;
+export const WALK_LIFT = 0.2;
+export const SHOULDER_LIFT = 0.05;
+/**
+ * Arazi ızgarası kaplamanın bu kadar altında tutulur. Koridorun hemen dışında
+ * kalan arazi üçgenleri eğimli yolda asfaltın üstüne taşabiliyordu; bu pay
+ * bir üçgenin koridora soktuğu taşma miktarından fazladır.
+ */
+export const ROAD_SINK = 0.45;
 
 function rng(seed: number) {
   let a = seed | 0;
@@ -49,6 +62,10 @@ export class RoadNet {
   private deckGrid = new Map<number, number[]>();
   private ground: Float32Array | null = null;
   private terrain: Float32Array | null = null;
+  /** Yol koridoru maskesi: arazi mesh'i bu hücrelerde çizilmez. */
+  private mask: Uint8Array | null = null;
+  /** Hücre başına kaplama üst yüzeyi: arazi mesh'i bunun altına kırpılır. */
+  private floor: Float32Array | null = null;
   private gn = 0;
   readonly gres = 4;
   private map: MapData;
@@ -80,22 +97,26 @@ export class RoadNet {
     const n = Math.floor((H * 2) / R) + 1;
     const ground = new Float32Array(n * n);
     const terrain = new Float32Array(n * n);
+    const mask = new Uint8Array(n * n);
+    const floor = new Float32Array(n * n).fill(Infinity);
     const best = new Float32Array(n * n).fill(1e9);
     const by = new Float32Array(n * n);
     const bh = new Float32Array(n * n);
-    const bw = new Float32Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) ground[j * n + i] = this.map.heightAt(i * R - H, j * R - H);
     for (const e of this.edges) {
-      const half = e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3;
-      const reach = half + 16;
       const lane = e.width * 0.5;
-      // Yol profili artık segment segment örneklenir: bir hücrenin yüksekliği en
-      // yakın örnek noktasından değil, en yakın segment üzerindeki izdüşümünden
-      // gelir. 8 m aralıklı noktaları tek tek kullanmak eğimli yollarda zemini
-      // basamaklandırıyor, arazi asfaltın üstüne taşıyor ve yol zemine yapışmış
-      // bir renk deseni gibi görünüyordu.
+      const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
+      const half = lane + walk + 0.3;
+      const reach = half + 16;
+      // Yol profili segment segment örneklenir: bir hücrenin yüksekliği en yakın
+      // örnek noktasından değil, en yakın segment üzerindeki izdüşümünden gelir.
+      // 8 m aralıklı noktaları tek tek kullanmak eğimli yollarda zemini
+      // basamaklandırıyor, arazi asfaltın üstüne taşıyordu.
       for (let s = 0; s + 1 < e.xs.length; s++) {
-        if (e.deck[s] === DECK.Bridge) continue;
+        // Köprü kemerinin altında kara yolu yoktur: ne zemin ızgarası ne de
+        // kaplama maskesi yazılır, aksi halde arazi köprünün altına ve suya
+        // doğru şişerdi.
+        if (e.deck[s] === DECK.Bridge || e.deck[s + 1] === DECK.Bridge) continue;
         const ax = e.xs[s], az = e.zs[s], bx = e.xs[s + 1], bz = e.zs[s + 1];
         const dx = bx - ax, dz = bz - az;
         const len2 = dx * dx + dz * dz || 1;
@@ -104,6 +125,7 @@ export class RoadNet {
         const i1 = Math.min(n - 1, Math.ceil((Math.max(ax, bx) + reach + H) / R));
         const j0 = Math.max(0, Math.floor((Math.min(az, bz) - reach + H) / R));
         const j1 = Math.min(n - 1, Math.ceil((Math.max(az, bz) + reach + H) / R));
+        const overpass = e.deck[s] === DECK.Overpass;
         for (let j = j0; j <= j1; j++) {
           const pz = j * R - H;
           for (let i = i0; i <= i1; i++) {
@@ -112,21 +134,50 @@ export class RoadNet {
             const d = Math.hypot(ax + dx * t - px, az + dz * t - pz);
             if (d > reach) continue;
             const k = j * n + i;
-            if (d < best[k]) { best[k] = d; by[k] = y0 + (y1 - y0) * t; bh[k] = half; bw[k] = lane; }
+            if (overpass) {
+              // Üst geçidin altındaki arazi yükseltilmez; yalnız kaplama maskesi
+              // işaretlenir ki açıklığın altındaki çimen yolu örtmesin.
+              if (d <= half + 2.5) mask[k] = 1;
+              continue;
+            }
+            // Kaplama maskesi: tam yol koridorunu (asfalt + kaldırım) örten
+            // hücreler. Arazi mesh'i bu hücrelerde delik açar; asfalt şeridi
+            // boşluğu doldurur. 2.5 m'lik fazladal kaldıysa kenarda görünür
+            // boşluk kalıyordu.
+            if (d <= half) mask[k] = 1;
+            // Kaplama üst yüzeyi: asfalt + kaldırım. Kaba LOD mesh'i bu değerin
+            // altına kırpılır, böylece 8/20/40 m ızgarada yolu çimen örtemez.
+            const top = y0 + (y1 - y0) * t + (d <= lane ? LANE_LIFT : WALK_LIFT);
+            if (top < floor[k]) floor[k] = top;
+            if (d < best[k]) { best[k] = d; by[k] = y0 + (y1 - y0) * t; bh[k] = half; }
           }
         }
       }
     }
     for (let k = 0; k < n * n; k++) {
-      if (best[k] >= 1e8) { terrain[k] = ground[k]; continue; }
-      const d = best[k], h = bh[k];
-      ground[k] = d <= h ? by[k] : lerp(by[k], ground[k], smooth(h, h + 16, d));
-      // Arazi kaplamanın altında tutulur: asfalt şeridi tabanın üstünde durur,
-      // kaldırımda arazi kaplama seviyesine oturur (bordür yüksekliği kadar fark).
-      terrain[k] = d <= bw[k] ? by[k] - 0.08 : d <= h ? by[k] : ground[k];
+      if (best[k] >= 1e8) continue;
+      const d = best[k], h = bh[k], road = by[k];
+      if (d <= h) {
+        // Yol yatağı: düz ve kaplamayla aynı profilde.
+        ground[k] = road;
+      } else {
+        // Kenar dolgusu doğal araziye 16 m'de döner, ama en fazla %22 eğimle
+        // yükselir. Sınırsız bırakıldığında yamacın üstündeki düğüm yolun
+        // üzerine taşıyor ve bir sonraki kafes hücresi çimeni asfaltın üstüne
+        // getiriyordu.
+        const rise = Math.min(lerp(road, ground[k], smooth(h, h + 16, d)), road + 0.22 * (d - h));
+        ground[k] = rise;
+      }
+      // Arazi kaplamanın altında tutulur. Çukur koridorda tam derinlikte,
+      // dışarıda 7 m'de sıfıra iner: sert eşik yol kenarında görünür yarık
+      // bırakıyordu, tam sıfırlama ise kenar üçgenini yolun üstüne çıkarıyordu.
+      const sink = ROAD_SINK * (d <= h ? 1 : Math.max(0, 1 - (d - h) / 7));
+      terrain[k] = ground[k] - sink;
     }
     this.ground = ground;
     this.terrain = terrain;
+    this.floor = floor;
+    this.mask = mask;
     this.gn = n;
   }
 
@@ -138,6 +189,52 @@ export class RoadNet {
     const tx = Math.max(0, Math.min(1, fx - i0)), tz = Math.max(0, Math.min(1, fz - j0));
     const a = grid[j0 * n + i0], b = grid[j0 * n + i0 + 1], c = grid[(j0 + 1) * n + i0], d = grid[(j0 + 1) * n + i0 + 1];
     return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
+  }
+
+  /** Bu noktada arazi mesh'i çizilmiyor mu (yol koridoru)? */
+  roadHoleAt(x: number, z: number) {
+    const m = this.mask;
+    if (!m) return false;
+    const n = this.gn, R = this.gres, H = this.map.half;
+    const i = Math.floor((x + H) / R), j = Math.floor((z + H) / R);
+    if (i < 0 || j < 0 || i >= n || j >= n) return false;
+    return m[j * n + i] === 1;
+  }
+
+  /**
+   * Yolun gerçek üst yüzeyi: asfalt, kaldırım ve banket. Kaplama geometrisi de
+   * bu değerlerden üretilir. Yol yoksa null döner.
+   */
+  surfaceAt(x: number, z: number, refY?: number): number | null {
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+    let best: number | null = null, bd = 1e9;
+    for (let i = cx - 1; i <= cx + 1; i++) {
+      for (let j = cz - 1; j <= cz + 1; j++) {
+        const list = this.grid.get(this.key(i, j));
+        if (!list) continue;
+        for (const ref of list) {
+          const ei = (ref / 4096) | 0, si = ref % 4096;
+          const e = this.edges[ei];
+          if (e.deck[si] === DECK.Bridge) continue;
+          for (let sj = si - 1; sj <= si; sj++) {
+            if (sj < 0 || sj + 1 >= e.xs.length) continue;
+            if (e.deck[sj] === DECK.Bridge && e.deck[sj + 1] === DECK.Bridge) continue;
+            const ax = e.xs[sj], az = e.zs[sj];
+            const dx = e.xs[sj + 1] - ax, dz = e.zs[sj + 1] - az;
+            const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+            const d = Math.hypot(ax + dx * t - x, az + dz * t - z);
+            const lane = e.width * 0.5;
+            const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
+            if (d > lane + walk || d >= bd) continue;
+            const y = e.ys[sj] + (e.ys[sj + 1] - e.ys[sj]) * t;
+            if (e.deck[si] === DECK.Overpass && (refY === undefined || Math.abs(refY - y) > 2.6)) continue;
+            bd = d;
+            best = y + (e.cls === RC.Highway ? SHOULDER_LIFT : d <= lane ? LANE_LIFT : WALK_LIFT);
+          }
+        }
+      }
+    }
+    return best;
   }
 
   deckAt(x: number, z: number, refY?: number): number | null {
@@ -190,21 +287,43 @@ export class RoadNet {
 
   /** Yürünebilir/sürülebilir yüzey: asfalt, kaldırım ve arazi tek profilde. */
   groundAt(x: number, z: number) {
+    const s = this.surfaceAt(x, z);
+    if (s !== null) return s;
     const g = this.ground;
     if (!g) return this.groundAtExact(x, z);
     return this.sample(g, x, z);
   }
 
   /**
-   * Arazi mesh'inin yüksekliği. Asfalt şeridinin ve kaldırımın altında kalır;
-   * böylece kaplama zemine yapışmış bir desen değil, üstte duran bir katman olur
-   * ve arazinin kaba üçgenleri yolu yiyemez.
+   * Arazi mesh'inin yüksekliği. Yol koridorunun altında asfaltın
+   * üzerinden çıkmaması için koridorun içinde arazi yüzeyi asfaltın
+   * belirli bir mesafe altında (ROAD_SINK) tutulur; kenarda yumuşakça
+   * doğal arazi yüksekliğine dönüşür, böylece LOD değişimi veya kaba
+   * ızgarda yolun üzerinden çimen çıkmaz.
    */
   terrainAt(x: number, z: number) {
     const t = this.terrain;
     const g = this.ground;
     if (!t && !g) return this.map.heightAt(x, z);
-    return this.sample(t ?? g, x, z);
+    const y = this.sample(t ?? g, x, z);
+    // Kaba LOD'da bir üçgen koridoru tamamen atlayabilir; köşe düğümü yüksek
+    // kalırsa yamacın çimeni asfaltın üstünden geçer. Bu yüzden arazi yüzeyi
+    // yakındaki kaplama tepesinin en az 0.3 m altına kırpılır.
+    const f = this.floor;
+    if (!f) return y;
+    const n = this.gn, R = this.gres, H = this.map.half;
+    const fi = Math.floor((x + H) / R), fj = Math.floor((z + H) / R);
+    const ci = Math.max(0, Math.min(n - 1, fi)), cj = Math.max(0, Math.min(n - 1, fj));
+    let cap = Infinity;
+    for (let j = cj - 1; j <= cj + 1; j++) {
+      for (let i = ci - 1; i <= ci + 1; i++) {
+        if (i < 0 || j < 0 || i >= n || j >= n) continue;
+        const v = f[j * n + i];
+        if (v < cap) cap = v;
+      }
+    }
+    if (cap === Infinity) return y;
+    return Math.min(y, cap - 0.3);
   }
 
   groundAtExact(x: number, z: number) {

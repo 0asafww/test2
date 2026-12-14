@@ -101,6 +101,8 @@ export function groundHeight(x: number, z: number, refY?: number) {
   if (inInteriorDistrict(x, z)) return 0;
   const deck = WM.roads.deckAt(x, z, refY);
   if (deck !== null) return deck;
+  const surf = WM.roads.surfaceAt(x, z, refY);
+  if (surf !== null) return surf;
   return WM.roads.groundAt(x, z);
 }
 /** Yaya/kara aracı için yürünebilir + yüzülebilir bölge */

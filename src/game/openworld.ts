@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { WM, inlandDistAt } from './worldmap';
 import { sidewalkWidth } from './urbanlayout';
 import { SEA_LEVEL, Surface } from './mapgen';
-import { DECK, RC, type REdge } from './roadnet';
+import { DECK, RC, LANE_LIFT, WALK_LIFT, type REdge } from './roadnet';
 import type { Colliders } from './physics';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
@@ -483,6 +483,7 @@ export class OpenWorld {
     const vc = (n + 1) * (n + 1);
     const skirtCount = (n + 1) * 4;
     const pos = new Float32Array((vc + skirtCount) * 3), nor = new Float32Array((vc + skirtCount) * 3), col = new Float32Array((vc + skirtCount) * 3), uv = new Float32Array((vc + skirtCount) * 2);
+    const hole = new Uint8Array(vc);
     const nv = { x: 0, y: 1, z: 0 };
     for (let j = 0; j <= n; j++) {
       for (let i = 0; i <= n; i++) {
@@ -493,6 +494,7 @@ export class OpenWorld {
         nor[k * 3] = nv.x; nor[k * 3 + 1] = nv.y; nor[k * 3 + 2] = nv.z;
         uv[k * 2] = x / 9; uv[k * 2 + 1] = z / 9;
         this.vertexColor(x, z, y, col, k * 3);
+        hole[k] = roads.roadHoleAt(x, z) ? 1 : 0;
       }
     }
     const skirt = (i: number, j: number, s: number) => {
@@ -505,6 +507,10 @@ export class OpenWorld {
     const idx: number[] = [];
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
+      // Yol koridorunun üzerinden geçen üçgenler (delik) atılır; asfalt şeridi
+      // boşluğu doldurur. LOD 20/40 m'de bile delik 4 m'lik maskeden olduğu için
+      // kaba çözünürlükte yolun üzerinden çimen çıkmaz.
+      if (hole[a] || hole[b] || hole[c] || hole[d]) continue;
       idx.push(a, c, b, b, c, d);
     }
     let s = 0;
@@ -586,12 +592,14 @@ export class OpenWorld {
       let runStart = -1;
       const flush = (iEnd: number) => {
         if (runStart < 0 || iEnd <= runStart) { runStart = -1; return; }
-        ribbon(e, runStart, iEnd, -e.width / 2, e.width / 2, 0.08, rp, ru, rc, ri, tint, bandU, 8, 0);
+        // Asfalt ve kaldırım yükseklikleri roadnet'teki tek kaynaktan gelir;
+        // fizik de (surfaceAt) bu aynı değerleri döndürür.
+        ribbon(e, runStart, iEnd, -e.width / 2, e.width / 2, LANE_LIFT, rp, ru, rc, ri, tint, bandU, 8, 0);
         if (e.cls !== RC.Highway) {
           // Kaldırım genişliği sokak tipine göre (bulvar 3.2 m, servis 1.7 m).
           const sw = sidewalkWidth(e.cls, e.street);
-          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + sw, 0.2, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - sw, -e.width / 2, 0.2, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + sw, WALK_LIFT, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -e.width / 2 - sw, -e.width / 2, WALK_LIFT, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
           // Bordür: kaldırımın yol kenarındaki ince koyu şerit (kaldırımı yoldan ayırır)
           ribbon(e, runStart, iEnd, e.width / 2 - 0.02, e.width / 2 + 0.24, 0.24, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -e.width / 2 - 0.24, -e.width / 2 + 0.02, 0.24, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);

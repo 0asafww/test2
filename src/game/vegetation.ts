@@ -3,6 +3,8 @@
 // renkler vertex başına pişirilir → örnek (instance) rengi yok, soluk görünüm yok.
 import * as THREE from 'three';
 import { Surface } from './mapgen';
+import { RC } from './roadnet';
+import { sidewalkWidth } from './urbanlayout';
 
 type RGB = [number, number, number];
 const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
@@ -244,7 +246,11 @@ export function buildVegetation(ctx: VegCtx): VegResult {
     const hit = roads.nearest(x, z, 26);
     if (!hit) return true;
     const e = roads.edges[hit.edge];
-    return hit.d > e.width * 0.5 + (e.cls === 2 ? 7 : 5.2);
+    const lane = e.width * 0.5;
+    const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
+    // Bitki, asfalt ve kaldırım koridorunun dışında kalmalı; kenarda 1,5 m
+    // boşluk bırakarak bordür/doğal geçişi bozmasın.
+    return hit.d > lane + walk + 1.5;
   };
   const ok = (x: number, z: number, minRoad: number) => {
     if (!ctx.inBounds(x, z)) return false;

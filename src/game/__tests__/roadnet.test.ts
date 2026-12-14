@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateMap } from '../mapgen';
 import { generateRoads, DECK, RC } from '../roadnet';
+import { sidewalkWidth } from '../urbanlayout';
 
 const map = generateMap(1337);
 const net = generateRoads(map, 1);
@@ -97,5 +98,49 @@ describe('roadnet', () => {
     expect(hit!.d).toBeLessThan(1);
     if (!e.deck[mid]) expect(net.groundAt(e.xs[mid], e.zs[mid])).toBeCloseTo(e.ys[mid], 1);
     expect(net.nearestNode(net.nodes[7].x + 2, net.nodes[7].z)).toBe(7);
+  });
+
+  it('yol üstü fiziksel yükseklik asfalt profilinden hesaplanır', () => {
+    for (const e of net.edges) {
+      const mid = Math.floor(e.xs.length / 2);
+      if (e.deck[mid] === DECK.Bridge) continue;
+      const lane = e.width * 0.5;
+      const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
+      const half = lane + walk + 0.3;
+      const x = e.xs[mid], z = e.zs[mid];
+      const hit = net.nearest(x, z, 10, true);
+      expect(hit).not.toBeNull();
+      // Aynı noktada fiziksel zemin ve kaplama yüzeyi aynı profilden gelir.
+      expect(net.groundAt(x, z)).toBeCloseTo(net.surfaceAt(x, z) ?? hit!.y, 0.5);
+      expect(net.roadHoleAt(x, z)).toBe(true);
+    }
+  });
+
+  it('koridor içi arazi yüksekliği asfaltın altında kalır', () => {
+    for (const e of net.edges) {
+      const mid = Math.floor(e.xs.length / 2);
+      if (e.deck[mid] === DECK.Bridge) continue;
+      const x = e.xs[mid], z = e.zs[mid];
+      const top = net.surfaceAt(x, z);
+      if (top === null) continue;
+      const under = net.terrainAt(x, z);
+      // Kaplama üstünden en az 30 cm aşağıda: kaba LOD üçgeni yolun üstüne çıkamaz.
+      expect(under).toBeLessThanOrEqual(top - 0.29);
+    }
+  });
+
+  it('korior dışında arazi doğal yüksekliğe döner ve delik yok', () => {
+    for (const e of net.edges) {
+      const mid = Math.floor(e.xs.length / 2);
+      if (e.deck[mid] === DECK.Bridge) continue;
+      const lane = e.width * 0.5;
+      const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
+      const half = lane + walk + 0.3;
+      const dx = e.xs[mid + 1] - e.xs[mid - 1] || 0, dz = e.zs[mid + 1] - e.zs[mid - 1] || 0;
+      const l = Math.hypot(dx, dz) || 1;
+      const nx = dz / l, nz = -dx / l;
+      const x = e.xs[mid] + nx * (half + 22), z = e.zs[mid] + nz * (half + 22);
+      expect(net.roadHoleAt(x, z)).toBe(false);
+    }
   });
 });
