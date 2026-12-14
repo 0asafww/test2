@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createNoiseTexture, patchTerrain, srgbHex, mixRgb, fbm, type Rgb } from './terrainfx';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WM, inlandDistAt } from './worldmap';
+import { sidewalkWidth } from './urbanlayout';
 import { SEA_LEVEL, Surface } from './mapgen';
 import { DECK, RC, type REdge } from './roadnet';
 import type { Colliders } from './physics';
@@ -299,7 +300,9 @@ export class OpenWorld {
     });
     asphalt.anisotropy = 8;
     this.roadMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.9, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    this.plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    // Kaldırım/zebra/kavşak yamaları asfaltın ÜSTÜNDE kalsın: negatif offset
+    // yoldan daha güçlü olmalı, yoksa ince yüzeyler z-fighting ile kayboluyor.
+    this.plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     const facade = canvasTexture(128, 128, (g) => {
       g.fillStyle = '#f2f2f0'; g.fillRect(0, 0, 128, 128);
       for (let i = 0; i < 700; i++) { const v = 215 + Math.floor(Math.random() * 30); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
@@ -585,13 +588,17 @@ export class OpenWorld {
         if (runStart < 0 || iEnd <= runStart) { runStart = -1; return; }
         ribbon(e, runStart, iEnd, -e.width / 2, e.width / 2, 0.08, rp, ru, rc, ri, tint, bandU, 8, 0);
         if (e.cls !== RC.Highway) {
-          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 2.2, 0.17, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - 2.2, -e.width / 2, 0.17, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
+          // Kaldırım genişliği sokak tipine göre (bulvar 3.2 m, servis 1.7 m).
+          const sw = sidewalkWidth(e.cls, e.street);
+          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + sw, 0.2, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -e.width / 2 - sw, -e.width / 2, 0.2, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
           // Bordür: kaldırımın yol kenarındaki ince koyu şerit (kaldırımı yoldan ayırır)
-          ribbon(e, runStart, iEnd, e.width / 2 - 0.02, e.width / 2 + 0.24, 0.2, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - 0.24, -e.width / 2 + 0.02, 0.2, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
-          curbFace(e, runStart, iEnd, e.width / 2 + 0.24, -0.34, 0.2, sp, su, sc, si, [0.5, 0.49, 0.46]);
-          curbFace(e, runStart, iEnd, -e.width / 2 - 0.24, -0.34, 0.2, sp, su, sc, si, [0.5, 0.49, 0.46]);
+          ribbon(e, runStart, iEnd, e.width / 2 - 0.02, e.width / 2 + 0.24, 0.24, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, -e.width / 2 - 0.24, -e.width / 2 + 0.02, 0.24, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
+          // Bordürün araziye bakan dikey yüzü: alçak kamera açısında yatay şerit
+          // görünmediği için asfalt zemine yapışmış bir desen gibi okunuyordu.
+          curbFace(e, runStart, iEnd, e.width / 2 + 0.24, -0.34, 0.24, sp, su, sc, si, [0.5, 0.49, 0.46]);
+          curbFace(e, runStart, iEnd, -e.width / 2 - 0.24, -0.34, 0.24, sp, su, sc, si, [0.5, 0.49, 0.46]);
         } else {
           ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 1.8, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -e.width / 2 - 1.8, -e.width / 2, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
@@ -636,27 +643,30 @@ export class OpenWorld {
       if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1 || nd.edges.length < 2) continue;
       let w = 0;
       for (const ei of nd.edges) w = Math.max(w, roads.edges[ei].width);
-      const cg = new THREE.CircleGeometry(w * 0.5 + 1.4, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + 0.085, nd.z);
+      // Kavşak yaması yalnız asfalt uçlarını örtsün; eskiden kaldırımları da
+      // yutan çok büyük koyu bir daire çiziyordu ("kaldırım yok" görünümü).
+      const cg = new THREE.CircleGeometry(w * 0.5 + 0.4, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + 0.14, nd.z);
       const col: number[] = [];
-      for (let k = 0; k < cg.attributes.position.count; k++) col.push(0.23, 0.24, 0.26);
+      for (let k = 0; k < cg.attributes.position.count; k++) col.push(0.24, 0.245, 0.26);
       cg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
       structs.push(cg.toNonIndexed());
       if (nd.edges.length < 3) continue;
       // Kavşağın her ağzında zebra: yol enine beyaz şeritler.
-      const zy = nd.y + 0.1;
+      const zy = nd.y + 0.17;
       for (const ei of nd.edges) {
         const e = roads.edges[ei];
+        if (e.cls === RC.Highway || e.street === 'circle') continue;
         const u = e.a === nd.id ? 0 : e.xs.length - 1;
         const v = e.a === nd.id ? Math.min(e.xs.length - 1, 2) : Math.max(0, e.xs.length - 3);
         let dx = e.xs[v] - e.xs[u], dz = e.zs[v] - e.zs[u];
         const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
         const nx = dz, nz = -dx;
-        const half = e.width / 2, len = 2.6, d0 = half + 1.0;
-        const ns = Math.max(3, Math.floor((half * 2) / 1.1));
+        const half = e.width / 2, len = 2.2, d0 = half + 1.2;
+        const ns = Math.max(3, Math.floor((half * 2) / 1.35));
         for (let s = 0; s < ns; s++) {
           const off = -half + (s + 0.5) * ((half * 2) / ns);
           const mx = nd.x + dx * (d0 + len / 2) + nx * off, mz = nd.z + dz * (d0 + len / 2) + nz * off;
-          const sw = 0.26, hl = len / 2;
+          const sw = 0.22, hl = len / 2;
           const ax = mx - nx * sw - dx * hl, az = mz - nz * sw - dz * hl;
           const bx = mx + nx * sw - dx * hl, bz = mz + nz * sw - dz * hl;
           const cx2 = mx + nx * sw + dx * hl, cz2 = mz + nz * sw + dz * hl;

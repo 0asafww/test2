@@ -448,10 +448,12 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   if (!inBounds(p.x, p.z)) { p.x = ox; p.z = oz; }
   // ceset: kara/su
   const depth = waterDepth(p.x, p.z);
-  const swimming = depth > 1.0;
+  let swimming = depth > 1.0;
   if (p.kind === 'civ' || p.kind === 'gang' || p.kind === 'cop' || p.kind === 'boss' || p.kind === 'doc') {
-    if (depth > 0.9) { p.x = ox; p.z = oz; } // sivil/silahlı denize girmesin
+    if (depth > 0.9) { p.x = ox; p.z = oz; swimming = false; } // sivil/silahlı denize girmesin
   }
+  // Suya giren ama geri itilen NPC su yüzeyinde kalmasın: konum geri alındıktan
+  // sonra yüzdme durumu yeniden ölçülür.
   p.y = swimming ? WATER_Y - 0.22 : groundHeight(p.x, p.z);
 
   // ----------------------------------------------------------- animasyon

@@ -39,7 +39,7 @@ export class RoadGraph {
     const ck = from + '>' + to;
     if (this.cache.has(ck)) return this.cache.get(ck)!;
     const res = this.astar(from, to);
-    if (this.cache.size > 512) this.cache.clear();
+    if (this.cache.size > 4096) this.cache.clear();
     this.cache.set(ck, res);
     return res;
   }
@@ -142,7 +142,9 @@ export class RoadGraph {
     if (c.nodeA < 0 || c.nodeA >= this.nodes.length) this.place(c);
   }
   advance(c: RoadFollower, look: number): [number, number, number] {
-    return this.advanceOff(c, look, WM.roads.edges[c.edge].width * 0.25);
+    const e = WM.roads.edges[c.edge];
+    if (!e) { this.place(c); return [c.x, c.z, 0]; }
+    return this.advanceOff(c, look, e.width * 0.25);
   }
   sideOf(c: RoadFollower): number {
     const e = WM.roads.edges[c.edge];
@@ -185,12 +187,19 @@ export class RoadGraph {
       j = nj;
     }
     const s = this.spotOff(c.edge, j, c.edgeDir, off);
-    const end = this.nodes[c.nodeA] || { x: c.x, z: c.z };
-    const de = Math.hypot(end.x - c.x, end.z - c.z);
+    // Kalan mesafe kenar boyunca ölçülür. Düğüme kuş uçuşu uzaklık, kaldırımda
+    // yürüyen yaya/hayvan için hiç 2.4 m altına inmiyordu: NPC kenar sonunda kilitleniyordu.
+    let de = 0;
+    if (c.edgeDir > 0) {
+      for (let k = i; k < n - 1; k++) de += Math.hypot(e.xs[k + 1] - e.xs[k], e.zs[k + 1] - e.zs[k]);
+    } else {
+      for (let k = i; k > 0; k--) de += Math.hypot(e.xs[k - 1] - e.xs[k], e.zs[k - 1] - e.zs[k]);
+    }
     return [s.x, s.z, Number.isFinite(de) ? de : 0];
   }
   pickNext(c: RoadFollower, target?: number, avoid?: [number, number]) {
     const node = c.nodeA, net = WM.roads, nd = net.nodes[node];
+    if (!nd || !nd.edges.length) { this.place(c); return; }
     const hx = Math.sin(c.yaw), hz = Math.cos(c.yaw);
     let wanted = -1;
     if (target !== undefined && target !== node) {

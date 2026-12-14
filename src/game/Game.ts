@@ -777,8 +777,8 @@ export class Game {
       g.add(ring, beam); g.position.set(sp.x, 0.15, sp.z);
       this.scene.add(g); this.spotMeshes.push(g);
     }
-    for (let i = 0; i < Math.min(16, this.gfx.traffic); i++) this.spawnTraffic(60, 300);
-    for (let i = 0; i < Math.min(24, this.gfx.peds); i++) this.spawnAmbientPed(30, 200);
+    for (let i = 0; i < Math.min(12, this.gfx.traffic); i++) this.spawnTraffic(90, 320);
+    for (let i = 0; i < Math.min(20, this.gfx.peds); i++) this.spawnAmbientPed(45, 220);
     for (let i = 0; i < 2; i++) this.spawnAmbientCop(60, 200);
     // park halinde motosikletler (binilebilir)
     const bikeSpots: [number, number][] = [[LOC.safe[0] + 12, LOC.safe[1] + 6]];
@@ -850,7 +850,9 @@ export class Game {
       const r = ROADS.randomSpot(this.pl.x, this.pl.z, minD, maxD);
       if (!r) return null;
       if (waterDepth(r.x, r.z) > 0) continue;
-      if (this.cars.some((c) => Math.hypot(c.x - r.x, c.z - r.z) < 9)) continue;
+      // Araçlar üst üste doğmasın: aynı kavşak/sokakta yığılmayı engelle.
+      if (this.cars.some((c) => Math.hypot(c.x - r.x, c.z - r.z) < 22)) continue;
+      if (this.peds.some((p) => p.kind !== 'civ' && Math.hypot(p.x - r.x, p.z - r.z) < 6)) continue;
       return r;
     }
     return null;

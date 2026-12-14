@@ -136,8 +136,11 @@ export class AnimalManager {
           ROADS.pickNext(a);
           a.wait = Math.random() < 0.4 ? 1 + Math.random() * 4 : 0;
         } else {
+          const ox = a.x, oz = a.z;
           const sp = a.speed * (flee ? 3 : 1), want = Math.atan2(dx, dz); let da = want - a.yaw; da = Math.atan2(Math.sin(da), Math.cos(da));
           a.yaw += da * Math.min(1, dt * 6); a.x += Math.sin(a.yaw) * sp * dt; a.z += Math.cos(a.yaw) * sp * dt;
+          // Hayvan suya girmesin; girerse geri dön ve yeni kenar seç.
+          if (waterDepth(a.x, a.z) > 0.55) { a.x = ox; a.z = oz; ROADS.pickNext(a); }
           a.rig.play(flee ? 'run' : 'walk');
         }
       }
