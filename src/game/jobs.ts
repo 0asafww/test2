@@ -69,6 +69,7 @@ export class Jobs {
   /** Meslek seviyeleri: tecrübe ve tamamlanan iş sayısı. */
   readonly lv: Record<JobId, { xp: number; done: number }> = {
     taxi: { xp: 0, done: 0 }, pizza: { xp: 0, done: 0 }, bus: { xp: 0, done: 0 }, heist: { xp: 0, done: 0 },
+    cargo: { xp: 0, done: 0 }, garbage: { xp: 0, done: 0 }, tow: { xp: 0, done: 0 },
   };
   active: JobId | null = null;
 
@@ -907,7 +908,7 @@ export class Jobs {
       const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
       // ---- ofis (küçük bina, cam cephe) + garaj kanopisi
       const [of0, of1] = P(-3.2, 1.6);
-      this.box(6.4, 3.6, 5.2, of0, y + 1.8, of1, yaw, 0xd8d2c4);
+      this.box(6.4, H, 5.2, of0, y + H / 2, of1, yaw, 0xd8d2c4);
       const [ofw0, ofw1] = P(-3.2, -1.05);
       this.box(4.6, 1.6, 0.1, ofw0, y + 2.2, ofw1, yaw, 0x2f4a5a);
       // kanopi: 4 direk + çatı (iki çekici yeri)
@@ -916,7 +917,7 @@ export class Jobs {
         this.box(0.3, 4.0, 0.3, cx2, y + 2.0, cz2, yaw, 0x6a7078);
       }
       const [cn0, cn1] = P(5.0, 0);
-      this.box(6.6, 0.25, 7.2, cn0, y + 4.1, cn1, yaw, 0x7a828a);
+      this.box(W / 2, 0.25, 7.2, cn0, y + 4.1, cn1, yaw, 0x7a828a);
       // ---- tabela + varil ve alet rafı
       const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.4), this.plate('ÇEKİCİ 7/24', '#1a1408', '#ffb347'));
       const [sg0, sg1] = P(-3.2, -1.12);

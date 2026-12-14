@@ -51,8 +51,8 @@ describe('meslekler', () => {
     expect(VAN_CAP).toBeLessThanOrEqual(12);
   });
 
-  it('dört meslek tanımlı: taksi, pizza, otobüs, soygun', () => {
-    expect(JOBS.map((j) => j.id).sort()).toEqual(['bus', 'heist', 'pizza', 'taxi']);
+  it('yedi meslek tanımlı: taksi, pizza, otobüs, kargo, çöp, çekici, soygun', () => {
+    expect(JOBS.map((j) => j.id).sort()).toEqual(['bus', 'cargo', 'garbage', 'heist', 'pizza', 'taxi', 'tow']);
     for (const j of JOBS) expect(j.name.length).toBeGreaterThan(2);
   });
 });
