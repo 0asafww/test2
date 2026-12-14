@@ -8,21 +8,22 @@ import { Icon, type IconName } from './ui/icons';
 import { Action, ConfirmRow, Row, SectionTitle, useConfirm } from './ui/kit';
 import { dist as fmtDist, money as fmtMoney } from './ui/format';
 
-type App = 'home' | 'phone' | 'msg' | 'taxi' | 'jobs' | 'people' | 'bank' | 'set';
+type App = 'home' | 'phone' | 'msg' | 'taxi' | 'jobs' | 'gorev' | 'people' | 'bank' | 'set';
 type Tile = { id: Exclude<App, 'home'>; name: string; icon: IconName; bg: string };
 
 const APPS: Tile[] = [
   { id: 'phone', name: 'Telefon', icon: 'phone', bg: 'linear-gradient(#5be07a,#1fb04a)' },
   { id: 'msg', name: 'Mesajlar', icon: 'message', bg: 'linear-gradient(#6be08a,#27b84f)' },
   { id: 'people', name: 'Rehber', icon: 'people', bg: 'linear-gradient(#8e7bff,#4b32b0)' },
-  { id: 'jobs', name: 'Görevler', icon: 'flag', bg: 'linear-gradient(#ff8a5b,#ee4a2a)' },
+  { id: 'gorev', name: 'Görevler', icon: 'pin', bg: 'linear-gradient(#ff8a5b,#ee4a2a)' },
+  { id: 'jobs', name: 'Meslekler', icon: 'flag', bg: 'linear-gradient(#ffd54a,#f09010)' },
   { id: 'taxi', name: 'Taksi', icon: 'car', bg: 'linear-gradient(#ffd54a,#f0a500)' },
   { id: 'bank', name: 'Banka', icon: 'bank', bg: 'linear-gradient(#5ad0a0,#1f8a5a)' },
   { id: 'set', name: 'Ayarlar', icon: 'gear', bg: 'linear-gradient(#9aa0a8,#5d636b)' },
 ];
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 const SUB = ['', 'ABC', 'DEF', 'GHI', 'JKL', 'MNO', 'PQRS', 'TUV', 'WXYZ', '', '+', ''];
-const TITLES: Record<App, string> = { home: 'Neon OS', phone: 'Telefon', msg: 'Mesajlar', taxi: 'Taksi', jobs: 'Görevler', people: 'Rehber', bank: 'Neon Bank', set: 'Ayarlar' };
+const TITLES: Record<App, string> = { home: 'Neon OS', phone: 'Telefon', msg: 'Mesajlar', taxi: 'Taksi', jobs: 'Meslekler', gorev: 'Görevler', people: 'Rehber', bank: 'Neon Bank', set: 'Ayarlar' };
 /** Cevap yazınca gelen kısa yanıtlar (sohbet süsü; görev mantığı değil). */
 const REPLIES = ['Tamam, görüşürüz.', 'Şu an meşgulüm, sonra konuşalım.', 'Süper, bekliyorum!', 'Konumu haritaya işaretledim.'];
 
@@ -207,15 +208,24 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
             </div>
           )}
 
-          {app === 'jobs' && (
+          {app === 'gorev' && (
             <div className="space-y-1.5 pt-1">
-              <Row icon="flag" active>
+              <Row icon="pin" active>
                 <span className="text-[11px] tracking-widest opacity-60">AKTİF GÖREV</span>
                 <span className="block text-[15px] font-semibold">{h.mission || h.side || '—'}</span>
                 <span className="mt-0.5 block text-[12px] opacity-75">{h.objective || 'Serbest dolaşım'}</span>
                 {h.progress && <span className="mt-0.5 block text-[11px] opacity-60">{h.progress}</span>}
               </Row>
-              <SectionTitle icon="car">MESLEKLER</SectionTitle>
+              <div className="px-1 pt-1 text-[11px] leading-snug opacity-60">
+                Hedef haritada sarı işaretle görünür. Ana görev ve yan etkinlikler burada; meslekler (taksi, pizza,
+                otobüs, kargo, çöp, çekici, soygun) için ana ekrandaki MESLEKLER uygulamasını aç.
+              </div>
+            </div>
+          )}
+
+          {app === 'jobs' && (
+            <div className="space-y-1.5 pt-1">
+              <SectionTitle icon="flag">MESLEKLER · MESAİYE BAŞLA</SectionTitle>
               {jobs.map((j) => (
                 <div key={j.id} className="rounded-2xl bg-white/12 p-2.5">
                   <div className="flex items-baseline justify-between gap-2">
@@ -236,10 +246,10 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
                 </div>
               ))}
               <div className="px-1 pt-1 text-[11px] leading-snug opacity-60">
-                Hedef haritada sarı işaretle görünür. Takside araç yanında belirir, müşteriyi işarette al.
-                Pizza şubesine kapıda E ile gir, siparişi tezgahtan al (sıcak giderse tam ücret).
-                Otobüs hattı sen çalışmasan da işler: durakta yolcu bekler, NPC otobüsü indirir bindirir.
-                Soygunda depo alarmı çalarsa polis gelir — ganimeti kamyonete yükle, bölgeden uzaklaş.
+                Takside araç yanında belirir, müşteriyi işarette al. Pizza şubesine kapıda E ile gir, siparişi
+                tezgahtan al. Kargoda kolileri belinde taşıyıp kamyonete yükle, 8 kapıya bırak. Çöpte poşetleri
+                topla (mesai bitince kalanlar silinir). Çekicide yolda kalan aracı kancayla garaja çek. Soygunda
+                alarm çalarsa polis gelir. Otobüs hattı sen çalışmasan da işler.
               </div>
             </div>
           )}

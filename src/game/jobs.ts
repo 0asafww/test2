@@ -127,11 +127,16 @@ export class Jobs {
   level(id: JobId) { return levelOf(this.lv[id].xp); }
 
   info(): JobInfo[] {
-    return JOBS.map((j) => ({
-      ...j, level: this.level(j.id), xp: this.lv[j.id].xp,
-      pay: Math.round(jobPay(j.id === 'heist' ? 120 : 40, 300, this.level(j.id)) * (j.id === 'heist' ? 4 : 1)),
-      active: this.active === j.id,
-    }));
+    // Kayıt eksik/eski olsa da liste boş kalmaz: her meslek varsayılanla döner.
+    return JOBS.map((j) => {
+      const rec = this.lv[j.id] ?? { xp: 0, done: 0 };
+      const level = levelOf(rec.xp);
+      return {
+        ...j, level, xp: rec.xp,
+        pay: Math.round(jobPay(j.id === 'heist' ? 120 : 40, 300, level) * (j.id === 'heist' ? 4 : 1)),
+        active: this.active === j.id,
+      };
+    });
   }
 
   // ---------------------------------------------------------------- yapılar
