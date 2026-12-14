@@ -998,6 +998,18 @@ export class Jobs {
     const van = r.car;
     if (van && !g.cars.includes(van)) r.car = null;
     if (r.phase === 0) {
+      // Üstüne yürüdüğün koli eline geçer (E beklemek gerekmez).
+      if (!this.held) {
+        for (const pile of this.piles) {
+          if (pile.taken) continue;
+          if (Math.hypot(pl.x - pile.x, pl.z - pile.z) > 1.9) continue;
+          pile.taken = true; pile.mesh.visible = false;
+          this.holdBox(true);
+          this.dropSpot(this.piles.indexOf(pile) >= 0 ? `koli_${this.piles.indexOf(pile)}` : '');
+          g.toast('Koli belinde · kamyonetin arkasına götür');
+          break;
+        }
+      }
       // Koli yalnız kamyonetin arkasına, araç dururken yüklenir.
       if (this.held && r.car) {
         const rx = r.car.x - Math.sin(r.car.yaw) * 2.8, rz = r.car.z - Math.cos(r.car.yaw) * 2.8;
@@ -1010,13 +1022,15 @@ export class Jobs {
           if (r.done >= r.goal) {
             this.drops = [];
             for (let i = 0; i < 8; i++) this.drops.push(this.pickTarget(60, 700));
-            this.addSpot('kargo_birak', this.drops[0][0], this.drops[0][1], 'Koli bırak (kapıya)', '#c8a05a', '▼', 4.2);
+            this.addSpot('kargo_birak', this.drops[0][0], this.drops[0][1], 'Koli bırak (kapıya)', '#c8a05a', '▼', 6.0);
             this.nextDrop(true);
           } else this.setObj(`Kolileri yükle (${r.done}/${r.goal})`);
         }
       }
       return;
     }
+    // Teslimat: kapıya varınca koli kendiliğinden bırakılır.
+    if (t && Math.hypot(pl.x - t[0], pl.z - t[1]) < 6) this.cargoUse('kargo_birak');
     const t = r.target;
     if (t) this.setObj(Math.hypot(pl.x - t[0], pl.z - t[1]) < 12 ? 'Kapıya bırak (E)' : `Adrese git · kalan ${this.drops.length + 1}`);
     void dt;
@@ -1083,6 +1097,8 @@ export class Jobs {
       if (d < bd) { bd = d; best = t; }
     }
     r.target = best ? [best.x, best.z] : null;
+    // Üstüne yürüdüğün poşet kendiliğinden toplanır (E beklemek gerekmez).
+    if (best && bd < 2.1) this.garbageUse(`cop_${this.trash.indexOf(best)}`);
   }
 
   /** Çekici: yolda kalan araçları bağla, garaja çek. */
@@ -1160,6 +1176,8 @@ export class Jobs {
       if (d < bd) { bd = d; best = c; }
     }
     r.target = best ? [best.x, best.z] : [yard.x, yard.z];
+    // Çekiciyle bozuk aracın yanına yanaşınca kanca kendiliğinden takılır.
+    if (best && g.inCar === r.car && bd < 7) this.towUse(`cekilen_${this.broken.indexOf(best)}`);
   }
 
 
