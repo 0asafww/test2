@@ -132,10 +132,11 @@ describe('roadnet', () => {
     const nearestGap = (x: number, z: number) => {
       let best = Infinity;
       for (const o of net.edges) {
-        if (o.deck.some((d) => d !== DECK.None)) continue;
         const lane = o.width * 0.5;
         const walk = o.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(o.cls, o.street));
         for (let i = 0; i + 1 < o.xs.length; i++) {
+          // Köprü güvertesi havada durur: yalnız güvertesiz parçalar zemini kaplar.
+          if (o.deck[i] !== DECK.None) continue;
           const ax = o.xs[i], az = o.zs[i], dx = o.xs[i + 1] - ax, dz = o.zs[i + 1] - az;
           const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
           const gap = Math.hypot(ax + dx * t - x, az + dz * t - z) - (lane + walk);
