@@ -54,6 +54,8 @@ export interface Ped {
   stepT?: number;
   /** Konser/parti kalabalığı: yerinde dans eder. */
   dance?: boolean;
+  /** Uzanma hareketi: kalan süre (otobüs kapısına uzanma, tezgâh vb.). */
+  reachT?: number;
 }
 
 export interface Pickup {
@@ -88,6 +90,8 @@ export interface HudState {
   wasted: boolean; progress: string;
   shop: ShopState | null; boss: { name: string; hp: number } | null; swimming: boolean; arrest: number; busted: boolean;
   hasSave: boolean; packages: string; side: string;
+  /** Emlakçı ekranı açık mı; sahip olunan ev indeksi (-1 = yok). */
+  housing: boolean; ownedHouse: number;
   map: boolean; gps: { dist: number; eta: number; wp: boolean } | null;
   phone: { open: boolean; unread: number; incidents: { id: number; label: string; status: string; eta: number }[]; msgs: { from: string; text: string; t: string }[]; people: { name: string; label: string; dist: number; x: number; z: number }[]; places: { name: string; dist: number; x: number; z: number }[] };
   mini: { title: string; text: string; meter: number; lo: number; hi: number; score: number; shots: number } | null;

@@ -43,7 +43,7 @@ export function makeHud(): HudState {
     weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, fuel: 100, radio: STATIONS[0],
     clock: '09:00', objective: '', mission: '', job: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
     prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '',
-    shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: EMPTY_PHONE, map: false, gps: null, mini: null,
+    shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', housing: false, ownedHouse: -1, perf: '', phone: EMPTY_PHONE, map: false, gps: null, mini: null,
     touch: false,
     gfx: { preset: 'high', scale: 1, shadows: 2, bloom: true, tex: 512 },
   };
@@ -95,6 +95,7 @@ export function emitHud(g: Game, force = false) {
   h.prompt = prompt;
   h.shop = g.shop?.state ?? null; h.swimming = g.swimming; h.arrest = clamp(g.arrestT / 2.4, 0, 1); h.busted = g.bustedT > 0;
   h.hasSave = g.saveExists; h.packages = `${g.packagesFound.size}/${g.pkgPos.length}`; h.side = g.side?.name ?? '';
+  h.housing = g.housingOpen; h.ownedHouse = g.ownedHouse;
   h.perf = g.perfOn ? g.perfText : '';
   h.mini = g.interior ? g.interior.view() : null;
   h.map = g.mapOpen; h.gps = g.gpsSummary; h.opts = { ...g.opts }; h.vol = { ...g.audio.vol }; h.binds = { ...g.binds };

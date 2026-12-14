@@ -260,6 +260,40 @@ export function makeCar(type: CarType, color: number): CarModel {
   // plaka / ızgara
   const grille = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.05), blackMat);
   grille.position.set(0, hy - 0.05, fz - 0.02); body.add(grille);
+  // ---- OTOBÜS DETAYI: cam bölmeleri, kapı, hedef tabelası, aynalar, tekerlek davlumbazı.
+  // Prosedürel otobüste gövde tek parça koyu camdı; bölmeler ve kapı eklenince
+  // gerçek otobüs gibi okunuyor (kargo minibüsüyle karışmıyor).
+  if (type === 'bus') {
+    const L = spec.len;
+    const frame = new THREE.MeshStandardMaterial({ color: 0x1a1d22, roughness: 0.6, metalness: 0.3 });
+    for (const sx of [-1, 1]) {
+      for (let k = -3; k <= 3; k++) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.55, 0.12), frame);
+        post.position.set(sx * (w / 2 - 0.01), 1.95, k * 1.25); body.add(post);
+      }
+      // alt bant + cam altı gövde çizgisi
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, L - 0.5), frame);
+      band.position.set(sx * (w / 2 + 0.01), 1.06, 0); body.add(band);
+      // ön kapı (sağ taraf) ve arka kapı
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.9, 0.92), frame);
+      door.position.set(sx * (w / 2 + 0.02), 1.35, sx > 0 ? 2.9 : -3.1); body.add(door);
+      // ayna
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.05, 0.05), frame);
+      arm.position.set(sx * (w / 2 + 0.22), 2.35, L / 2 - 0.7); body.add(arm);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.34, 0.2), glassMat);
+      mirror.position.set(sx * (w / 2 + 0.42), 2.25, L / 2 - 0.7); body.add(mirror);
+    }
+    // hedef tabelası (ön cam üstü)
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.26, 0.05), new THREE.MeshBasicMaterial({ color: 0xffb830, toneMapped: false }));
+    sign.position.set(0, 2.64, L / 2 + 0.03); body.add(sign);
+    // tekerlek davlumbazı
+    for (const z of [L * 0.3, -L * 0.3]) for (const sx of [-1, 1]) {
+      const arch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 1.5), blackMat);
+      arch.position.set(sx * (w / 2 - 0.02), 0.62, z); body.add(arch);
+    }
+  }
+  // Gövde parçalarının yanlış kuşaklama yüzünden kaybolmasını engelle (yalnız birkaç mesh).
+  group.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).frustumCulled = false; });
 
   let bar: CarModel['bar'];
   if (type === 'sport') {

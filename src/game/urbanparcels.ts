@@ -2,7 +2,7 @@ import { SEA_LEVEL, Surface, type MapData } from './mapgen';
 import { RC, type REdge, type RoadNet } from './roadnet';
 import { districtAt, dist, planRandom, sidewalkWidth, type District, type DistrictKind, type PlanPoint } from './urbanlayout';
 
-export type LandUse = 'office' | 'retail' | 'apartment' | 'house' | 'hotel' | 'cafe' | 'beach' | 'warehouse' | 'school' | 'park' | 'square' | 'parking' | 'green' | 'court' | 'access';
+export type LandUse = 'office' | 'retail' | 'apartment' | 'house' | 'hotel' | 'cafe' | 'beach' | 'warehouse' | 'school' | 'park' | 'square' | 'parking' | 'green' | 'court' | 'access' | 'cargo' | 'tow';
 export type Color3 = [number, number, number];
 export interface Parcel {
   id: number; district: District; use: LandUse; edge: number; side: number;
@@ -52,6 +52,7 @@ export const urbanColors: Record<LandUse, Color3> = {
   hotel: [0.68, 0.80, 0.76], cafe: [0.74, 0.76, 0.53], beach: [0.63, 0.78, 0.75], warehouse: [0.48, 0.53, 0.54],
   school: [0.80, 0.64, 0.42], park: [0.29, 0.47, 0.23], square: [0.72, 0.62, 0.49], parking: [0.27, 0.29, 0.30],
   green: [0.31, 0.46, 0.24], court: [0.33, 0.44, 0.28], access: [0.64, 0.56, 0.45],
+  cargo: [0.40, 0.42, 0.40], tow: [0.44, 0.40, 0.33],
 };
 
 function profile(e: REdge) {
@@ -91,7 +92,7 @@ function corridorIndex(roads: RoadNet) {
   };
 }
 
-const civicUses = new Set<LandUse>(['park', 'square', 'school', 'parking', 'green', 'access']);
+const civicUses = new Set<LandUse>(['park', 'square', 'school', 'parking', 'green', 'access', 'cargo', 'tow']);
 export function planParcels(map: MapData, roads: RoadNet, reserved: readonly UrbanSite[], seed: number) {
   const districts = [...(roads.city?.districts ?? [])];
   const villageNames = ['Dağ Köyü', 'Yayla Mahallesi', 'Tepe Köyü'];
@@ -169,7 +170,14 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
     industry: [['parking', 42, 36], ['green', 32, 37]],
     coast: [['square', 28, 27], ['access', 19, 31]],
   };
-  for (const d of districts) for (const [use, w, depth] of priorities[d.kind] ?? []) {
+  // Kargo deposu ve çekici garajı için iki sanayi parseli ayrılır. Bu parsellere
+  // şehir binası kurulmaz; meslek sistemi yapıyı parselin içine yerleştirir.
+  const depotUses: [LandUse, number, number][] = [['cargo', 30, 26], ['tow', 24, 22]];
+  const depotDone = new Set<LandUse>();
+  for (const d of districts) {
+    const uses = [...(priorities[d.kind] ?? [])];
+    if (d.kind === 'industry') uses.unshift(...depotUses.filter(([u]) => !depotDone.has(u)));
+    for (const [use, w, depth] of uses) {
     const choices: { f: typeof frontages[number]; s: number; side: number; score: number }[] = [];
     for (const f of frontages) {
       if (d.kind === 'coast' && f.e.street !== 'promenade') continue;
@@ -188,7 +196,8 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
       }
     }
     choices.sort((a, b) => a.score - b.score);
-    for (const c of choices) if (attempt(c.f.e, c.f.at, c.side, c.s, w, depth, d, use, 9127 + parcels.length * 61)) break;
+    for (const c of choices) if (attempt(c.f.e, c.f.at, c.side, c.s, w, depth, d, use, 9127 + parcels.length * 61)) { if (use === 'cargo' || use === 'tow') depotDone.add(use); break; }
+    }
   }
   const choose = (d: District, e: REdge, r: number, seaSide: boolean): LandUse => {
     if (e.street === 'parkway' && r < 0.28) return 'green';
@@ -229,9 +238,9 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
 export function makeBuildings(parcels: readonly Parcel[], roads: RoadNet): Building[] {
   const out: Building[] = [];
   for (const p of parcels) {
-    if (p.use === 'park' || p.use === 'square' || p.use === 'parking' || p.use === 'green' || p.use === 'court' || p.use === 'access') continue;
+    if (p.use === 'park' || p.use === 'square' || p.use === 'parking' || p.use === 'green' || p.use === 'court' || p.use === 'access' || p.use === 'cargo' || p.use === 'tow') continue;
     const rnd = planRandom(p.seed), r = rnd(), q = rnd();
-    const heights: Record<LandUse, number> = { office: 32 + (r * r) * 52, retail: 7 + r * 12, apartment: 13 + r * 17, house: 4.5 + r * 4.5, hotel: 16 + r * 16, cafe: 4 + r * 3, beach: 3.3 + r * 2, warehouse: 7 + r * 6, school: 6.5 + r * 3, park: 0, square: 0, parking: 0, green: 0, court: 0, access: 0 };
+    const heights: Record<LandUse, number> = { office: 32 + (r * r) * 52, retail: 7 + r * 12, apartment: 13 + r * 17, house: 4.5 + r * 4.5, hotel: 16 + r * 16, cafe: 4 + r * 3, beach: 3.3 + r * 2, warehouse: 7 + r * 6, school: 6.5 + r * 3, park: 0, square: 0, parking: 0, green: 0, court: 0, access: 0, cargo: 0, tow: 0 };
     const height = heights[p.use];
     const set = p.use === 'office' || p.use === 'retail' ? 1.45 : p.use === 'house' ? 4.3 : p.use === 'warehouse' ? 6.8 : p.use === 'cafe' || p.use === 'beach' ? 4.5 : 2.8;
     const roof = p.use === 'office' && r > 0.32 ? 'stepped' : p.use === 'warehouse' ? 'shed' : p.use === 'house' || (p.use === 'beach' && r > 0.35) || (p.use === 'apartment' && r < 0.22) ? 'gable' : 'flat';

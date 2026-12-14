@@ -118,7 +118,7 @@ export function drawParcel(p: Parcel, roads: RoadNet, batch: UrbanBatch, near: b
   };
   const local = (x: number, z: number) => offset(p.face, p.tangent, p.inward, x, z);
   const strip = (x: number, z: number, w: number, l: number, color: Color3, lift?: number) => quad([local(x - w / 2, z), local(x + w / 2, z), local(x + w / 2, z + l), local(x - w / 2, z + l)], color, lift);
-  const civic = ['park', 'square', 'parking', 'green', 'court', 'access', 'school', 'beach', 'cafe', 'warehouse', 'hotel'].includes(use);
+  const civic = ['park', 'square', 'parking', 'green', 'court', 'access', 'school', 'beach', 'cafe', 'warehouse', 'hotel', 'cargo', 'tow'].includes(use);
   if (!civic && !(near && use === 'house')) return;
   const c: Color3 = use === 'school' || use === 'house' ? [0.36, 0.51, 0.27] : use === 'warehouse' ? [0.38, 0.39, 0.38] : use === 'hotel' || use === 'cafe' ? urbanColors.square : urbanColors[use];
   const [a, b, r, l] = p.polygon;

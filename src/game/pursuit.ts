@@ -57,6 +57,8 @@ export class Pursuit {
   private block: THREE.Group | null = null;
   private blockCool = 9;
   private blockCars: ReturnType<Game['spawnCar']>[] = [];
+  /** Barikat parçaları: araç çarpınca yerinden savrulur (sabit duvar değil). */
+  private pieces: { m: THREE.Object3D; vx: number; vy: number; vz: number; wx: number; wz: number }[] = [];
 
   private warmed = false;
   constructor(private g: Game) {}
@@ -206,11 +208,13 @@ export class Pursuit {
     for (const off of [-3.2, 0, 3.2]) {
       const bx = x + tx * off, bz = z + tz * off;
       const bar = new THREE.Mesh(barrier, stripe); bar.position.set(bx, groundHeight(bx, bz) + 0.85, bz); bar.rotation.y = theta; grp.add(bar);
+      this.pieces.push({ m: bar, vx: 0, vy: 0, vz: 0, wx: 0, wz: 0 });
       for (const s of [-2, 2]) {
         const lx = bx + ax * s, lz = bz + az * s;
         const leg = new THREE.Mesh(legG, legs); leg.position.set(lx, groundHeight(lx, lz) + 0.55, lz); grp.add(leg);
       }
       const cone = new THREE.Mesh(coneG, coneM); cone.position.set(bx + tx * 1.3, groundHeight(bx, bz) + 0.31, bz + tz * 1.3); grp.add(cone);
+      this.pieces.push({ m: cone, vx: 0, vy: 0, vz: 0, wx: 0, wz: 0 });
     }
     grp.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
     g.scene.add(grp); this.block = grp;
@@ -228,8 +232,49 @@ export class Pursuit {
     this.blockCool = 25;
   }
 
+  /** Barikat parçalarının fiziği: çarpınca savrulur, yuvarlanır, yere düşer. */
+  private updateBarricade(dt: number) {
+    const g = this.g, plCar = g.inCar;
+    if (!this.pieces.length) return;
+    for (const p of this.pieces) {
+      const m = p.m;
+      if (!m.parent) continue;
+      for (const c of g.cars) {
+        if (c.dead || c.type === 'boat') continue;
+        const dx = m.position.x - c.x, dz = m.position.z - c.z;
+        const reach = c.halfLen + 1.0;
+        if (dx * dx + dz * dz > reach * reach) continue;
+        const sp = Math.hypot(c.vx, c.vz);
+        if (sp < 1.5) continue;
+        const dd = Math.hypot(dx, dz) || 1, nx = dx / dd, nz = dz / dd;
+        p.vx += nx * sp * 0.85; p.vz += nz * sp * 0.85;
+        p.vy = Math.max(p.vy, Math.min(7, sp * 0.26));
+        p.wx += (Math.random() - 0.5) * sp * 2.2;
+        p.wz += (Math.random() - 0.5) * sp * 2.2;
+        c.vx *= 0.93; c.vz *= 0.93;   // bariyer aracı yavaşlatır, durdurmaz
+        if (c.driver === 'ai' || c.driver === 'cop') c.brake = Math.max(c.brake, 0.4);
+        if (c === plCar) {
+          g.carImpact(c, Math.min(7, sp * 0.22), m.position.x, m.position.z);
+          g.shake = Math.max(g.shake, 0.1);
+          g.fx.spark(m.position.x, m.position.y, m.position.z, 4);
+        }
+      }
+      if (Math.abs(p.vx) + Math.abs(p.vz) + Math.abs(p.vy) < 0.05) continue;
+      p.vy -= 20 * dt;
+      m.position.x += p.vx * dt; m.position.y += p.vy * dt; m.position.z += p.vz * dt;
+      m.rotation.x += p.wx * dt; m.rotation.z += p.wz * dt;
+      const gy = groundHeight(m.position.x, m.position.z) + 0.7;
+      if (m.position.y < gy) {
+        m.position.y = gy; p.vy *= -0.22; p.vx *= 0.7; p.vz *= 0.7; p.wx *= 0.45; p.wz *= 0.45;
+        if (Math.abs(p.vy) < 0.7) p.vy = 0;
+        if (Math.abs(p.vx) + Math.abs(p.vz) < 0.4) { p.vx = 0; p.vz = 0; p.wx = 0; p.wz = 0; }
+      }
+    }
+  }
+
   private clearBlock() {
     const g = this.g;
+    this.pieces.length = 0;
     if (this.block) { g.scene.remove(this.block); this.block.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); } }); this.block = null; }
     for (const c of this.blockCars) g.removeCar(c);
     this.blockCars.length = 0;
@@ -286,12 +331,15 @@ export class Pursuit {
       }
       const cx = this.lastKnown.x, cz = this.lastKnown.z;
       // --- yörünge: motorda daha geniş, yayada daha sıkı; kaybedince genişleyerek ara
-      const radius = (g.inCar ? 33 : 25) + (visible ? 0 : 10 + Math.sin(g.time * 0.4) * 6);
-      const angSpeed = 0.26 + wanted * 0.02 + (visible ? 0 : 0.08);
+      const plSpeed = Math.hypot(pl.vx, pl.vz);
+      const aggressive = g.inCar && plSpeed > 10;   // hızlı kaçışta helikopter daha yakın ve hızlı döner
+      const radius = (g.inCar ? 33 : 25) - (aggressive ? 6 : 0) + (visible ? 0 : 10 + Math.sin(g.time * 0.4) * 6);
+      const angSpeed = 0.26 + wanted * 0.02 + (visible ? 0 : 0.08) + (aggressive ? 0.12 : 0);
       this.orbit += dt * angSpeed;
       const tx = cx + Math.cos(this.orbit) * radius;
       const tz = cz + Math.sin(this.orbit) * radius;
-      const ty = groundHeight(cx, cz) + (g.inCar ? 30 : 26) + wanted * 1.2 + Math.sin(g.time * 0.5) * 1.2;
+      // Yavaşlayınca alçalır (üstünde asılı kalır); hızda yükselir.
+      const ty = groundHeight(cx, cz) + (g.inCar ? 30 : 26) + wanted * 1.2 - (plSpeed < 2.5 ? 7 : 0) + Math.sin(g.time * 0.5) * 1.2;
       // --- gerçek atalet: istenen hıza yumuşak yaklaş, hızı sınırla (bank/pitch buradan gelir)
       const dx = tx - h.position.x, dy = ty - h.position.y, dz = tz - h.position.z;
       const maxV = 30, desired = _desired.set(dx, dy, dz).multiplyScalar(0.55);
@@ -323,7 +371,7 @@ export class Pursuit {
       if (this.navs[1]) this.navs[1].color.copy(g.world.night > 0.1 ? NAV_GREEN : NAV_GREEN_DIM);
       if (this.navs[2]) this.navs[2].color.setScalar(strobeOn ? 1 : 0.04);
       // --- arama ışığı: oyuncuyu (kayıpsa son bilinen noktayı) yumuşak takip eder
-      const lead = visible ? 0.35 : 0;
+      const lead = visible ? 0.55 : 0;
       const sweep = visible ? 0 : Math.sin(g.time * 0.9) * 12;
       const ax = this.lastKnown.x + pl.vx * lead + sweep;
       const az = this.lastKnown.z + pl.vz * lead + Math.cos(g.time * 1.1) * (visible ? 1.2 : 8);
@@ -365,6 +413,7 @@ export class Pursuit {
       if (h.position.y > pl.y + 95) h.visible = false;
     }
     // ---- barikat (2+ yıldızda bir kez, sonra bekleme)
+    this.updateBarricade(dt);
     this.blockCool = Math.max(0, this.blockCool - dt);
     if (wanted >= 2 && !this.block && this.blockCool <= 0) this.makeRoadblock();
     if (wanted === 0 && this.block) this.clearBlock();

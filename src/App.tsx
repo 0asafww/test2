@@ -6,6 +6,7 @@ import { Hud, Menu, Pause, Shop, Tutorial } from './Hud';
 import { FullscreenButton } from './FullscreenButton';
 import { Phone } from './Phone';
 import { MapView } from './MapView';
+import { Housing } from './Housing';
 import { Icon } from './ui/icons';
 import { safe } from './ui/kit';
 import { VERSION } from './ui/format';
@@ -98,6 +99,7 @@ export default function App() {
       {hud && mode === 'playing' && tut && <Tutorial touch={hud.touch} onDone={doneTut} />}
       {hud && mode === 'playing' && <Phone h={hud} game={gameRef.current} />}
       {hud && mode === 'playing' && <MapView h={hud} game={gameRef.current} />}
+      {hud && mode === 'playing' && hud.housing && <Housing h={hud} game={gameRef.current} />}
       {glLost && (
         <div className="pointer-events-none absolute left-1/2 z-[70] -translate-x-1/2 rounded-xl border border-amber-300/50 bg-black/80 px-4 py-2 text-center text-[13px] text-amber-200 backdrop-blur-sm"
           style={{ bottom: `calc(${safe('bottom', 16)} + 8px)` }} role="status" aria-live="polite">

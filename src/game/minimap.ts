@@ -291,7 +291,19 @@ export function drawMinimap(gm: Game) {
   g.restore();
   // GPS rotası (Google tarzı: beyaz çerçeveli mavi çizgi)
   if (gm.gpsRoute && gm.gpsRoute.length > 1) { g.save(); g.beginPath(); g.rect(0, 0, W, H); g.clip(); drawRoute(gm, g, gm.gpsRoute, (x, z) => toMini(gm, x, z, cx, cy, zoom, th), 3.5); g.restore(); }
-  if (gm.waypoint) { const [x, y] = toMini(gm, gm.waypoint[0], gm.waypoint[1], cx, cy, zoom, th); if (!out(x, y, 6)) pin(gm, g, x, y, '#ea4335', 6); }
+  if (gm.waypoint) {
+    const [x, y] = toMini(gm, gm.waypoint[0], gm.waypoint[1], cx, cy, zoom, th);
+    if (!out(x, y, 6)) pin(gm, g, x, y, '#ea4335', 6);
+    // hedef oku: waypoint ekran dışındaysa kenarda yön gösterir
+    const dx = x - cx, dy = y - cy;
+    if (out(x, y, 12) && (dx || dy)) {
+      const sc = Math.min((cx - 14) / Math.abs(dx || 1e-6), (cy - 14) / Math.abs(dy || 1e-6));
+      g.save(); g.translate(cx + dx * sc, cy + dy * sc); g.rotate(Math.atan2(dy, dx) + Math.PI / 2);
+      g.fillStyle = '#ffd23f'; g.strokeStyle = '#000'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(0, -10); g.lineTo(7, 7); g.lineTo(0, 3.5); g.lineTo(-7, 7); g.closePath(); g.fill(); g.stroke();
+      g.restore();
+    }
+  }
   // görev işaretleri
   for (const [mx, mz] of gm.markers) {
     let [x, y] = toMini(gm, mx, mz, cx, cy, zoom, th);

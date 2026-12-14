@@ -9,6 +9,8 @@ export interface SaveData {
   bankBalance: number; bankHour: number;
   /** Berberde seçilen saç rengi ve spor salonu formu (0-5). */
   hairColor: number; fitness: number;
+  /** Satın alınan ev indeksi (-1 = ev yok). */
+  house: number;
 }
 const num = (x: unknown, d: number) => (typeof x === 'number' && isFinite(x) ? x : d);
 const arr = (x: unknown, len: number, f: (v: unknown) => unknown, d: unknown) =>
@@ -37,6 +39,7 @@ export function migrate(raw: unknown, nOutfits: number): SaveData | null {
     bankHour: num(d.bankHour, 0),
     hairColor: Math.floor(num(d.hairColor, 0x1a1209)),
     fitness: Math.max(0, Math.min(5, Math.floor(num(d.fitness, 0)))),
+    house: Math.max(-1, Math.min(11, Math.floor(num(d.house, -1)))),
   };
 }
 

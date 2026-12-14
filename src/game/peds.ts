@@ -510,6 +510,14 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     m.armL.rotation.x = 0.1; m.armR.rotation.x = -0.15; m.armR.rotation.z = -0.15; m.legL.rotation.x = 0; m.legR.rotation.x = 0;
   } else if (p.state === 'chat') {
     m.armL.rotation.x = -0.9 + Math.sin(p.phase * 3) * 0.3; m.armR.rotation.x = -0.6; m.legL.rotation.x = 0; m.legR.rotation.x = 0;
+  } else if ((p.reachT ?? 0) > 0) {
+    // Uzanma: otobüs kapısına/tezgâha doğru tek kol öne uzanır, omuz hafif döner.
+    p.reachT = Math.max(0, (p.reachT ?? 0) - dt);
+    const rr = Math.sin(p.phase * 3.4) * 0.05;
+    m.armR.rotation.x = -1.5 + rr; m.armR.rotation.z = 0.12;
+    m.armL.rotation.x = -0.35 + rr * 0.5; m.armL.rotation.z = -0.08;
+    m.legL.rotation.x = 0; m.legR.rotation.x = 0;
+    rigX = 0.05; rigZ = -0.04;
   } else if (aiming) {
     m.armR.rotation.x = -Math.PI / 2 - p.aimPitch; m.armL.rotation.x = -Math.PI / 2.4; m.armL.rotation.z = 0.25;
     m.guns.forEach((gn, i) => (gn.visible = i === p.weapon));
@@ -528,7 +536,7 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     else if (sp > 3.6) an.play('run', clamp(sp / 4.6, 0.7, 1.6));
     else if (sp > 0.25) an.play('walk', clamp(sp / 1.6, 0.5, 1.9));
     else an.play('idle', 1);
-    an.pose = p.script?.arrived && p.script.pose && p.script.pose !== 'none' ? p.script.pose : aiming ? 'aim' : p.state === 'surrender' ? 'up' : p.state === 'phone' ? 'phone' : p.state === 'cower' ? 'cower' : 'none';
+    an.pose = p.script?.arrived && p.script.pose && p.script.pose !== 'none' ? p.script.pose : (p.reachT ?? 0) > 0 ? 'aim' : aiming ? 'aim' : p.state === 'surrender' ? 'up' : p.state === 'phone' ? 'phone' : p.state === 'cower' ? 'cower' : 'none';
     an.pitch = p.aimPitch;
     // animasyon LOD: 3 kademe — <60 m her kare, 60-90 m 2 karede bir, >90 m 4 karede bir
     // (iskelet güncellemesi CPU'yu yer; uzak NPC'nin pozu kaba güncellenir, görünüm aynı)

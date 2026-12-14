@@ -588,7 +588,11 @@ function makeQCar(type: CarType, color: number): CarModel | null {
   // diğerleri GLB'nin paylaşılan orijinal materyali.
   for (const p of plan) {
     const mesh = new THREE.Mesh(p.geo, p.name === 'Paint' ? paintFor(p.mat) : p.name === 'LampHead' ? head : p.name === 'LampTail' ? tail : p.mat);
-    mesh.castShadow = true; mesh.receiveShadow = true; root.add(mesh);
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    // Birleştirilmiş gövdenin sınır küresi yanlış olabiliyor: araç gövdesi
+    // kesiliyor, yalnız tekerlekler görünüyordu. Gövde parçaları kuşaklanmaz.
+    mesh.frustumCulled = false;
+    root.add(mesh);
   }
   if (!bodyMat) bodyMat = new THREE.MeshPhysicalMaterial({ color });
   polishPaint(bodyMat);
