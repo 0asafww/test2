@@ -23,6 +23,7 @@ import { Particles, Tracers, softTexture } from './fx';
 import { stepCar, carVsCar, rayCar, circlesOf } from './vehicles';
 import { stepPed, pedPlace, civReact, hearGun } from './peds';
 import { buildActivity } from './activities';
+import { Jobs, JOBS, type JobId, type JobInfo } from './jobs';
 import { IncidentManager } from './incidents';
 import { CityEvents } from './events';
 import { Interior } from './interior';
@@ -229,6 +230,8 @@ export class Game {
   incidents!: IncidentManager;
   cityEvents!: CityEvents;
   interior!: Interior;
+  /** Meslekler: taksicilik, pizza, otobüs, soygun (telefondan başlar). */
+  jobs!: Jobs;
   phoneOpen = false;
   romance: Romance | null = null;
   phoneMsgs: { from: string; text: string; t: string }[] = [{ from: 'Lale', text: 'Hoş geldin. Hazır olunca ara.', t: '18:00' }];
@@ -416,6 +419,7 @@ export class Game {
     this.missions = buildMissions(this);
     this.loadGfx();
     this.initWorldEntities();
+    this.jobs = new Jobs(this);
     this.bindInput();
     if (this.isTouch) this.touch = new TouchControls(this);
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.ctxLost = true; try { this.saveGame(true); } catch { /* */ } this.toast('Grafik bağlamı kayboldu, toparlanıyor...'); });
@@ -975,6 +979,7 @@ export class Game {
     this.ambience.update(dt);
     this.cafe.update(dt); this.venues.update(dt); this.updateDisc(dt);
     this.interior.update(dt);
+    this.jobs.update(dt);
     // İÇ MEKÂN BAYRAĞI ONARIMI: inside bayrağı takılı kaldıysa (kapıdan çıkıp bayrak
     // kalmış) oyuncu odada sanılıyor — tavan kısması, iç mekan sisi, kamera bozuk. Oda
     // sınırlarının 3 m dışına çıkıldıysa bayrak zorla kapatılır.
@@ -1668,6 +1673,17 @@ export class Game {
     this.audio.missionFail(); this.setBanner('BAŞARISIZ', reason, 'fail', 3.5); this.sideCleanup();
   }
   endSide(reason = 'İptal edildi') { if (this.side) this.failSide(reason); }
+
+  // ---------------------------------------------------------------- meslekler
+  /** Telefon "Meslekler": seviye, kazanç ve aktif mesai. */
+  jobList(): JobInfo[] { return this.jobs ? this.jobs.info() : JOBS.map((j) => ({ ...j, level: 1, xp: 0, pay: 0, active: false })); }
+  /** Mesaiye başla: ana görev/yan etkinlik sürerken reddeder. */
+  startJob(id: JobId) {
+    if (this.mActive || this.side) { this.toast('Önce süren görevi/etkinliği bitir'); return false; }
+    return this.jobs?.start(id) ?? false;
+  }
+  stopJob() { this.jobs?.stop('Mesai bırakıldı'); }
+  get jobActive(): JobId | null { return this.jobs?.active ?? null; }
 
   // ---------------------------------------------------------------- yardımcılar (AI)
   bark(p: Ped, text: string) {

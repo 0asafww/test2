@@ -36,6 +36,8 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
   const replyT = useRef(0);
   const c = useConfirm();
   const unread = h.phone.unread;
+  const jobs = game?.jobList() ?? [];
+  const activeJob = game?.jobActive ?? null;
   useEffect(() => () => { if (replyT.current) clearTimeout(replyT.current); }, []);
   if (!h.phone.open) return null;
   const dial = (n: string) => {
@@ -213,8 +215,28 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
                 <span className="mt-0.5 block text-[12px] opacity-75">{h.objective || 'Serbest dolaşım'}</span>
                 {h.progress && <span className="mt-0.5 block text-[11px] opacity-60">{h.progress}</span>}
               </Row>
-              <div className="px-1 pt-2 text-[11px] leading-snug opacity-70">
-                Hedef haritada sarı işaretle görünür. Görev yoksa şehirdeki aktivitelerden (kurye, yarış, mahalle temizliği) birine katıl.
+              <SectionTitle icon="car">MESLEKLER</SectionTitle>
+              {jobs.map((j) => (
+                <div key={j.id} className="rounded-2xl bg-white/12 p-2.5">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[14px] font-semibold">{j.name}</span>
+                    <span className="text-[11px] opacity-70">Sv. {j.level} · {j.xp} TP</span>
+                  </div>
+                  <div className="text-[11px] leading-snug opacity-70">{j.blurb}</div>
+                  {j.active ? (
+                    <button className={sbtn + ' mt-1.5 w-full bg-red-600/80'} onClick={() => game?.stopJob()}>
+                      <Icon name="close" size={15} /> Mesaiyi bitir
+                    </button>
+                  ) : (
+                    <button className={sbtn + ' mt-1.5 w-full bg-amber-400 text-black'} disabled={!!activeJob}
+                      onClick={() => { game?.startJob(j.id); }}>
+                      <Icon name="flag" size={15} /> Mesaiye başla · ~${j.pay.toLocaleString('tr-TR')}
+                    </button>
+                  )}
+                </div>
+              ))}
+              <div className="px-1 pt-1 text-[11px] leading-snug opacity-60">
+                Hedef haritada sarı işaretle görünür. Otobüs hattı sen çalışmasan da işler: durakta yolcu bekler, NPC otobüsü durup indirir bindirir.
               </div>
             </div>
           )}

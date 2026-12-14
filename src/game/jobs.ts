@@ -1,0 +1,626 @@
+// Meslek sistemi: taksicilik, pizza dağıtımı, otobüs şoförlüğü ve soygun.
+//
+// Kural: her meslek telefonda "Mesaiye başla" ile başlar, haritada işaretlenen
+// mantıklı bir hedefe yönlendirir, iş bitince para + tecrübe verir. Meslek
+// seviyesi kalıcıdır (localStorage) ve kazancı büyütür. Otobüs sistemi oyuncu
+// o mesleği yapmasa da çalışır: durakta bekleyen NPC'ler ve hat boyunca giden
+// NPC otobüsü her zaman güncellenir.
+import * as THREE from 'three';
+import type { Game } from './Game';
+import { WM, cityRoadside } from './worldmap';
+import { groundHeight, rand, clamp } from './physics';
+import type { Car, Ped } from './types';
+
+export type JobId = 'taxi' | 'pizza' | 'bus' | 'heist';
+
+export interface JobMeta { id: JobId; name: string; blurb: string }
+export const JOBS: JobMeta[] = [
+  { id: 'taxi', name: 'Taksicilik', blurb: 'Müşteriyi al, adrese götür. Mesafe ve bekleme ücreti belirler.' },
+  { id: 'pizza', name: 'Pizza Dağıtımı', blurb: 'Şubeden sıcak pizzayı al, adrese yetiştir. Soğursa ücret düşer.' },
+  { id: 'bus', name: 'Otobüs Şoförü', blurb: 'Duraklara uğra, yolcu indir bindir. Yolcu başına ücret.' },
+  { id: 'heist', name: 'Soygun', blurb: 'Depoya gir, eşyaları kamyonete taşı, polise yakalanma.' },
+];
+
+export interface JobInfo extends JobMeta { level: number; xp: number; pay: number; active: boolean }
+
+const STORE = 'neoncoast_jobs_v1';
+/** Taşınabilir eşya sayısı (elle) ve kamyonet kapasitesi. */
+export const CARRY_MAX = 3;
+export const VAN_CAP = 8;
+/** Durakta bekleyebilecek en fazla yolcu; bazen durak tamamen boş olur. */
+export const STOP_MAX = 5;
+export const BUS_CAP = 12;
+
+// ---------------------------------------------------------------- saf hesap (test edilir)
+export function levelOf(xp: number) {
+  return Math.min(12, 1 + Math.floor(Math.sqrt(Math.max(0, xp) / 30)));
+}
+export function levelMult(level: number) {
+  return 1 + (Math.max(1, level) - 1) * 0.16;
+}
+/** Meslek ücreti: taban + mesafe, seviye çarpanı ve kalite (sıcak pizza, hızlı teslim). */
+export function jobPay(base: number, dist: number, level: number, quality = 1) {
+  return Math.max(1, Math.round((base + Math.max(0, dist) * 1.35) * levelMult(level) * clamp(quality, 0.3, 1.3)));
+}
+/** Durakta bekleyen yolcu sayısı: 0 ile max arasında, bazen hiç kimse yok. */
+export function stopQueue(rnd: () => number, max = STOP_MAX) {
+  if (rnd() < 0.22) return 0;
+  return 1 + Math.floor(rnd() * max);
+}
+/** Otobüs durağında iniş/biniş: inen yer açar, kapasite dolmadan binen alınır. */
+export function busExchange(onboard: number, waiting: number, cap: number, rnd: () => number) {
+  const alight = Math.min(Math.max(0, onboard), Math.floor(rnd() * (Math.max(0, onboard) + 1)));
+  const room = Math.max(0, cap - (Math.max(0, onboard) - alight));
+  const board = Math.min(Math.max(0, waiting), room);
+  return { alight, board, onboard: onboard - alight + board };
+}
+
+interface Site { x: number; z: number; yaw: number }
+interface Loot { mesh: THREE.Object3D; x: number; z: number; price: number; taken: boolean }
+interface Depot extends Site { loot: Loot[]; group: THREE.Group }
+
+const ang = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(to.x - from.x, to.z - from.z);
+
+export class Jobs {
+  /** Meslek seviyeleri: tecrübe ve tamamlanan iş sayısı. */
+  readonly lv: Record<JobId, { xp: number; done: number }> = {
+    taxi: { xp: 0, done: 0 }, pizza: { xp: 0, done: 0 }, bus: { xp: 0, done: 0 }, heist: { xp: 0, done: 0 },
+  };
+  active: JobId | null = null;
+
+  private run: {
+    id: JobId; phase: number;
+    car: Car | null; ped: Ped | null;
+    target: [number, number] | null; timer: number; heat: number;
+    carried: Loot[]; van: Loot[]; depot: Depot | null; stop: number; onboard: number;
+    watch: Ped[];
+  } | null = null;
+
+  /** Otobüs durakları (şehir içinde, yola bakar) ve bekleyen yolcular. */
+  private stops: (Site & { waiting: number; peds: Ped[]; t: number })[] = [];
+  private buses: Car[] = [];
+  private pizzerias: Site[] = [];
+  private depots: Depot[] = [];
+  private group = new THREE.Group();
+  private mats: THREE.Material[] = [];
+  /** Durak/yolcu güncellemesi her karede değil, 0.4 sn'de bir yapılır. */
+  private tick = 0;
+
+  constructor(private g: Game) {
+    this.load();
+    g.scene.add(this.group);
+    this.buildStops();
+    this.buildPizzerias();
+    this.buildDepots();
+  }
+
+  // ---------------------------------------------------------------- kalıcı seviye
+  private load() {
+    try {
+      const raw = localStorage.getItem(STORE);
+      if (!raw) return;
+      const d = JSON.parse(raw) as Record<string, { xp?: number; done?: number }>;
+      for (const id of Object.keys(this.lv) as JobId[]) {
+        const v = d[id];
+        if (!v) continue;
+        this.lv[id].xp = Math.max(0, Math.floor(Number(v.xp) || 0));
+        this.lv[id].done = Math.max(0, Math.floor(Number(v.done) || 0));
+      }
+    } catch { /* depolama kapalı: seviye bu oturumda kalır */ }
+  }
+  private save() {
+    try { localStorage.setItem(STORE, JSON.stringify(this.lv)); } catch { /* */ }
+  }
+  level(id: JobId) { return levelOf(this.lv[id].xp); }
+
+  info(): JobInfo[] {
+    return JOBS.map((j) => ({
+      ...j, level: this.level(j.id), xp: this.lv[j.id].xp,
+      pay: Math.round(jobPay(j.id === 'heist' ? 120 : 40, 300, this.level(j.id)) * (j.id === 'heist' ? 4 : 1)),
+      active: this.active === j.id,
+    }));
+  }
+
+  // ---------------------------------------------------------------- yapılar
+  private mat(color: number, rough = 0.85) {
+    const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.05 });
+    this.mats.push(m);
+    return m;
+  }
+  private box(w: number, h: number, d: number, x: number, y: number, z: number, ry: number, color: number) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), this.mat(color));
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    m.castShadow = true; m.receiveShadow = true; m.matrixAutoUpdate = false;
+    m.updateMatrix();
+    this.group.add(m);
+    return m;
+  }
+
+  /** Duraklar: ana yollar üzerinde, kaldırım dışında; yolcular burada bekler. */
+  private buildStops() {
+    const nodes = WM.roads.nodes;
+    const city = WM.roads.hubs[0];
+    const cand = nodes
+      .filter((n) => n.edges.length >= 2 && Math.hypot(n.x - city.x, n.z - city.z) < city.radius * 0.95)
+      .map((n) => ({ n, d: Math.hypot(n.x - city.x, n.z - city.z) }))
+      .sort((a, b) => a.d - b.d);
+    for (const { n } of cand) {
+      if (this.stops.length >= 8) break;
+      if (this.stops.some((s) => Math.hypot(s.x - n.x, s.z - n.z) < 160)) continue;
+      const e = WM.roads.edges[n.edges[0]];
+      const dx = e.xs[e.xs.length - 1] - e.xs[0], dz = e.zs[e.zs.length - 1] - e.zs[0];
+      const l = Math.hypot(dx, dz) || 1;
+      const side = this.stops.length % 2 ? 1 : -1;
+      const off = e.width * 0.5 + 2.6;
+      const [x, z] = this.g.snapFree(n.x - (dz / l) * off * side, n.z + (dx / l) * off * side, 1.6);
+      const y = groundHeight(x, z);
+      if (y < 0.4) continue;
+      // Durak: direk + tabela + bank (yolcular burada bekler).
+      const yaw = Math.atan2(dx, dz);
+      this.box(0.16, 3.2, 0.16, x, y + 1.6, z, 0, 0x9aa4ae);
+      this.box(2.2, 0.9, 0.1, x, y + 3.0, z, yaw, 0x1f4f8a);
+      this.box(0.5, 0.5, 0.9, x + 0.9, y + 0.52, z, yaw, 0x2b3a4a);
+      this.g.col.addBox({ minX: x - 0.2, maxX: x + 0.2, minZ: z - 0.2, maxZ: z + 0.2, h: y + 3.4 });
+      this.stops.push({ x, z, yaw, waiting: stopQueue(Math.random), peds: [], t: 0 });
+    }
+  }
+
+  /** Pizza şubeleri: haritanın rastgele, mantıklı (düz, yola bakan) noktalarında. */
+  private buildPizzerias() {
+    for (let k = 0; k < 2; k++) {
+      const [x, z] = this.g.snapFree(...cityRoadside(5 + k * 11, 24, k ? 1 : -1), 2.2);
+      const y = groundHeight(x, z);
+      if (y < 0.4) continue;
+      const yaw = Math.atan2(-x, -z);
+      // Pizzeria: gövde + kırmızı-yeşil tente + cam cephe + fırın bacası + masa.
+      this.box(9, 4.2, 7, x, y + 2.1, z, yaw, 0xe8ddc8);
+      this.box(9.4, 0.35, 7.4, x, y + 4.2, z, yaw, 0x8a2a20);
+      this.box(7.6, 1.3, 0.16, x + Math.sin(yaw) * 3.6, y + 3.1, z + Math.cos(yaw) * 3.6, yaw, 0x2f7a48);
+      this.box(1.0, 2.4, 1.0, x - Math.sin(yaw) * 2.6, y + 5.3, z - Math.cos(yaw) * 2.6, yaw, 0xb04a30);
+      this.box(1.4, 0.32, 1.4, x - Math.sin(yaw) * 2.6, y + 6.5, z - Math.cos(yaw) * 2.6, yaw, 0x5a2020);
+      this.box(2.6, 0.75, 0.9, x + Math.sin(yaw) * 2.2, y + 0.42, z + Math.cos(yaw) * 2.2, yaw, 0x8a5a34);
+      this.g.col.addBox({ minX: x - 4.6, maxX: x + 4.6, minZ: z - 3.6, maxZ: z + 3.6, h: y + 4.4 });
+      this.pizzerias.push({ x, z, yaw });
+    }
+  }
+
+  /** Soygun depoları: haritanın 6 ayrı yerinde, içine girilebilen açık cepheli yapı. */
+  private buildDepots() {
+    for (let k = 0; k < 6; k++) {
+      const [x, z] = this.g.snapFree(...cityRoadside(2 + k * 5, 26, k % 2 ? 1 : -1), 3);
+      const y = groundHeight(x, z);
+      if (y < 0.4) continue;
+      const yaw = Math.atan2(-x, -z);
+      const W = 11, D = 9, H = 3.6;
+      const ca = Math.cos(yaw), sa = Math.sin(yaw);
+      // Köşe yardımcısı: yerel (lx,lz) → dünya (kepenk yönüne göre döner).
+      const P = (lx: number, lz: number) => [x + lx * ca + lz * sa, z - lx * sa + lz * ca] as [number, number];
+      this.box(W, 0.12, D, x, y + 0.06, z, yaw, 0x55585c);
+      // Arka duvar + iki yan duvar (ön açık: içeri yürüyerek girilir), çatı kirişleri.
+      const walls: [number, number, number, number][] = [[W, 0.5, 0, -(D / 2)], [0.5, D, -(W / 2), 0], [0.5, D, W / 2, 0]];
+      for (const [w, d, lx, lz] of walls) {
+        const [wx, wz] = P(lx, lz);
+        this.box(w, d === 0.5 ? H : H, d === 0.5 ? 0.5 : D, wx, y + H / 2, wz, yaw, 0x8a8f96);
+        const hx = w / 2, hz = d === 0.5 ? 0.25 : d / 2;
+        this.g.col.addBox({ minX: wx - Math.max(hx, 0.4), maxX: wx + Math.max(hx, 0.4), minZ: wz - Math.max(hz, 0.4), maxZ: wz + Math.max(hz, 0.4), h: y + H });
+      }
+      for (let i = 0; i < 5; i++) {
+        const lx = -W / 2 + 1.6 + i * 2.1;
+        const [bx, bz] = P(lx, -(D / 2) + 1.4);
+        this.box(2.0, H, 0.3, bx, y + H / 2, bz, yaw, 0x5a6068);
+      }
+      for (let i = 0; i < 4; i++) {
+        const lx = -W / 2 + 1.2 + i * 2.6;
+        const [rx, rz] = P(lx, 0);
+        this.box(W, 0.22, 0.3, rx, y + H, rz, yaw, 0x3f4348);
+      }
+      // Depo içi raflar: üzerinde çalınacak kutular.
+      const loot: Loot[] = [];
+      for (let i = 0; i < 5; i++) {
+        const [sx, sz] = P(-W / 2 + 1.1 + i * 2.0, D / 2 - 1.5);
+        this.box(1.7, 2.1, 0.8, sx, y + 1.05, sz, yaw, 0x4a4f55);
+        const [cx2, cz2] = P(-W / 2 + 1.1 + i * 2.0, D / 2 - 2.3);
+        const mesh = this.box(0.8, 0.8, 0.8, cx2, y + 0.5, cz2, yaw + i * 0.4, i % 2 ? 0xb08a4a : 0x8a6a3a);
+        loot.push({ mesh, x: cx2, z: cz2, price: 60 + Math.floor(Math.random() * 840), taken: false });
+      }
+      const group = new THREE.Group();
+      this.group.add(group);
+      this.depots.push({ x, z, yaw, loot, group });
+    }
+  }
+
+  // ---------------------------------------------------------------- başlat / bitir
+  /** Mesleğe başla (telefondan). Zaten bir meslek/etkinlik varsa reddeder. */
+  start(id: JobId): boolean {
+    if (this.active) { this.g.toast('Zaten bir mesai içindesin'); return false; }
+    if (!this.pizzerias.length && id === 'pizza') { this.g.toast('Pizza şubesi bulunamadı'); return false; }
+    if (!this.depots.length && id === 'heist') { this.g.toast('Soygun yeri bulunamadı'); return false; }
+    this.active = id;
+    this.run = {
+      id, phase: 0, car: null, ped: null, target: null, timer: 0, heat: 1,
+      carried: [], van: [], depot: null, stop: -1, onboard: 0, watch: [],
+    };
+    this.g.setBanner(JOBS.find((j) => j.id === id)!.name, `Mesai · Seviye ${this.level(id)}`, 'info', 3);
+    if (id === 'taxi') this.startTaxi();
+    else if (id === 'pizza') this.startPizza();
+    else if (id === 'bus') this.startBus();
+    else this.startHeist();
+    this.g.emitHud?.(true);
+    return true;
+  }
+
+  /** Mesaiyi bitir (iptal). Kazanılmamış ganimet kaybolur. */
+  stop(reason = 'Mesai bitti') {
+    if (!this.active || !this.run) return;
+    const r = this.run;
+    if (r.car && this.g.inCar === r.car) { /* araçta kalabilir */ }
+    if (r.car && r.id !== 'heist') { r.car.keep = false; }
+    for (const p of r.watch) this.g.removePed(p);
+    if (r.ped) this.g.removePed(r.ped);
+    if (r.depot) for (const l of r.depot.loot) if (l.taken) l.mesh.visible = false;
+    this.g.toast(reason);
+    this.active = null; this.run = null;
+    this.g.hud.objective = ''; this.g.hud.progress = ''; this.g.hud.timer = -1; this.g.hud.mission = 'Serbest Dolaşım';
+    this.g.markers = [];
+  }
+
+  private payRun(amount: number, reason: string, xp: number) {
+    if (!this.run) return;
+    const id = this.run.id;
+    this.g.earn(amount, reason);
+    this.lv[id].xp += Math.max(0, Math.round(xp));
+    this.lv[id].done++;
+    this.save();
+    this.g.audio.cash();
+    this.g.setBanner('MESAİ TAMAM', `+$${amount.toLocaleString('tr-TR')} · ${JOBS.find((j) => j.id === id)!.name} Sv.${this.level(id)}`, 'pass', 4);
+  }
+
+  // ---------------------------------------------------------------- hedefler
+  /** Mantıklı hedef: yolda, su ve uçurum olmayan, verilen uzaklık aralığında bir düğüm. */
+  private pickTarget(minD: number, maxD: number): [number, number] {
+    const map = WM.map, pl = this.g.pl;
+    for (let t = 0; t < 220; t++) {
+      const n = WM.roads.nodes[Math.floor(Math.random() * WM.roads.nodes.length)];
+      if (!n || n.edges.length < 1) continue;
+      const d = Math.hypot(n.x - pl.x, n.z - pl.z);
+      if (d < minD || d > maxD) continue;
+      if (map.isWater(n.x, n.z) || map.slopeAt(n.x, n.z) > 0.14) continue;
+      const [x, z] = this.g.snapFree(n.x, n.z, 2.2);
+      if (groundHeight(x, z) < 0.5) continue;
+      return [x, z];
+    }
+    return [pl.x + rand(-60, 60), pl.z + rand(-60, 60)];
+  }
+
+  private setObj(text: string) { this.g.hud.objective = text; }
+
+  // ---------------------------------------------------------------- taksicilik
+  private taxiAt: [number, number] = [0, 0];
+  private startTaxi() {
+    const pl = this.g.pl;
+    const [x, z] = this.g.snapFree(pl.x + Math.cos(pl.yaw) * 7, pl.z + Math.sin(pl.yaw) * 7, 2.2);
+    this.taxiAt = [x, z];
+    const car = this.g.spawnCar('taxi', 0xf0b020, x, z, pl.yaw, 'none', 'idle', true);
+    if (this.run) this.run.car = car;
+    this.setObj('Taksiye bin');
+  }
+  private updateTaxi(dt: number) {
+    const r = this.run!, g = this.g, pl = g.pl, car = r.car;
+    if (!car || !g.cars.includes(car)) { this.stop('Taksi kayboldu'); return; }
+    if (r.phase === 0) {
+      if (g.inCar === car) {
+        r.phase = 1;
+        r.target = this.pickTarget(90, 420);
+        this.setObj('Müşteriyi almak için işarete git');
+      }
+      return;
+    }
+    if (!r.target) return;
+    const tgt = r.target;
+    const d = Math.hypot(pl.x - tgt[0], pl.z - tgt[1]);
+    if (r.phase === 1) {
+      if (d < 10 && Math.hypot(car.vx, car.vz) < 7) {
+        // Yolcu biner: bekleme ücreti işler (mesafeye göre değişir).
+        r.phase = 2; r.timer = rand(3, 8);
+        const p = g.spawnPed('civ', pl.x + 1.2, pl.z + 1.2, { yaw: ang(pl, car) });
+        r.ped = p;
+        g.toast(`Yolcu bindi · ${r.timer.toFixed(1)} sn bekliyor`);
+      }
+      return;
+    }
+    if (r.phase === 2) {
+      r.timer -= dt;
+      if (r.ped && Math.hypot(r.ped.x - car.x, r.ped.z - car.z) > 3.2) { r.ped.x = car.x; r.ped.z = car.z; }
+      if (r.timer > 0) return;
+      if (r.ped) { g.removePed(r.ped); r.ped = null; }
+      r.phase = 3;
+      r.target = this.pickTarget(180, 820);
+      this.setObj('Yolcuyu adrese götür');
+      return;
+    }
+    if (r.phase === 3) {
+      if (d < 12 && Math.hypot(car.vx, car.vz) < 9) {
+        const level = this.level('taxi');
+        const pay = jobPay(30, distance(tgt, this.taxiAt), level);
+        this.payRun(pay, 'job:taxi', 6 + Math.round(pay / 10));
+        // Yeni müşteri: mesai sürer.
+        r.phase = 1; r.target = this.pickTarget(120, 500);
+        this.setObj('Yeni müşteri için işarete git');
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- pizza
+  private startPizza() {
+    const r = this.run!, g = this.g, pl = g.pl;
+    let best = 0, bd = 1e9;
+    this.pizzerias.forEach((p, i) => { const d = Math.hypot(p.x - pl.x, p.z - pl.z); if (d < bd) { bd = d; best = i; } });
+    const shop = this.pizzerias[best];
+    r.phase = 0; r.target = [shop.x, shop.z]; r.timer = 1;
+    // Şube yakınına scooter (motor) koy: dağıtım aracı.
+    const [x, z] = g.snapFree(pl.x + Math.cos(pl.yaw) * 6, pl.z + Math.sin(pl.yaw) * 6, 1.8);
+    const bike = g.spawnCar('moto', 0x2fa860, x, z, pl.yaw, 'none', 'idle', true);
+    r.car = bike;
+    this.setObj('Pizza şubesine git, siparişi al');
+  }
+  private updatePizza(dt: number) {
+    const r = this.run!, g = this.g, pl = g.pl;
+    const tgt = r.target;
+    if (!tgt) return;
+    const d = Math.hypot(pl.x - tgt[0], pl.z - tgt[1]);
+    if (r.phase === 0) {
+      if (d < 7) {
+        r.phase = 1; r.heat = 1;
+        r.target = this.pickTarget(160, 700);
+        r.timer = 90;
+        this.setObj('Pizzayı sıcak yetiştir');
+        g.toast('Sipariş alındı · pizza sıcak');
+      }
+      return;
+    }
+    if (r.phase === 1) {
+      r.timer -= dt;
+      r.heat = clamp(r.timer / 90, 0.25, 1);
+      g.hud.progress = `${Math.round(r.heat * 100)}% sıcak`;
+      if (r.timer <= 0) {
+        r.heat = 0.25;
+        this.setObj('Pizza soğudu — yine de yetiştir');
+      }
+      if (d < 8) {
+        const level = this.level('pizza');
+        const pay = jobPay(45, distance(tgt, this.pizzerias[0]), level, r.heat);
+        this.payRun(pay, 'job:pizza', 8 + Math.round(pay / 12));
+        const cold = r.heat < 0.7;
+        g.hud.progress = '';
+        g.toast(cold ? 'Pizza soğuk gitti · ücret düştü' : 'Pizza sıcak teslim · tam ücret');
+        // Mesai sürer: yeni sipariş için şubeye dön.
+        r.phase = 0;
+        const shop = this.pizzerias[Math.floor(Math.random() * this.pizzerias.length)];
+        r.target = [shop.x, shop.z]; r.timer = 1;
+        this.setObj('Yeni sipariş için şubeye dön');
+      }
+    }
+    if (r.car && !g.cars.includes(r.car)) r.car = null;
+  }
+
+  // ---------------------------------------------------------------- otobüs
+  private startBus() {
+    const r = this.run!, g = this.g, pl = g.pl;
+    const st = this.stops[0] ?? { x: pl.x, z: pl.z };
+    const [x, z] = g.snapFree(st.x + 10, st.z + 10, 2.6);
+    const bus = g.spawnCar('bus', 0x2a5aa8, x, z, pl.yaw, 'none', 'idle', true);
+    r.car = bus; r.phase = 0; r.onboard = 0; r.stop = -1;
+    this.setObj('Otobüse bin');
+  }
+  private updateBusJob(dt: number) {
+    const r = this.run!, g = this.g, pl = g.pl, bus = r.car;
+    if (!bus || !g.cars.includes(bus)) { this.stop('Otobüs yok oldu'); return; }
+    if (r.phase === 0) {
+      if (g.inCar === bus) { r.phase = 1; r.stop = -1; this.nextStop(); }
+      return;
+    }
+    if (!this.stops.length) { this.stop('Durak bulunamadı'); return; }
+    if (!r.target) return;
+    const tgt = r.target;
+    const d = Math.hypot(bus.x - tgt[0], bus.z - tgt[1]);
+    const sp = Math.hypot(bus.vx, bus.vz);
+    g.hud.progress = `${r.onboard} yolcu · durak ${r.stop + 1}/${this.stops.length}`;
+    if (d < 18 && sp < 4 && r.stop >= 0) {
+      const stop = this.stops[r.stop];
+      if (stop) {
+        const ex = busExchange(r.onboard, stop.waiting, BUS_CAP, Math.random);
+        r.onboard = ex.onboard;
+        stop.waiting = Math.max(1, stop.waiting - ex.board);
+        // İnen yolcular otobüsten inip yürür (animasyonlu: ped belirir ve uzaklaşır).
+        for (let i = 0; i < ex.alight; i++) {
+          const p = g.spawnPed('civ', bus.x + rand(-2, 2), bus.z + rand(-2, 2), { yaw: rand(0, 6.28) });
+          r.watch.push(p);
+        }
+        if (ex.board) {
+          // Binen yolcular duraktan otobüse yürür: yaklaşınca kaybolur.
+          for (let i = 0; i < ex.board; i++) {
+            const p = stop.peds.pop();
+            if (p) g.removePed(p);
+          }
+          const fare = Math.round(12 * levelMult(this.level('bus')));
+          this.g.earn(fare * ex.board, 'job:bus');
+          this.lv.bus.xp += 2 * ex.board; this.save();
+          g.audio.cash();
+          g.toast(`${ex.board} yolcu bindi · +$${(fare * ex.board).toLocaleString('tr-TR')}`);
+        } else if (ex.alight) g.toast(`${ex.alight} yolcu indi`);
+        this.nextStop();
+      }
+    }
+    // Durakta bekleyenleri otobüse doğru yürüt (biniş animasyonu).
+    for (const p of r.watch) {
+      if (!g.peds.includes(p)) continue;
+      const a = ang(p, { x: bus.x, z: bus.z });
+      p.x += Math.sin(a) * 2.2 * dt; p.z += Math.cos(a) * 2.2 * dt; p.yaw = a;
+      if (Math.hypot(p.x - bus.x, p.z - bus.z) > 60) p.x = bus.x + rand(-3, 3);
+    }
+  }
+  private nextStop() {
+    const r = this.run!;
+    r.stop = (r.stop + 1) % Math.max(1, this.stops.length);
+    const st = this.stops[r.stop];
+    if (!st) return;
+    r.target = [st.x, st.z];
+    this.setObj(`Durağa yanaş · ${r.stop + 1}/${this.stops.length}`);
+  }
+
+  // ---------------------------------------------------------------- soygun
+  private startHeist() {
+    const r = this.run!, g = this.g, pl = g.pl;
+    let best = 0, bd = 1e9;
+    this.depots.forEach((p, i) => { const d = Math.hypot(p.x - pl.x, p.z - pl.z); if (d < bd) { bd = d; best = i; } });
+    const depot = this.depots[best];
+    r.depot = depot; r.phase = 0; r.target = [depot.x, depot.z]; r.heat = 0;
+    // Kamyonet: depo yakınında, ganimeti taşımak için.
+    const [x, z] = g.snapFree(depot.x + Math.cos(depot.yaw) * 12, depot.z + Math.sin(depot.yaw) * 12, 2.6);
+    r.car = g.spawnCar('van', 0x30363c, x, z, depot.yaw, 'none', 'idle', true);
+    this.setObj('Soygun deposuna git');
+    for (const l of depot.loot) { l.taken = false; l.mesh.visible = true; }
+  }
+  private updateHeist(dt: number) {
+    const r = this.run!, g = this.g, pl = g.pl, depot = r.depot;
+    if (!depot) { this.stop('Depo yok'); return; }
+    const van = r.car;
+    if (g.bustedT > 0 || pl.dead) { this.stop('Yakalandın — ganimet gitti'); return; }
+    if (r.phase === 0) {
+      if (Math.hypot(pl.x - depot.x, pl.z - depot.z) < 9) {
+        r.phase = 1;
+        this.setObj(`Eşyaları topla (${CARRY_MAX} taşınır) · kamyonete yükle`);
+      }
+      return;
+    }
+    // Elle toplama: yakındaki kutular taşınır (kapasite sınırlı).
+    if (r.phase === 1) {
+      let near: Loot | null = null, nd = 2.2;
+      for (const l of depot.loot) {
+        if (l.taken) continue;
+        const d = Math.hypot(pl.x - l.x, pl.z - l.z);
+        if (d < nd) { nd = d; near = l; }
+      }
+      if (near) {
+        if (r.carried.length >= CARRY_MAX) { this.setObj('Ellerin dolu — kamyonete yükle'); }
+        else {
+          near.taken = true; near.mesh.visible = false;
+          r.carried.push(near);
+          g.toast(`Eşya alındı · $${near.price.toLocaleString('tr-TR')} · ${r.carried.length}/${CARRY_MAX}`);
+          if (r.heat === 0) {
+            r.heat = 1;
+            g.addWanted(2);
+            g.setBanner('ALARM!', 'Depo alarmı çaldı — polis geliyor', 'fail', 3.5);
+          }
+        }
+      }
+      // Kamyonete yükleme.
+      if (van && r.carried.length && Math.hypot(pl.x - van.x, pl.z - van.z) < 6.5) {
+        while (r.carried.length) {
+          if (r.van.length >= VAN_CAP) { g.toast('Kamyonet dolu'); break; }
+          r.van.push(r.carried.pop()!);
+        }
+        g.hud.progress = `${r.van.length}/${VAN_CAP} kamyonette`;
+        this.setObj(r.van.length >= VAN_CAP ? 'Kamyonet doldu — bölgeden uzaklaş' : 'Kalan eşyaları topla');
+      }
+      if (depot.loot.every((l) => l.taken) && r.van.length) {
+        r.phase = 2;
+        this.setObj('Ganimetle bölgeden uzaklaş (kamyonetle)');
+      }
+      // Ganimet yoksa yine çıkabilirsin.
+      return;
+    }
+    if (r.phase === 2) {
+      g.hud.progress = `${r.van.length}/${VAN_CAP} kamyonette`;
+      const away = van ? Math.hypot(van.x - depot.x, van.z - depot.z) : 0;
+      const inside = van && g.inCar === van;
+      if (away > 150 && inside) {
+        const total = r.van.reduce((s, l) => s + l.price, 0);
+        const level = this.level('heist');
+        this.payRun(Math.round(total * levelMult(level) * 0.55), 'job:heist', 20 + Math.round(total / 40));
+        this.stop('Ganimet güvende');
+      }
+    }
+    void dt;
+  }
+
+  // ---------------------------------------------------------------- otobüs sistemi (her zaman)
+  /** Oyuncu otobüsçü olmasa da hat çalışır: durak yolcuları + NPC otobüsü. */
+  private updateAmbient(dt: number) {
+    this.tick += dt;
+    const g = this.g, pl = g.pl;
+    const tickNow = this.tick > 0.4;
+    if (tickNow) this.tick = 0;
+    for (const st of this.stops) {
+      const d = Math.hypot(st.x - pl.x, st.z - pl.z);
+      if (tickNow) {
+        st.t += 0.4;
+        // Yolcu sayısı zamanla değişir: bazen durak boşalır.
+        if (Math.random() < 0.05) st.waiting = stopQueue(Math.random);
+        // Yakındaki durakta bekleyen NPC'ler görünür (uzakta kaldırılır: CPU).
+        if (d > 200) { for (const p of st.peds) g.removePed(p); st.peds.length = 0; }
+        while (st.peds.length < st.waiting && st.peds.length < STOP_MAX) {
+          if (d > 200) break;
+          const p = g.spawnPed('civ', st.x + rand(-1.6, 1.6), st.z + rand(-1.6, 1.6), { yaw: st.yaw + Math.PI / 2 });
+          p.state = 'idle';
+          st.peds.push(p);
+        }
+        while (st.peds.length > st.waiting) {
+          const p = st.peds.pop();
+          if (p) g.removePed(p);
+        }
+      }
+    }
+    // NPC otobüsü: hat boyunca kendi gider; durakta inen/binen sayılır.
+    for (let i = this.buses.length - 1; i >= 0; i--) {
+      const b = this.buses[i];
+      if (!g.cars.includes(b) || b.dead) { this.buses.splice(i, 1); continue; }
+      if (Math.hypot(b.x - pl.x, b.z - pl.z) > 320) continue;
+      const sp = Math.hypot(b.vx, b.vz);
+      if (sp > 3) continue;
+      for (const st of this.stops) {
+        if (Math.hypot(b.x - st.x, b.z - st.z) > 16) continue;
+        if (st.t < 3) continue;
+        st.t = 0;
+        const ex = busExchange(0, st.waiting, BUS_CAP, Math.random);
+        st.waiting = Math.max(0, st.waiting - ex.board);
+        if (ex.board) for (let k = 0; k < ex.board; k++) { const p = st.peds.pop(); if (p) g.removePed(p); }
+      }
+    }
+    if (!this.buses.length && this.stops.length && Math.random() < dt * 0.05) {
+      const st = this.stops[Math.floor(Math.random() * this.stops.length)];
+      if (Math.hypot(st.x - pl.x, st.z - pl.z) < 300) {
+        const b = g.spawnCar('bus', 0x2a5aa8, st.x, st.z, st.yaw, 'ai', 'traffic', false);
+        this.buses.push(b);
+      }
+    }
+  }
+
+  /** Durak listesi (telefon/teşhis için). */
+  stopList() { return this.stops.map((s, i) => ({ i, x: s.x, z: s.z, waiting: s.waiting })); }
+
+  // ---------------------------------------------------------------- ana güncelleme
+  update(dt: number) {
+    this.updateAmbient(dt);
+    const r = this.run;
+    if (!r) return;
+    // İşaretçiler yalnız mesai sırasında, ana görev/yan etkinlik yokken çizilir.
+    if (!this.g.mActive && !this.g.side && r.target) this.g.markers = [r.target];
+    if (r.id === 'taxi') this.updateTaxi(dt);
+    else if (r.id === 'pizza') this.updatePizza(dt);
+    else if (r.id === 'bus') this.updateBusJob(dt);
+    else this.updateHeist(dt);
+    this.g.hud.mission = JOBS.find((j) => j.id === r.id)!.name;
+  }
+
+  dispose() {
+    for (const st of this.stops) for (const p of st.peds) this.g.removePed(p);
+    for (const m of this.mats) m.dispose();
+    this.g.scene.remove(this.group);
+  }
+}
+
+function distance(a: [number, number], b: [number, number]) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+}

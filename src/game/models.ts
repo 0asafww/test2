@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type CarType = 'sport' | 'sedan' | 'suv' | 'police' | 'taxi' | 'van' | 'ambulance' | 'firetruck' | 'boat' | 'moto';
+export type CarType = 'sport' | 'sedan' | 'suv' | 'police' | 'taxi' | 'van' | 'bus' | 'ambulance' | 'firetruck' | 'boat' | 'moto';
 export interface CarSpec { len: number; wid: number; maxSpeed: number; accel: number; hp: number; mass: number; wheelR: number }
 export const CAR_SPECS: Record<CarType, CarSpec> = {
   sport: { len: 4.5, wid: 1.95, maxSpeed: 58, accel: 24, hp: 1000, mass: 1.0, wheelR: 0.34 },
@@ -9,6 +9,8 @@ export const CAR_SPECS: Record<CarType, CarSpec> = {
   police: { len: 4.8, wid: 1.9, maxSpeed: 50, accel: 19, hp: 1000, mass: 1.2, wheelR: 0.34 },
   taxi: { len: 4.8, wid: 1.85, maxSpeed: 38, accel: 14, hp: 900, mass: 1.1, wheelR: 0.33 },
   van: { len: 5.4, wid: 2.1, maxSpeed: 31, accel: 10, hp: 1100, mass: 1.8, wheelR: 0.37 },
+  // Şehir otobüsü: uzun, ağır, yavaş hızlanan; duraklarda durmak için freni güçlü.
+  bus: { len: 10.2, wid: 2.55, maxSpeed: 27, accel: 7, hp: 2400, mass: 4.2, wheelR: 0.5 },
   ambulance: { len: 5.6, wid: 2.1, maxSpeed: 44, accel: 15, hp: 1100, mass: 1.8, wheelR: 0.37 },
   firetruck: { len: 7.2, wid: 2.5, maxSpeed: 38, accel: 11, hp: 1600, mass: 2.6, wheelR: 0.5 },
   boat: { len: 7.4, wid: 2.5, maxSpeed: 36, accel: 13, hp: 800, mass: 1.4, wheelR: 0.3 },
@@ -98,6 +100,12 @@ const PROFILES: Record<string, { body: [number, number][]; cabin: [number, numbe
   van: {
     body: [[-2.65, 0.42], [1.3, 0.42], [1.3, 2.35], [-2.65, 2.35]],
     cabin: [[1.3, 0.42], [2.7, 0.42], [2.75, 1.05], [2.1, 1.95], [1.3, 1.95]],
+  },
+  // Otobüs gövdesi: düz uzun kutu + tam boy kabin + düz çatı (10 m, ayakta yolcu).
+  bus: {
+    body: [[-5.0, 0.38], [5.0, 0.38], [5.05, 2.95], [-5.05, 2.95]],
+    cabin: [[-4.85, 0.95], [4.85, 0.95], [4.85, 2.9], [-4.85, 2.9]],
+    roof: [-4.85, 4.85, 2.95],
   },
 };
 
@@ -212,8 +220,7 @@ export function makeCar(type: CarType, color: number): CarModel {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const prof = PROFILES[type === 'police' || type === 'taxi' ? 'sedan' : type === 'ambulance' || type === 'firetruck' ? 'van' : type];
-  const bodyMat = new THREE.MeshPhysicalMaterial({ color, metalness: 0.75, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06 });
+  const prof = PROFILES[type === 'police' || type === 'taxi' ? 'sedan' : type === 'ambulance' || type === 'firetruck' ? 'van' : type];  const bodyMat = new THREE.MeshPhysicalMaterial({ color, metalness: 0.75, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06 });
   const w = spec.wid;
   const lower = new THREE.Mesh(extrude(prof.body, w - 0.16), bodyMat);
   lower.castShadow = true;
