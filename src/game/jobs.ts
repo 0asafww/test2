@@ -1030,9 +1030,9 @@ export class Jobs {
       return;
     }
     // Teslimat: kapıya varınca koli kendiliğinden bırakılır.
-    if (t && Math.hypot(pl.x - t[0], pl.z - t[1]) < 6) this.cargoUse('kargo_birak');
     const t = r.target;
-    if (t) this.setObj(Math.hypot(pl.x - t[0], pl.z - t[1]) < 12 ? 'Kapıya bırak (E)' : `Adrese git · kalan ${this.drops.length + 1}`);
+    if (t && Math.hypot(pl.x - t[0], pl.z - t[1]) < 6) this.cargoUse('kargo_birak');
+    if (r.target) this.setObj(Math.hypot(pl.x - r.target[0], pl.z - r.target[1]) < 12 ? 'Kapıya bırak' : `Adrese git · kalan ${this.drops.length + 1}`);
     void dt;
   }
   /** Sıradaki teslimat: kalan adres yoksa mesai ödemeyle biter. */
