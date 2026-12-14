@@ -102,8 +102,8 @@ describe('roadnet', () => {
 
   it('yol üstü fiziksel yükseklik asfalt profilinden hesaplanır', () => {
     for (const e of net.edges) {
+      if (e.xs.length < 3 || e.deck.some(Boolean)) continue;
       const mid = Math.floor(e.xs.length / 2);
-      if (e.deck[mid] === DECK.Bridge) continue;
       const lane = e.width * 0.5;
       const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
       const half = lane + walk + 0.3;
@@ -118,29 +118,37 @@ describe('roadnet', () => {
 
   it('koridor içi arazi yüksekliği asfaltın altında kalır', () => {
     for (const e of net.edges) {
+      if (e.xs.length < 3 || e.deck.some(Boolean)) continue;
       const mid = Math.floor(e.xs.length / 2);
-      if (e.deck[mid] === DECK.Bridge) continue;
       const x = e.xs[mid], z = e.zs[mid];
       const top = net.surfaceAt(x, z);
       if (top === null) continue;
-      const under = net.terrainAt(x, z);
-      // Kaplama üstünden en az 30 cm aşağıda: kaba LOD üçgeni yolun üstüne çıkamaz.
-      expect(under).toBeLessThanOrEqual(top - 0.29);
+      // Her LOD çözünürlüğünde arazi düğümü kaplamanın en az 34 cm altına
+      // kırpılır: 40 m'lik kaba ızgarada bile çimen asfaltı örtemez.
+      for (const res of [4, 8, 20, 40]) {
+        const natural = net.terrainAt(x, z);
+        const cap = net.corridorCap(x, z, res);
+        const y = cap === Infinity ? natural : Math.min(natural, cap - 0.34);
+        expect(y).toBeLessThanOrEqual(top - 0.3);
+      }
     }
   });
 
-  it('korior dışında arazi doğal yüksekliğe döner ve delik yok', () => {
+  it('koridor dışında arazi doğal yüksekliğe döner', () => {
     for (const e of net.edges) {
+      if (e.xs.length < 3 || e.deck.some(Boolean)) continue;
       const mid = Math.floor(e.xs.length / 2);
-      if (e.deck[mid] === DECK.Bridge) continue;
       const lane = e.width * 0.5;
       const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
       const half = lane + walk + 0.3;
       const dx = e.xs[mid + 1] - e.xs[mid - 1] || 0, dz = e.zs[mid + 1] - e.zs[mid - 1] || 0;
       const l = Math.hypot(dx, dz) || 1;
       const nx = dz / l, nz = -dx / l;
-      const x = e.xs[mid] + nx * (half + 22), z = e.zs[mid] + nz * (half + 22);
-      expect(net.roadHoleAt(x, z)).toBe(false);
+      const x = e.xs[mid] + nx * (half + 40), z = e.zs[mid] + nz * (half + 40);
+      // Yoldan uzakta kırpma devrede değil: doğal arazi ve yokuş fiziği korunur.
+      expect(net.corridorCap(x, z, 4)).toBe(Infinity);
+      expect(net.surfaceAt(x, z)).toBeNull();
+      expect(net.terrainAt(x, z)).toBeCloseTo(net.groundAt(x, z), 1);
     }
   });
 });

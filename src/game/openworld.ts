@@ -483,18 +483,21 @@ export class OpenWorld {
     const vc = (n + 1) * (n + 1);
     const skirtCount = (n + 1) * 4;
     const pos = new Float32Array((vc + skirtCount) * 3), nor = new Float32Array((vc + skirtCount) * 3), col = new Float32Array((vc + skirtCount) * 3), uv = new Float32Array((vc + skirtCount) * 2);
-    const hole = new Uint8Array(vc);
     const nv = { x: 0, y: 1, z: 0 };
     for (let j = 0; j <= n; j++) {
       for (let i = 0; i <= n; i++) {
         const x = x0 + i * res, z = z0 + j * res, k = j * (n + 1) + i;
-        const y = roads.terrainAt(x, z);
+        // Arazi düğümü, çevresindeki kaplama tepesinin altına kırpılır. Izgara
+        // 4/8/20/40 m olsa da bir üçgenin iki ucu da kırpıldığı için çimen
+        // asfaltın üzerine çıkamaz; delik kesmek kenarda boşluk bırakıyordu.
+        const cap = roads.corridorCap(x, z, res);
+        const natural = roads.terrainAt(x, z);
+        const y = cap === Infinity ? natural : Math.min(natural, cap - 0.34);
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
         map.normalAt(x, z, nv);
         nor[k * 3] = nv.x; nor[k * 3 + 1] = nv.y; nor[k * 3 + 2] = nv.z;
         uv[k * 2] = x / 9; uv[k * 2 + 1] = z / 9;
         this.vertexColor(x, z, y, col, k * 3);
-        hole[k] = roads.roadHoleAt(x, z) ? 1 : 0;
       }
     }
     const skirt = (i: number, j: number, s: number) => {
@@ -507,10 +510,6 @@ export class OpenWorld {
     const idx: number[] = [];
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
-      // Yol koridorunun üzerinden geçen üçgenler (delik) atılır; asfalt şeridi
-      // boşluğu doldurur. LOD 20/40 m'de bile delik 4 m'lik maskeden olduğu için
-      // kaba çözünürlükte yolun üzerinden çimen çıkmaz.
-      if (hole[a] || hole[b] || hole[c] || hole[d]) continue;
       idx.push(a, c, b, b, c, d);
     }
     let s = 0;

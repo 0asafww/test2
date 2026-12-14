@@ -102,7 +102,10 @@ export class RoadNet {
     const best = new Float32Array(n * n).fill(1e9);
     const by = new Float32Array(n * n);
     const bh = new Float32Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) ground[j * n + i] = this.map.heightAt(i * R - H, j * R - H);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      ground[j * n + i] = this.map.heightAt(i * R - H, j * R - H);
+      terrain[j * n + i] = ground[j * n + i];
+    }
     for (const e of this.edges) {
       const lane = e.width * 0.5;
       const walk = e.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(e.cls, e.street));
@@ -305,25 +308,32 @@ export class RoadNet {
     const t = this.terrain;
     const g = this.ground;
     if (!t && !g) return this.map.heightAt(x, z);
-    const y = this.sample(t ?? g, x, z);
-    // Kaba LOD'da bir üçgen koridoru tamamen atlayabilir; köşe düğümü yüksek
-    // kalırsa yamacın çimeni asfaltın üstünden geçer. Bu yüzden arazi yüzeyi
-    // yakındaki kaplama tepesinin en az 0.3 m altına kırpılır.
+    return this.sample(t ?? g, x, z);
+  }
+
+  /**
+   * Arazi mesh'i için üst sınır: x,z çevresindeki `window` metre içinde kalan
+   * kaplama tepelerinin en alçağı. Kaba LOD'da bir üçgen yol koridorunu tamamen
+   * atlayabiliyor; köşe düğümleri bu sınıra kırpılınca yolun üzerinden çimen
+   * çıkamaz. Pencere, kenar uzunluğu kadar geniş olduğu için koridorun iki
+   * yakasındaki düğümler de kırpılır.
+   */
+  corridorCap(x: number, z: number, window: number) {
     const f = this.floor;
-    if (!f) return y;
+    if (!f) return Infinity;
     const n = this.gn, R = this.gres, H = this.map.half;
-    const fi = Math.floor((x + H) / R), fj = Math.floor((z + H) / R);
-    const ci = Math.max(0, Math.min(n - 1, fi)), cj = Math.max(0, Math.min(n - 1, fj));
+    const ci = Math.floor((x + H) / R), cj = Math.floor((z + H) / R);
+    const r = Math.max(1, Math.ceil(window / R) + 1);
     let cap = Infinity;
-    for (let j = cj - 1; j <= cj + 1; j++) {
-      for (let i = ci - 1; i <= ci + 1; i++) {
-        if (i < 0 || j < 0 || i >= n || j >= n) continue;
+    for (let j = cj - r; j <= cj + r; j++) {
+      if (j < 0 || j >= n) continue;
+      for (let i = ci - r; i <= ci + r; i++) {
+        if (i < 0 || i >= n) continue;
         const v = f[j * n + i];
         if (v < cap) cap = v;
       }
     }
-    if (cap === Infinity) return y;
-    return Math.min(y, cap - 0.3);
+    return cap;
   }
 
   groundAtExact(x: number, z: number) {
