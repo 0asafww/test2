@@ -6,6 +6,16 @@ import type { Game } from './Game';
 import { waterDepth } from './physics';
 
 const N = 750, BOX = 46;
+
+export function weatherFogAmount(k: number, nearWater: boolean) {
+  const intensity = Number.isFinite(k) ? Math.max(0, Math.min(1, k)) : 0;
+  return intensity * (nearWater ? 0.35 : 1);
+}
+
+export function weatherFogFar(baseFar: number, gfxDist: number, snow: boolean, amount: number) {
+  const far = Math.max(80, Math.min(baseFar, gfxDist));
+  return far * (1 - (snow ? 0.55 : 0.75) * amount);
+}
 export class Weather {
   thunderT = 20; k = 0; target = 0; nextT = 240 + Math.random() * 300; baseFar = 1100;
   /** 0 açık, 1 yağmur, 2 kar */
@@ -57,18 +67,18 @@ export class Weather {
     const indoor = !!(g.interior?.inside || g.cafe?.inside || g.venues?.inside);
     // Şezlong kanalı gibi su kenarlarında yağmur/sis azalsın (yanlış yerde görünmesin).
     const nearWater = waterDepth(g.player.x, g.player.z) > 0.4;
-    const locFactor = nearWater ? 0.35 : 1;
-    g.audio?.setRain?.(snow ? 0 : this.k * locFactor, indoor);
-    g.world.wet = snow ? 0 : this.k * locFactor;
+    const amount = weatherFogAmount(this.k, nearWater);
+    g.audio?.setRain?.(snow ? 0 : amount, indoor);
+    g.world.wet = snow ? 0 : amount;
     if (!snow && this.k > 0.6 && !indoor) { this.thunderT -= dt; if (this.thunderT <= 0) { this.thunderT = 25 + Math.random() * 50; g.audio.fx2(Math.random() < 0.5 ? 'thunder-far' : 'thunder-crack', { volume: 0.6 }); } }
     (this.snowPlane.material as THREE.MeshBasicMaterial).opacity = 0.62 * this.k;
-    if (this.k < 0.01) { this.lines.visible = false; this.flakes.visible = false; return; }
+    // Hava sisi her karede saat ve hava durumundan yeniden kurulur; yağmur durunca
+    // sis de gökyüzünün o anki rengine/kalite mesafesine tamamen geri döner.
     if (!indoor) {
-      // Hava sisi kalite mesafesinin altına çeker; ön ayar (g.gfx.dist) tavan olarak kalır.
-      fog.far = Math.min(g.gfx.dist, this.baseFar) * (1 - (snow ? 0.55 : 0.75) * this.k * locFactor);
-      fog.near = Math.min(fog.near, 24);
-      fog.color.lerp(this.fogCol.setHex(snow ? 0x93a3b5 : 0x5b6572), 0.6 * this.k * locFactor);
+      fog.far = weatherFogFar(this.baseFar, g.gfx.dist, snow, amount);
+      fog.color.copy(g.world.fogBaseColor).lerp(this.fogCol.setHex(snow ? 0x93a3b5 : 0x5b6572), 0.6 * amount);
     }
+    if (this.k < 0.01) { this.lines.visible = false; this.flakes.visible = false; return; }
     // rüzgâr yavaşça değişir: yağmur eğik yağar, kar yana sürüklenir
     const t = g.clockT;
     this.windX = 1.4 + Math.sin(t * 0.13) * 1.6;
@@ -94,7 +104,7 @@ export class Weather {
     }
     this.flakes.visible = false;
     this.lines.visible = !indoor;
-    (this.lines.material as THREE.LineBasicMaterial).opacity = 0.5 * this.k * locFactor;
+    (this.lines.material as THREE.LineBasicMaterial).opacity = 0.5 * amount;
     for (let i = 0; i < N; i++) {
       const sx = this.seed[i * 3], sy = this.seed[i * 3 + 1], sz = this.seed[i * 3 + 2];
       const spd = 24 + sy * 12, len = 0.45 + sy * 0.9;      // damla boyu ve hızı değişir

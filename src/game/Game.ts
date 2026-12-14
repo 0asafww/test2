@@ -86,6 +86,7 @@ void SPEAKER;
 
 import { ROADS } from './roadgraph';
 import { Weather } from './weather';
+import { advanceDayHour, DAY_RATE_DEFAULT, NEW_GAME_START_HOUR } from './daycycle';
 import { PerfMeter } from './perf';
 import { probe } from './probe';
 import { unlockAudio as plinkUnlock } from 'plinkfx';
@@ -143,7 +144,7 @@ export class Game {
   mode: 'menu' | 'playing' = 'menu';
   paused = false;
   time = 0;
-  hour = 17.6;
+  hour = NEW_GAME_START_HOUR;
   inCar: Car | null = null;
   targetPos = { x: 0, z: 0 };
   targetVel = { x: 0, z: 0 };
@@ -250,7 +251,7 @@ export class Game {
   binds: Record<string, string> = { ...Game.DEFAULT_BINDS };
   remap: Record<string, string> = {};
   captureBind: ((code: string) => void) | null = null;
-  opts = { autoGas: false, assist: true, tilt: false, dayRate: 1, shake: true, sens: 1, btnSize: 1, btnAlpha: 0.85, lefty: false, miniScale: 1 };
+  opts = { autoGas: false, assist: true, tilt: false, dayRate: DAY_RATE_DEFAULT, shake: true, sens: 1, btnSize: 1, btnAlpha: 0.85, lefty: false, miniScale: 1 };
   touchSteer: number | null = null; touchGas = false; touchBrake = false; tiltV = 0;
   setBind(action: string, code: string) { inSetBind(this, action, code); }
   resetBinds() { inResetBinds(this); }
@@ -532,7 +533,7 @@ export class Game {
   beginStory() {
     this.audio.init(); this.audio.resume(); plinkUnlock();
     this.mode = 'playing'; this.paused = false; this.bustedT = 0; this.arrestT = 0;
-    this.hour = 17.6; this.world.setHour(this.hour);
+    this.hour = NEW_GAME_START_HOUR; this.world.setHour(this.hour); this.world.updateEnv(true);
     this.camYaw = -Math.PI / 2; this.camPitch = -0.1;
     this.camSnap = true;
     this.cam0 = null;
@@ -971,7 +972,7 @@ export class Game {
   private update(dt: number) {
     this.time += dt;
     const pl = this.pl;
-    this.hour += dt / 90 * this.opts.dayRate;
+    this.hour = advanceDayHour(this.hour, dt, this.opts.dayRate);
     this.hourT += dt;
     if (this.hourT > 0.25) { this.hourT = 0; this.world.setHour(this.hour); this.world.updateEnv(); }
     this.hitT = Math.max(0, this.hitT - dt); this.hurt = Math.max(0, this.hurt - dt * 0.9); this.flashT = Math.max(0, this.flashT - dt);
@@ -1007,6 +1008,12 @@ export class Game {
     this.updateMissions(dt);
     this.updateSide(dt);
     this.updateArrest(dt);
+    // Mesai hedeflerini görev/yan etkinlik işaretçilerinden sonra birleştir; aksi hâlde
+    // updateMissions aynı karede mesai işaretini siler. İlk ana görev hedefi korunur.
+    const jobMarkers = this.jobs.markerTargets();
+    if (jobMarkers.length) {
+      this.markers = [...jobMarkers, ...this.markers.slice(0, Math.max(0, 6 - jobMarkers.length))];
+    }
 
     // klavye ok tuşlarıyla kamera
     const k = this.keys;

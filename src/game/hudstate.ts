@@ -41,7 +41,7 @@ export function makeHud(): HudState {
   return {
     mode: 'loading', hp: 100, armor: 0, money: 0, stars: 0, starsFlash: false,
     weapon: { id: 1, name: '', mag: 0, reserve: 0, reloading: false }, inCar: false, speed: 0, gear: 1, carHp: 100, fuel: 100, radio: STATIONS[0],
-    clock: '18:00', objective: '', mission: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
+    clock: '09:00', objective: '', mission: '', job: '', timer: -1, subtitle: null, cine: false, banner: null, toasts: [], area: '', areaKey: 0,
     prompt: '', aiming: false, armed: true, hit: false, hurt: 0, speedFx: 0, muted: false, night: 0, wasted: false, progress: '',
     shop: null, boss: null, swimming: false, arrest: 0, busted: false, hasSave: false, packages: '', side: '', perf: '', phone: EMPTY_PHONE, map: false, gps: null, mini: null,
     touch: false,
@@ -66,6 +66,7 @@ export function emitHud(g: Game, force = false) {
   }
   h.radio = STATIONS[g.audio.station];
   h.clock = clock(g);
+  h.job = g.jobActive ? g.jobList().find((j) => j.id === g.jobActive)?.name ?? 'Mesai' : '';
   h.subtitle = g.subtitle;
   h.cine = g.dialog.active && g.dialog.blocking && g.mode === 'playing';
   h.banner = g.banner ? { title: g.banner.title, sub: g.banner.sub, kind: g.banner.kind } : null;

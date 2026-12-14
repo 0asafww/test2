@@ -227,6 +227,11 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: RefObject<HTMLCanvas
               <Icon name="flag" size={13} /> GÖREV · {h.mission.toUpperCase()}
             </div>
           )}
+          {h.job && (
+            <div data-hud="job" className="inline-flex w-fit items-center gap-1.5 border-l-4 border-cyan-300 bg-black/60 px-2.5 py-1 text-[12px] tracking-widest text-cyan-200 backdrop-blur-sm">
+              <Icon name="flag" size={13} /> MESAİ · {h.job.toUpperCase()}
+            </div>
+          )}
           {touch && h.objective && (
             <div data-hud="objective" className="flex w-fit items-center gap-1.5 rounded-lg bg-black/60 px-2.5 py-1 text-[12px] font-semibold text-amber-200 backdrop-blur-sm">
               <Icon name="target" size={13} className="shrink-0" />

@@ -80,7 +80,7 @@ export interface HudState {
   hp: number; armor: number; money: number; stars: number; starsFlash: boolean;
   weapon: { id: number; name: string; mag: number; reserve: number; reloading: boolean };
   inCar: boolean; speed: number; gear: number; carHp: number; fuel: number; radio: string;
-  clock: string; objective: string; mission: string; timer: number;
+  clock: string; objective: string; mission: string; job: string; timer: number;
   subtitle: { speaker: string; text: string } | null; cine: boolean;
   banner: { title: string; sub: string; kind: 'pass' | 'fail' | 'info' } | null;
   toasts: { id: number; text: string; kind: ToastKind }[]; area: string; areaKey: number;

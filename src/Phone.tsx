@@ -239,7 +239,7 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
                     </button>
                   ) : (
                     <button className={sbtn + ' mt-1.5 w-full bg-amber-400 text-black'} disabled={!!activeJob}
-                      onClick={() => { game?.startJob(j.id); }}>
+                      onClick={() => { if (game?.startJob(j.id)) game.togglePhone(false); }}>
                       <Icon name="flag" size={15} /> Mesaiye başla · ~${j.pay.toLocaleString('tr-TR')}
                     </button>
                   )}

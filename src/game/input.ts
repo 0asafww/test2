@@ -4,6 +4,7 @@ import type { Game } from './Game';
 import { clamp } from './physics';
 import { applyGfx } from './gfx';
 import { emitHud } from './hudstate';
+import { DAY_RATE_DEFAULT, migrateDayRate, normalizeDayRate } from './daycycle';
 
 // Varsayılan tuş atamaları burada tutulur: input.ts Game'i değer olarak import etmez
 // (döngüsel bağımlılık olmasın); Game.DEFAULT_BINDS bu sabite bağlanır.
@@ -16,9 +17,24 @@ export function rebuildRemap(g: Game) {
 }
 export function setBind(g: Game, action: string, code: string) { g.binds[action] = code; rebuildRemap(g); saveOpts(g); emitHud(g, true); }
 export function resetBinds(g: Game) { g.binds = { ...DEFAULT_BINDS }; rebuildRemap(g); saveOpts(g); emitHud(g, true); }
-export function setOpt(g: Game, k: string, v: never) { (g.opts as Record<string, unknown>)[k] = v; saveOpts(g); emitHud(g, true); }
-export function saveOpts(g: Game) { try { localStorage.setItem('neoncoast_opts_v1', JSON.stringify({ o: g.opts, b: g.binds })); } catch { /* */ } }
-export function loadOpts(g: Game) { try { const r = JSON.parse(localStorage.getItem('neoncoast_opts_v1') || 'null'); if (r) { Object.assign(g.opts, r.o); Object.assign(g.binds, r.b); rebuildRemap(g); } } catch { /* */ } }
+const OPTS_VERSION = 2;
+export function setOpt(g: Game, k: string, v: never) {
+  (g.opts as Record<string, unknown>)[k] = k === 'dayRate' ? normalizeDayRate(v) : v;
+  saveOpts(g); emitHud(g, true);
+}
+export function saveOpts(g: Game) { try { localStorage.setItem('neoncoast_opts_v1', JSON.stringify({ version: OPTS_VERSION, o: g.opts, b: g.binds })); } catch { /* */ } }
+export function loadOpts(g: Game) {
+  try {
+    const r = JSON.parse(localStorage.getItem('neoncoast_opts_v1') || 'null');
+    if (!r || typeof r !== 'object') return;
+    const legacy = r.version !== OPTS_VERSION;
+    Object.assign(g.opts, r.o && typeof r.o === 'object' ? r.o : {});
+    g.opts.dayRate = migrateDayRate(g.opts.dayRate, legacy);
+    Object.assign(g.binds, r.b && typeof r.b === 'object' ? r.b : {});
+    rebuildRemap(g);
+    if (legacy) saveOpts(g);
+  } catch { g.opts.dayRate = DAY_RATE_DEFAULT; }
+}
 export function rm(g: Game, code: string) { return g.remap[code] ?? code; }
 
 export function on(g: Game, t: EventTarget, n: string, f: (e: never) => void) {

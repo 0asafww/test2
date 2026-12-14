@@ -85,7 +85,7 @@ export class World {
   readonly open: OpenWorld;
   private focusX = 0;
   private focusZ = 0;
-  hour = 17.6;
+  hour = 9;
   night = 0;
   sunDir = new THREE.Vector3(0, 1, 0);
   sun: THREE.DirectionalLight;
@@ -383,6 +383,7 @@ export class World {
     for (const c of this.clouds) (c.material as THREE.SpriteMaterial).color.copy(cloudCol);
   }
   private sunTo = new THREE.Vector3(0, 1, 0);
+  get fogBaseColor() { return this.fogCol; }
 
   updateEnv(force = false) {
     if (!force && Math.abs(this.hour - this.lastEnv) < 0.4 && !(this.hour < this.lastEnv - 5)) return;
