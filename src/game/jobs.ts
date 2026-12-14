@@ -246,7 +246,6 @@ export class Jobs {
     else if (id === 'pizza') this.startPizza();
     else if (id === 'bus') this.startBus();
     else this.startHeist();
-    this.g.emitHud?.(true);
     return true;
   }
 
@@ -389,7 +388,7 @@ export class Jobs {
       }
       if (d < 8) {
         const level = this.level('pizza');
-        const pay = jobPay(45, distance(tgt, this.pizzerias[0]), level, r.heat);
+        const pay = jobPay(45, distance(tgt, [this.pizzerias[0].x, this.pizzerias[0].z]), level, r.heat);
         this.payRun(pay, 'job:pizza', 8 + Math.round(pay / 12));
         const cold = r.heat < 0.7;
         g.hud.progress = '';
@@ -414,7 +413,7 @@ export class Jobs {
     this.setObj('Otobüse bin');
   }
   private updateBusJob(dt: number) {
-    const r = this.run!, g = this.g, pl = g.pl, bus = r.car;
+    const r = this.run!, g = this.g, bus = r.car;
     if (!bus || !g.cars.includes(bus)) { this.stop('Otobüs yok oldu'); return; }
     if (r.phase === 0) {
       if (g.inCar === bus) { r.phase = 1; r.stop = -1; this.nextStop(); }

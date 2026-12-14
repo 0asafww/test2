@@ -246,7 +246,8 @@ export class RoadNet {
   profileAt(x: number, z: number, maxR = PROFILE_REACH): RoadProfile | null {
     const ci = Math.floor(x / 16), cj = Math.floor(z / 16);
     const rings = Math.min(6, Math.ceil(maxR / 16));
-    let bd = maxR * maxR, best: SegRec | null = null, bt = 0;
+    const hit: RoadProfile = { d: 0, y: 0, lane: 0, edge: 0 };
+    let bd = maxR * maxR, found = false;
     for (let ring = 0; ring <= rings; ring++) {
       for (let i = ci - ring; i <= ci + ring; i++) {
         for (let j = cj - ring; j <= cj + ring; j++) {
@@ -259,15 +260,21 @@ export class RoadNet {
             const t = Math.max(0, Math.min(1, ((x - r.ax) * dx + (z - r.az) * dz) / (dx * dx + dz * dz || 1)));
             const ex = r.ax + dx * t - x, ez = r.az + dz * t - z;
             const d2 = ex * ex + ez * ez;
-            if (d2 < bd) { bd = d2; best = r; bt = t; }
+            if (d2 >= bd) continue;
+            bd = d2;
+            found = true;
+            hit.y = r.ya + (r.yb - r.ya) * t;
+            hit.lane = r.lane;
+            hit.edge = r.edge;
           }
         }
       }
       // Taranmamış halkalar en az ring*16 m uzakta: daha yakın parça çıkamaz.
-      if (best && bd <= ring * ring * 256) break;
+      if (found && bd <= ring * ring * 256) break;
     }
-    if (!best) return null;
-    return { d: Math.sqrt(bd), y: best.ya + (best.yb - best.ya) * bt, lane: best.lane, edge: best.edge };
+    if (!found) return null;
+    hit.d = Math.sqrt(bd);
+    return hit;
   }
 
   /** Kaplama kenarına (asfalt + kaldırım) kesin uzaklık: bitki ve mobilya yeri. */
