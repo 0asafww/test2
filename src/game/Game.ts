@@ -1787,7 +1787,8 @@ export class Game {
     let adj = 0;
     if (this.stars > 0 && this.stars < 3 && !pl.dead && this.bustedT <= 0) for (const p of this.peds) if (p.kind === 'cop' && p.state === 'arrest' && Math.hypot(p.x - pl.x, p.z - pl.z) < 3.2) adj++;
     const speed = this.inCar ? Math.hypot(this.inCar.vx, this.inCar.vz) : Math.hypot(pl.vx, pl.vz);
-    if (adj > 0 && speed < 4.5 && !this.swimming) this.arrestT += dt * (adj > 1 ? 1.4 : 1); else this.arrestT = Math.max(0, this.arrestT - dt * 1.5);
+    // Araç içinde tutuklama yok: polis ancak yaya yakalayınca tutuklar.
+    if (!this.inCar && adj > 0 && speed < 4.5 && !this.swimming) this.arrestT += dt * (adj > 1 ? 1.4 : 1); else this.arrestT = Math.max(0, this.arrestT - dt * 1.5);
     if (this.arrestT > 2.4) this.bust();
   }
   bust() {
@@ -2231,8 +2232,6 @@ export class Game {
   // ---------------------------------------------------------------- polis & arananlar
   private lastSeen = { x: 0, z: 0 };
   private roadblockT = 0;
-  /** Araç içinde tutuklanma sayacı: polis araçları etrafını sarınca dolar. */
-  private carArrestT = 0;
   /** 3+ yıldızda oyuncunun ilerlediği yönde, ilerideki kavşağa park etmiş barikat aracı. */
   private spawnRoadblock() {
     const v = this.targetVel;
@@ -2284,7 +2283,7 @@ export class Game {
         const d = Math.hypot(c.x - this.targetPos.x, c.z - this.targetPos.z);
         if (d < 30 || (d < 85 && !lineBlocked(this.col, c.x, c.z, this.targetPos.x, this.targetPos.z, 0.8))) seen = true; // görüş hattı kesilince gözden kaybolursun
         if (d > 340) { this.removeCar(c); continue; }
-        // Yaya polis çıkarma: oyuncu araçta ama durmuşsa da inerler (araçta tutuklama).
+        // Yaya polis çıkarma: oyuncu yavaşsa ekip araçtan iner.
         const playerSlow = !this.inCar || Math.hypot(this.inCar.vx, this.inCar.vz) < 3;
         if (playerSlow && d < 30 && Math.hypot(c.vx, c.vz) < 10 && !c.copsSpawned && copPedCount < 2 + this.stars * 2) {
           c.copsSpawned = true; c.mode = 'idle'; c.driver = 'none'; c.hand = true;
@@ -2305,17 +2304,6 @@ export class Game {
           }
         }
       }
-      // ARAÇ İÇİNDE TUTUKLAMA: araç durunca etrafı saran ekipler 2,2 sn içinde
-      // kapıyı açar. Eskiden araçtayken hiç tutuklanmıyordun.
-      if (this.inCar && !pl.dead) {
-        const sp = Math.hypot(this.inCar.vx, this.inCar.vz);
-        let near = 0;
-        for (const c of cops) if (Math.hypot(c.x - this.inCar.x, c.z - this.inCar.z) < 13) near++;
-        if (near > 0 && sp < 2.5) this.carArrestT += dt * Math.min(2, near);
-        else this.carArrestT = Math.max(0, this.carArrestT - dt * 1.6);
-        if (this.carArrestT > 0.6 && this.carArrestT - dt * Math.min(2, near) <= 0.6) this.toast('Polis aracı çevirdi — teslim ol!', 'danger');
-        if (this.carArrestT > 2.2) { this.carArrestT = 0; this.bust(); }
-      } else this.carArrestT = Math.max(0, this.carArrestT - dt);
       for (const p of this.peds) {
         if (p.kind === 'cop' && p.state !== 'dead') {
           if (!p.hostile) { p.hostile = true; p.warned = false; p.state = this.stars >= 3 ? 'attack' : 'arrest'; }

@@ -7,7 +7,7 @@
 // NPC otobüsü her zaman güncellenir.
 import * as THREE from 'three';
 import type { Game } from './Game';
-import { WM, cityRoadside, hubRoadside } from './worldmap';
+import { WM, cityRoadside } from './worldmap';
 import { groundHeight, rand, clamp } from './physics';
 import { propGeo, propMaterial } from './streetprops';
 import type { Car, Ped } from './types';
@@ -836,31 +836,24 @@ export class Jobs {
     this.group.add(m);
   }
 
-  /** Kargo deposu: açık kepenkli tek bina, raflar ve koliler; rampa önünde. */
+  /** Planlayıcının kargo/çekici için ayırdığı parsel. */
+  private depotParcel(use: 'cargo' | 'tow') {
+    return WM.parcels.find((p) => p.use === use) ?? null;
+  }
+
+  /** Kargo deposu: parselin içine kurulur; rampa yola bakar. */
   private buildCargo() {
     const g = this.g;
-    for (let k = 0; k < 24 && !this.cargo; k++) {
-      // Son denemeler şehir ana yolunun kenarına kurar: depo her zaman var.
-      const forced = k >= 20;
-      const [sx, sz] = forced
-        ? hubRoadside(0, 66 + (k - 20) * 9, (k - 20) % 2 ? 1 : -1)
-        : cityRoadside(Math.floor(Math.random() * 900) + 211, 26 + Math.random() * 16, Math.random() < 0.5 ? 1 : -1);
-      const hit = WM.roads.nearest(sx, sz, 70);
-      if (!hit) continue;
-      const e = WM.roads.edges[hit.edge];
-      let ox = sx - hit.x, oz = sz - hit.z;
-      const ol = Math.hypot(ox, oz);
-      if (ol < 1) continue;
-      ox /= ol; oz /= ol;
-      const half = e.width * 0.5 + 4.4;
-      const W = 20, D = 13, H = 6;
-      const [x, z] = g.snapFree(hit.x + ox * (half + 2.4 + D / 2), hit.z + oz * (half + 2.4 + D / 2), 4);
-      const y = groundHeight(x, z);
-      if (y < 0.5 || WM.map.slopeAt(x, z) > 0.16 || WM.map.isWater(x, z)) continue;
-      if (!forced && this.pizzerias.some((p) => Math.hypot(p.x - x, p.z - z) < 80)) continue;
-      if (!forced && this.depots.some((p) => Math.hypot(p.x - x, p.z - z) < 80)) continue;
-      const yaw = Math.atan2(-ox, -oz);
-      const ca = Math.cos(yaw), sa = Math.sin(yaw);
+    const par = this.depotParcel('cargo');
+    if (!par) return;
+    const W = 20, D = 13, H = 6, set = 2.6;
+    const x = par.face.x + par.inward.x * (set + D / 2);
+    const z = par.face.z + par.inward.z * (set + D / 2);
+    const y = groundHeight(x, z);
+    if (y < 0.5) return;
+    const yaw = Math.atan2(-par.inward.x, -par.inward.z);
+    const ca = Math.cos(yaw), sa = Math.sin(yaw);
+    {
       const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
       // ---- beton zemin, arka ve yan duvarlar (ön açık: içeri yürünür)
       this.box(W, 0.4, D, x, y + 0.2, z, yaw, 0x70767e);
@@ -916,7 +909,7 @@ export class Jobs {
         const hz2 = Math.abs((w2 / 2) * sa) + Math.abs((d2 / 2) * ca) + 0.2;
         g.col.addBox({ minX: bx0 - hx2, maxX: bx0 + hx2, minZ: bz0 - hz2, maxZ: bz0 + hz2, h: y + H });
       }
-      const [vx, vz] = P(0, -D / 2 - 5.6);
+      const [vx, vz] = P(0, -D / 2 - 2.4);
       this.cargo = { x, z, yaw, van: [vx, vz] };
     }
   }
@@ -924,24 +917,15 @@ export class Jobs {
   /** Çekici garajı: ofis, kanopi, iki arızalı araç ve çekici tabelası. */
   private buildTowYard() {
     const g = this.g;
-    for (let k = 0; k < 24 && !this.towYard; k++) {
-      const [sx, sz] = cityRoadside(Math.floor(Math.random() * 900) + 419, 24 + Math.random() * 18, Math.random() < 0.5 ? 1 : -1);
-      const hit = WM.roads.nearest(sx, sz, 70);
-      if (!hit) continue;
-      const e = WM.roads.edges[hit.edge];
-      let ox = sx - hit.x, oz = sz - hit.z;
-      const ol = Math.hypot(ox, oz);
-      if (ol < 1) continue;
-      ox /= ol; oz /= ol;
-      const half = e.width * 0.5 + 4.2;
-      const W = 13, D = 10, H = 4.2;
-      const [x, z] = g.snapFree(hit.x + ox * (half + 2.2 + D / 2), hit.z + oz * (half + 2.2 + D / 2), 3.4);
-      const y = groundHeight(x, z);
-      if (y < 0.5 || WM.map.slopeAt(x, z) > 0.17 || WM.map.isWater(x, z)) continue;
-      if (this.pizzerias.some((p) => Math.hypot(p.x - x, p.z - z) < 70)) continue;
-      if (this.depots.some((p) => Math.hypot(p.x - x, p.z - z) < 70)) continue;
-      if (this.cargo && Math.hypot(this.cargo.x - x, this.cargo.z - z) < 80) continue;
-      const yaw = Math.atan2(-ox, -oz);
+    const par = this.depotParcel('tow');
+    if (!par) return;
+    const W = 13, D = 10, H = 4.2, set = 2.2;
+    const x = par.face.x + par.inward.x * (set + D / 2);
+    const z = par.face.z + par.inward.z * (set + D / 2);
+    const y = groundHeight(x, z);
+    if (y < 0.5) return;
+    const yaw = Math.atan2(-par.inward.x, -par.inward.z);
+    {
       const ca = Math.cos(yaw), sa = Math.sin(yaw);
       const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
       // ---- ofis (küçük bina, cam cephe) + garaj kanopisi
@@ -983,7 +967,7 @@ export class Jobs {
   private startCargo() {
     const r = this.run!, g = this.g, c = this.cargo;
     if (!c) { this.stop('Kargo deposu yok'); return; }
-    r.car = g.spawnCar('van', 0x2f6f9a, c.van[0], c.van[1], c.yaw, 'none', 'idle', true);
+    r.car = g.spawnCar('van', 0x2f6f9a, c.van[0], c.van[1], c.yaw + Math.PI / 2, 'none', 'idle', true);
     this.piles = [];
     const ca = Math.cos(c.yaw), sa = Math.sin(c.yaw);
     for (let i = 0; i < 8; i++) {

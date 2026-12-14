@@ -27,6 +27,13 @@ function aiDrive(g: Game, c: Car, dt: number) {
       tx = tg.x + tvel.x * 0.5; tz = tg.z + tvel.z * 0.5; vt = disp ? 22 : 25 + g.stars * 2;
       if (disp) vt = Math.min(vt, Math.max(0, 1.2 + (d - 12) * 0.9));
       else if (d < 14 && !g.inCar) vt = 8;
+      // Oyuncu araçtayken polis tampon yapmaz: güvenli mesafede izler.
+      if (!disp && g.inCar && d < 26) {
+        const ux = (tg.x - c.x) / (d || 1), uz = (tg.z - c.z) / (d || 1), keep = 10;
+        tx = tg.x - ux * keep; tz = tg.z - uz * keep;
+        vt = Math.min(vt, Math.max(0, Math.hypot(g.targetVel.x, g.targetVel.z) + 3));
+        if (d < keep + 2) vt = 0;
+      }
     } else {
       vt = 20;
       if (disp) {
@@ -61,21 +68,21 @@ function aiDrive(g: Game, c: Car, dt: number) {
   else vt *= 1 - Math.min(0.5, Math.abs(diff) * 0.45);
 
   // Engel algılama
-  let block = false;
+  let block = false, playerBlock = false;
   const look = 7 + Math.max(0, vF) * 0.9;
   const rx = -fz, rz = fx;
-  const chk = (x: number, z: number, wid: number) => {
+  const chk = (x: number, z: number, wid: number, isPlayer = false) => {
     const dx = x - c.x, dz = z - c.z;
     const lf = dx * fx + dz * fz, lr = dx * rx + dz * rz;
-    if (lf > 1 && lf < look && Math.abs(lr) < wid) block = true;
+    if (lf > 1 && lf < look && Math.abs(lr) < wid) { block = true; if (isPlayer) playerBlock = true; }
   };
-  for (const o of g.cars) if (o !== c && !(chasing && c.clear && o.driver === 'player')) chk(o.x, o.z, 2.4);
+  for (const o of g.cars) if (o !== c && !(chasing && c.clear && o.driver === 'player' && !g.inCar)) chk(o.x, o.z, 2.4, o.driver === 'player');
   if (!chasing || !c.clear || disp) {
     for (const p of g.peds) if (p.state !== 'dead') chk(p.x, p.z, 2.1);
     if (!g.inCar) chk(g.player.x, g.player.z, 1.9);
   }
   let thr = clamp((vt - vF) * 0.5, -1, 1), brake = 0;
-  if (block && !(chasing && c.clear && g.stars >= 2 && look > 12)) { thr = 0; brake = 1; c.blocked += dt; } else c.blocked = Math.max(0, c.blocked - dt);
+  if (block && (playerBlock || !(chasing && c.clear && g.stars >= 2 && look > 12))) { thr = 0; brake = 1; c.blocked += dt; } else c.blocked = Math.max(0, c.blocked - dt);
   if (vF > vt + 4) brake = 0.5;
   if (c.waitRed && vF > vt + 0.4) { brake = Math.max(brake, clamp((vF - vt) * 0.4, 0.25, 1)); thr = 0; }
   if (c.waitRed && vt < 2 && vF > 0.3) { brake = Math.max(brake, 0.7); thr = 0; }
