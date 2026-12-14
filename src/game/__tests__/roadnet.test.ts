@@ -128,6 +128,23 @@ describe('roadnet', () => {
   });
 
   it('koridor dışında arazi doğal yüksekliğe döner', () => {
+    // Bir noktaya en yakın kaplama kenarı: başka bir yolun koridoru da sayılır.
+    const nearestGap = (x: number, z: number) => {
+      let best = Infinity;
+      for (const o of net.edges) {
+        if (o.deck.some((d) => d !== DECK.None)) continue;
+        const lane = o.width * 0.5;
+        const walk = o.cls === RC.Highway ? 1.8 : Math.max(1.8, sidewalkWidth(o.cls, o.street));
+        for (let i = 0; i + 1 < o.xs.length; i++) {
+          const ax = o.xs[i], az = o.zs[i], dx = o.xs[i + 1] - ax, dz = o.zs[i + 1] - az;
+          const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+          const gap = Math.hypot(ax + dx * t - x, az + dz * t - z) - (lane + walk);
+          if (gap < best) best = gap;
+        }
+      }
+      return best;
+    };
+    let checked = 0;
     for (const e of net.edges) {
       if (e.xs.length < 3 || e.deck.some((d) => d !== DECK.None)) continue;
       const mid = Math.floor(e.xs.length / 2);
@@ -138,9 +155,13 @@ describe('roadnet', () => {
       const l = Math.hypot(dx, dz) || 1;
       const nx = dz / l, nz = -dx / l;
       const x = e.xs[mid] + nx * (half + 40), z = e.zs[mid] + nz * (half + 40);
+      // Başka bir yolun kaplaması bu noktaya değiyorsa orada yüzey vardır: atla.
+      if (nearestGap(x, z) <= 1) continue;
       // Yoldan uzakta kaplama yok: doğal arazi ve yokuş fiziği korunur.
       expect(net.surfaceAt(x, z)).toBeNull();
       expect(net.terrainAt(x, z)).toBeCloseTo(net.groundAt(x, z), 1);
+      checked++;
     }
+    expect(checked).toBeGreaterThan(3);
   });
 });
