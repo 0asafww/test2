@@ -496,7 +496,6 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
 
   const hubEdges: [number, number][] = [];
   const inTree = new Set<number>([0]);
-  const hubPairs = new Set<number>();
   while (inTree.size < live.length) {
     let bi = -1, bj = -1, bd = 1e18;
     for (const i of inTree) {
@@ -508,18 +507,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     }
     inTree.add(bj);
     hubEdges.push([bi, bj]);
-    hubPairs.add(pairKey(bi, bj));
   }
-  const extra: { i: number; j: number; d: number }[] = [];
-  for (let i = 0; i < live.length; i++) {
-    for (let j = i + 1; j < live.length; j++) {
-      if (hubPairs.has(pairKey(i, j))) continue;
-      const d = Math.hypot(live[i].x - live[j].x, live[i].z - live[j].z);
-      if (d < 900) extra.push({ i, j, d });
-    }
-  }
-  extra.sort((p, q) => p.d - q.d);
-  for (const e of extra.slice(0, 3)) hubEdges.push([e.i, e.j]);
 
   const heap = new MinHeap();
   const routeGrid = (ax: number, az: number, bx: number, bz: number) => {
