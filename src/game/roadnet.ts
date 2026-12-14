@@ -48,6 +48,7 @@ export class RoadNet {
   private grid = new Map<number, number[]>();
   private deckGrid = new Map<number, number[]>();
   private ground: Float32Array | null = null;
+  private terrain: Float32Array | null = null;
   private gn = 0;
   readonly gres = 4;
   private map: MapData;
@@ -71,42 +72,72 @@ export class RoadNet {
         }
       }
     }
-    this.bake();
+    this.buildGrid();
   }
 
-  private bake() {
+  private buildGrid() {
     const H = this.map.half, R = this.gres;
     const n = Math.floor((H * 2) / R) + 1;
     const ground = new Float32Array(n * n);
+    const terrain = new Float32Array(n * n);
     const best = new Float32Array(n * n).fill(1e9);
     const by = new Float32Array(n * n);
     const bh = new Float32Array(n * n);
+    const bw = new Float32Array(n * n);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) ground[j * n + i] = this.map.heightAt(i * R - H, j * R - H);
     for (const e of this.edges) {
       const half = e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3;
       const reach = half + 16;
-      for (let s = 0; s < e.xs.length; s++) {
+      const lane = e.width * 0.5;
+      // Yol profili artık segment segment örneklenir: bir hücrenin yüksekliği en
+      // yakın örnek noktasından değil, en yakın segment üzerindeki izdüşümünden
+      // gelir. 8 m aralıklı noktaları tek tek kullanmak eğimli yollarda zemini
+      // basamaklandırıyor, arazi asfaltın üstüne taşıyor ve yol zemine yapışmış
+      // bir renk deseni gibi görünüyordu.
+      for (let s = 0; s + 1 < e.xs.length; s++) {
         if (e.deck[s] === DECK.Bridge) continue;
-        const cx = (e.xs[s] + H) / R, cz = (e.zs[s] + H) / R, rc = Math.ceil(reach / R);
-        const i0 = Math.max(0, Math.floor(cx - rc)), i1 = Math.min(n - 1, Math.ceil(cx + rc));
-        const j0 = Math.max(0, Math.floor(cz - rc)), j1 = Math.min(n - 1, Math.ceil(cz + rc));
+        const ax = e.xs[s], az = e.zs[s], bx = e.xs[s + 1], bz = e.zs[s + 1];
+        const dx = bx - ax, dz = bz - az;
+        const len2 = dx * dx + dz * dz || 1;
+        const y0 = e.ys[s], y1 = e.ys[s + 1];
+        const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - reach + H) / R));
+        const i1 = Math.min(n - 1, Math.ceil((Math.max(ax, bx) + reach + H) / R));
+        const j0 = Math.max(0, Math.floor((Math.min(az, bz) - reach + H) / R));
+        const j1 = Math.min(n - 1, Math.ceil((Math.max(az, bz) + reach + H) / R));
         for (let j = j0; j <= j1; j++) {
+          const pz = j * R - H;
           for (let i = i0; i <= i1; i++) {
-            const d = Math.hypot(i * R - H - e.xs[s], j * R - H - e.zs[s]);
+            const px = i * R - H;
+            const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2));
+            const d = Math.hypot(ax + dx * t - px, az + dz * t - pz);
             if (d > reach) continue;
             const k = j * n + i;
-            if (d < best[k]) { best[k] = d; by[k] = e.ys[s]; bh[k] = half; }
+            if (d < best[k]) { best[k] = d; by[k] = y0 + (y1 - y0) * t; bh[k] = half; bw[k] = lane; }
           }
         }
       }
     }
     for (let k = 0; k < n * n; k++) {
-      if (best[k] >= 1e8) continue;
+      if (best[k] >= 1e8) { terrain[k] = ground[k]; continue; }
       const d = best[k], h = bh[k];
       ground[k] = d <= h ? by[k] : lerp(by[k], ground[k], smooth(h, h + 16, d));
+      // Arazi kaplamanın altında tutulur: asfalt şeridi tabanın üstünde durur,
+      // kaldırımda arazi kaplama seviyesine oturur (bordür yüksekliği kadar fark).
+      terrain[k] = d <= bw[k] ? by[k] - 0.08 : d <= h ? by[k] : ground[k];
     }
     this.ground = ground;
+    this.terrain = terrain;
     this.gn = n;
+  }
+
+  private sample(grid: Float32Array | null, x: number, z: number) {
+    if (!grid) return NaN;
+    const n = this.gn, R = this.gres, H = this.map.half;
+    const fx = (x + H) / R, fz = (z + H) / R;
+    const i0 = Math.max(0, Math.min(n - 2, Math.floor(fx))), j0 = Math.max(0, Math.min(n - 2, Math.floor(fz)));
+    const tx = Math.max(0, Math.min(1, fx - i0)), tz = Math.max(0, Math.min(1, fz - j0));
+    const a = grid[j0 * n + i0], b = grid[j0 * n + i0 + 1], c = grid[(j0 + 1) * n + i0], d = grid[(j0 + 1) * n + i0 + 1];
+    return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
   }
 
   deckAt(x: number, z: number, refY?: number): number | null {
@@ -157,15 +188,23 @@ export class RoadNet {
     return best;
   }
 
+  /** Yürünebilir/sürülebilir yüzey: asfalt, kaldırım ve arazi tek profilde. */
   groundAt(x: number, z: number) {
     const g = this.ground;
     if (!g) return this.groundAtExact(x, z);
-    const n = this.gn, R = this.gres, H = this.map.half;
-    const fx = (x + H) / R, fz = (z + H) / R;
-    const i0 = Math.max(0, Math.min(n - 2, Math.floor(fx))), j0 = Math.max(0, Math.min(n - 2, Math.floor(fz)));
-    const tx = Math.max(0, Math.min(1, fx - i0)), tz = Math.max(0, Math.min(1, fz - j0));
-    const a = g[j0 * n + i0], b = g[j0 * n + i0 + 1], c = g[(j0 + 1) * n + i0], d = g[(j0 + 1) * n + i0 + 1];
-    return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
+    return this.sample(g, x, z);
+  }
+
+  /**
+   * Arazi mesh'inin yüksekliği. Asfalt şeridinin ve kaldırımın altında kalır;
+   * böylece kaplama zemine yapışmış bir desen değil, üstte duran bir katman olur
+   * ve arazinin kaba üçgenleri yolu yiyemez.
+   */
+  terrainAt(x: number, z: number) {
+    const t = this.terrain;
+    const g = this.ground;
+    if (!t && !g) return this.map.heightAt(x, z);
+    return this.sample(t ?? g, x, z);
   }
 
   groundAtExact(x: number, z: number) {

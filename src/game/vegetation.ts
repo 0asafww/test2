@@ -252,7 +252,10 @@ export function buildVegetation(ctx: VegCtx): VegResult {
     if (ctx.inPark && ctx.inPark(x, z)) return false;
     if (!roadClear(x, z)) return false;
     const hit = roads.nearest(x, z, minRoad + 6);
-    if (hit && hit.d < minRoad) return false;
+    if (hit) {
+      const e = roads.edges[hit.edge];
+      if (hit.d < e.width * 0.5 + minRoad) return false;
+    }
     return true;
   };
 

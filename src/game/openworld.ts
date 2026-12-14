@@ -218,6 +218,29 @@ function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, li
   }
 }
 
+/**
+ * Bordür dikey yüzü: kaplamanın kenarını araziye dik bir şeritle bağlar.
+ * Yatay bir şerit alçak kamera açısında görünmediği için asfalt zemine
+ * yapışmış bir desen gibi okunuyordu; bu yüz asfaltı gerçek bir katman yapar.
+ */
+function curbFace(e: REdge, i0: number, i1: number, off: number, lo: number, hi: number, pos: number[], uv: number[], col: number[], idx: number[], tint: [number, number, number]) {
+  const base = pos.length / 3;
+  for (let i = i0; i <= i1; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(e.xs.length - 1, i + 1);
+    const dx = e.xs[b] - e.xs[a], dz = e.zs[b] - e.zs[a];
+    const l = Math.hypot(dx, dz) || 1;
+    const nx = dz / l, nz = -dx / l;
+    const x = e.xs[i] + nx * off, z = e.zs[i] + nz * off, y = e.ys[i];
+    pos.push(x, y + hi, z, x, y + lo, z);
+    uv.push(0, 0, 0, 0);
+    for (let k = 0; k < 2; k++) col.push(tint[0], tint[1], tint[2]);
+  }
+  for (let k = 0; k < i1 - i0; k++) {
+    const a = base + k * 2;
+    idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+}
+
 export class OpenWorld {
   readonly group = new THREE.Group();
   readonly buildings: Building[];
@@ -461,7 +484,7 @@ export class OpenWorld {
     for (let j = 0; j <= n; j++) {
       for (let i = 0; i <= n; i++) {
         const x = x0 + i * res, z = z0 + j * res, k = j * (n + 1) + i;
-        const y = roads.groundAt(x, z);
+        const y = roads.terrainAt(x, z);
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
         map.normalAt(x, z, nv);
         nor[k * 3] = nv.x; nor[k * 3 + 1] = nv.y; nor[k * 3 + 2] = nv.z;
@@ -567,6 +590,8 @@ export class OpenWorld {
           // Bordür: kaldırımın yol kenarındaki ince koyu şerit (kaldırımı yoldan ayırır)
           ribbon(e, runStart, iEnd, e.width / 2 - 0.02, e.width / 2 + 0.24, 0.2, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -e.width / 2 - 0.24, -e.width / 2 + 0.02, 0.2, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
+          curbFace(e, runStart, iEnd, e.width / 2 + 0.24, -0.34, 0.2, sp, su, sc, si, [0.5, 0.49, 0.46]);
+          curbFace(e, runStart, iEnd, -e.width / 2 - 0.24, -0.34, 0.2, sp, su, sc, si, [0.5, 0.49, 0.46]);
         } else {
           ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 1.8, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -e.width / 2 - 1.8, -e.width / 2, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
