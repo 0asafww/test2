@@ -236,7 +236,10 @@ export function Phone({ h, game }: { h: HudState; game: Game | null }) {
                 </div>
               ))}
               <div className="px-1 pt-1 text-[11px] leading-snug opacity-60">
-                Hedef haritada sarı işaretle görünür. Otobüs hattı sen çalışmasan da işler: durakta yolcu bekler, NPC otobüsü durup indirir bindirir.
+                Hedef haritada sarı işaretle görünür. Takside araç yanında belirir, müşteriyi işarette al.
+                Pizza şubesine kapıda E ile gir, siparişi tezgahtan al (sıcak giderse tam ücret).
+                Otobüs hattı sen çalışmasan da işler: durakta yolcu bekler, NPC otobüsü indirir bindirir.
+                Soygunda depo alarmı çalarsa polis gelir — ganimeti kamyonete yükle, bölgeden uzaklaş.
               </div>
             </div>
           )}

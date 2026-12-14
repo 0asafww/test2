@@ -74,6 +74,7 @@ export class Venues {
       barber: { file: 'm_Casual', at: [-4, -4.4] },
       gym: { file: 'm_Casual2', at: [-6.4, -4.0] },
       club: { file: 'm_Suit', at: [0, -7.0] },
+      pizzeria: { file: 'm_Worker', at: [-1.6, -6.6] },
     };
     const s = spec[id]; if (!s) return;
     try {
@@ -154,9 +155,19 @@ export class Venues {
   /** E ile kullanılan noktalar. true = işlendi. */
   use(sid: string): boolean {
     const g = this.g;
-    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym', 'police', 'club'];
+    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym', 'police', 'club', 'pizzeria'];
     const vid = enterIds.find((v) => v === sid);
     if (vid) { this.enter(vid); return true; }
+    if (sid === 'pizza_counter') {
+      // Tezgâhtan sipariş: pizza mesaisi sürüyorsa sıcak pizza eline geçer.
+      if (g.jobs?.collectPizza()) return true;
+      g.toast('Tezgâh yalnız kuryeye pizza verir — telefondan "Pizza Dağıtımı" mesaisi başlat');
+      return true;
+    }
+    if (sid === 'pizzeria_menu') {
+      g.toast('Menü: Margarita $45 · Pepperoni $55 · Napoliten $60 · sıcak teslim, tam ücret');
+      return true;
+    }
     if (sid.endsWith('_exit')) { if (this.current) this.exit(); return true; }
     if (sid === 'gun_counter') { g.openShop('gun'); return true; }
     if (sid === 'police_counter') { g.openShop('police'); return true; }
@@ -275,6 +286,10 @@ export class Venues {
       push('club_bar', X, Z - 7.2, 'Bardan içki al (+25 can)', '#ff3fa4', '●', 2.2);
       push('club_dance', X + 2.0, Z + 1.0, 'Pistte dans et (+20 can, 30 dk)', '#38e8ff', '♪', 2.4);
       push('club_dj', X - 11.0, Z - 1.2, 'DJ’e parça iste', '#ffd23f', '♫', 2.0);
+    } else if (id === 'pizzeria') {
+      // Tezgâhın önü: kurye siparişi buradan alır (mesai sürüyorsa).
+      push('pizza_counter', X - 2.4, Z - 5.2, 'Siparişi tezgahtan al', '#ffb347', '▣', 2.4);
+      push('pizzeria_menu', X + 9.2, Z - 5.6, 'Menüyü oku', '#ffd9a0', '▤', 1.8);
     }
   }
 
