@@ -19,10 +19,31 @@ export function signalPhase(s: Signal, group: number, time: number) {
   return t < 9 ? 2 : t < 11 ? 1 : 0;
 }
 export interface RoadHit { d: number; edge: number; i: number; x: number; z: number; y: number }
+interface SegRec { ei: number; i: number; ax: number; az: number; bx: number; bz: number; lane: number; half: number }
 
 const WIDTH = [14, 11, 8];
 const SAMPLE = 8;
 const GRADE = 0.13;
+
+// ---- Yol profili ----
+// Görsel kaplama, arazi örgüsü ve fizik aynı profil sabitlerini kullanır.
+/** Asfalt üst yüzeyinin yol merkez çizgisinin üstündeki yüksekliği (m). */
+export const ROAD_LIFT = 0.05;
+/** Kaldırım üst yüzeyinin yol merkez çizgisinin üstündeki yüksekliği (m). */
+export const SIDEWALK_LIFT = 0.15;
+/** Yol koridoru altındaki arazi, asfaltın bu kadar altında kalır (m, işaretli). */
+export const TERRAIN_SHELF = -0.1;
+/** Kaldırım dışındaki düz çimen omuz (m). 4 m hücre köşegenini (5,66 m) kapsar. */
+export const SHOULDER_FLAT = 5;
+/** Omuzdan doğal araziye geçiş uzunluğu (m). */
+export const SHOULDER_RAMP = 14;
+/** Yol koridoru içeren hücrelerin en fazla arazi örgü çözünürlüğü (m). */
+export const ROAD_MESH_RES = 4;
+
+/** Bir yol kenarının asfalt ve kaldırım yarı genişlikleri (m). */
+export function roadBands(e: REdge) {
+  return { lane: e.width * 0.5, half: e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3 };
+}
 
 function rng(seed: number) {
   let a = seed | 0;
@@ -39,6 +60,34 @@ const smooth = (a: number, b: number, x: number) => {
 };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
+function segPointDist(ax: number, az: number, bx: number, bz: number, px: number, pz: number) {
+  const dx = bx - ax, dz = bz - az;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(ax + dx * t - px, az + dz * t - pz);
+}
+
+/** İki doğru parçası arasındaki en kısa mesafe (2B). */
+function segSegDist(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number) {
+  const cross = (ox: number, oz: number, px: number, pz: number, qx: number, qz: number) => (px - ox) * (qz - oz) - (pz - oz) * (qx - ox);
+  const d1 = cross(ax, az, bx, bz, cx, cz), d2 = cross(ax, az, bx, bz, dx, dz);
+  const d3 = cross(cx, cz, dx, dz, ax, az), d4 = cross(cx, cz, dx, dz, bx, bz);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+  return Math.min(
+    segPointDist(ax, az, bx, bz, cx, cz), segPointDist(ax, az, bx, bz, dx, dz),
+    segPointDist(cx, cz, dx, dz, ax, az), segPointDist(cx, cz, dx, dz, bx, bz),
+  );
+}
+
+/** Doğru parçası ile eksen hizalı dikdörtgen arasındaki en kısa mesafe (2B). */
+function segRectDist(ax: number, az: number, bx: number, bz: number, x0: number, z0: number, x1: number, z1: number) {
+  const inside = (x: number, z: number) => x >= x0 && x <= x1 && z >= z0 && z <= z1;
+  if (inside(ax, az) || inside(bx, bz)) return 0;
+  return Math.min(
+    segSegDist(ax, az, bx, bz, x0, z0, x1, z0), segSegDist(ax, az, bx, bz, x1, z0, x1, z1),
+    segSegDist(ax, az, bx, bz, x1, z1, x0, z1), segSegDist(ax, az, bx, bz, x0, z1, x0, z0),
+  );
+}
+
 export class RoadNet {
   nodes: RNode[] = [];
   edges: REdge[] = [];
@@ -47,6 +96,7 @@ export class RoadNet {
   signals = new Map<number, Signal>();
   private grid = new Map<number, number[]>();
   private deckGrid = new Map<number, number[]>();
+  private segRecs: SegRec[] = [];
   private ground: Float32Array | null = null;
   private terrain: Float32Array | null = null;
   private gn = 0;
@@ -59,6 +109,7 @@ export class RoadNet {
   index() {
     this.grid.clear();
     this.deckGrid.clear();
+    this.buildSegIndex();
     for (const e of this.edges) {
       for (let i = 0; i < e.xs.length; i++) {
         const k = this.key(Math.floor(e.xs[i] / 16), Math.floor(e.zs[i] / 16));
@@ -73,6 +124,46 @@ export class RoadNet {
       }
     }
     this.buildGrid();
+  }
+
+  /** Yol koridoru sorguları için segment listesi (önceden süzülür). */
+  private buildSegIndex() {
+    const recs: SegRec[] = [];
+    for (const e of this.edges) {
+      const { lane, half } = roadBands(e);
+      for (let i = 0; i + 1 < e.xs.length; i++) {
+        recs.push({ ei: e.id, i, ax: e.xs[i], az: e.zs[i], bx: e.xs[i + 1], bz: e.zs[i + 1], lane, half });
+      }
+    }
+    this.segRecs = recs;
+  }
+
+  /**
+   * Bir baz arazi hücresinin yol koridoruna (omuz dahil) değip değmediği.
+   * Değiyorsa hücre 4 m'lik alt hücrelere bölünür: kaba LOD üçgeni asfaltın
+   * üstüne köprü kuramaz.
+   */
+  refineCells(x0: number, z0: number, size: number, n: number, res: number): Uint8Array {
+    const out = new Uint8Array(n * n);
+    if (res <= ROAD_MESH_RES) { out.fill(1); return out; }
+    const x1 = x0 + size, z1 = z0 + size;
+    const near: SegRec[] = [];
+    for (const r of this.segRecs) {
+      const xa = Math.min(r.ax, r.bx) - r.half, xb = Math.max(r.ax, r.bx) + r.half;
+      const za = Math.min(r.az, r.bz) - r.half, zb = Math.max(r.az, r.bz) + r.half;
+      if (xb < x0 || xa > x1 || zb < z0 || za > z1) continue;
+      near.push(r);
+    }
+    if (!near.length) return out;
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const cx0 = x0 + i * res, cz0 = z0 + j * res, cx1 = cx0 + res, cz1 = cz0 + res;
+        for (const r of near) {
+          if (segRectDist(r.ax, r.az, r.bx, r.bz, cx0, cz0, cx1, cz1) <= r.half + 0.5) { out[j * n + i] = 1; break; }
+        }
+      }
+    }
+    return out;
   }
 
   private buildGrid() {
@@ -95,7 +186,9 @@ export class RoadNet {
       // basamaklandırıyor, arazi asfaltın üstüne taşıyor ve yol zemine yapışmış
       // bir renk deseni gibi görünüyordu.
       for (let s = 0; s + 1 < e.xs.length; s++) {
-        if (e.deck[s] === DECK.Bridge) continue;
+        // Köprü ve üst geçit güverteleri havada durur: altındaki arazi ve fizik
+        // doğal kalır, yoksa güvertedeki yükseklik zemine kopyalanır.
+        if (e.deck[s] !== DECK.None) continue;
         const ax = e.xs[s], az = e.zs[s], bx = e.xs[s + 1], bz = e.zs[s + 1];
         const dx = bx - ax, dz = bz - az;
         const len2 = dx * dx + dz * dz || 1;
@@ -119,11 +212,17 @@ export class RoadNet {
     }
     for (let k = 0; k < n * n; k++) {
       if (best[k] >= 1e8) { terrain[k] = ground[k]; continue; }
-      const d = best[k], h = bh[k];
-      ground[k] = d <= h ? by[k] : lerp(by[k], ground[k], smooth(h, h + 16, d));
-      // Arazi kaplamanın altında tutulur: asfalt şeridi tabanın üstünde durur,
-      // kaldırımda arazi kaplama seviyesine oturur (bordür yüksekliği kadar fark).
-      terrain[k] = d <= bw[k] ? by[k] - 0.08 : d <= h ? by[k] : ground[k];
+      const d = best[k], h = bh[k], lane = bw[k], y = by[k], nat = ground[k];
+      const flat = h + SHOULDER_FLAT;
+      // Fizik yüzeyi: asfalt, kaldırım, sonra çimen omuz. Görsel kaplamalarla
+      // aynı yükseklikler: oyuncu ve araçlar yolda düz yüzeyde kalır.
+      if (d <= lane) ground[k] = y + ROAD_LIFT;
+      else if (d <= h) ground[k] = y + SIDEWALK_LIFT;
+      else if (d <= flat) ground[k] = y + TERRAIN_SHELF;
+      else ground[k] = lerp(y + TERRAIN_SHELF, nat, smooth(flat, flat + SHOULDER_RAMP, d));
+      // Arazi örgüsü kaplamanın altında kalır. Omuz düz tutulur; 4 m hücrenin
+      // bütün köşeleri bu düz bölgede olduğu için kaba LOD bile asfaltı örtemez.
+      terrain[k] = d <= flat ? y + TERRAIN_SHELF : lerp(y + TERRAIN_SHELF, nat, smooth(flat, flat + SHOULDER_RAMP, d));
     }
     this.ground = ground;
     this.terrain = terrain;
@@ -209,12 +308,15 @@ export class RoadNet {
 
   groundAtExact(x: number, z: number) {
     const nat = this.map.heightAt(x, z);
-    const hit = this.nearest(x, z, 26, true);
+    const hit = this.nearest(x, z, 40, true);
     if (!hit) return nat;
     const e = this.edges[hit.edge];
-    const half = e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3;
-    if (hit.d <= half) return hit.y;
-    return lerp(hit.y, nat, smooth(half, half + 16, hit.d));
+    const { lane, half } = roadBands(e);
+    const flat = half + SHOULDER_FLAT;
+    if (hit.d <= lane) return hit.y + ROAD_LIFT;
+    if (hit.d <= half) return hit.y + SIDEWALK_LIFT;
+    if (hit.d <= flat) return hit.y + TERRAIN_SHELF;
+    return lerp(hit.y + TERRAIN_SHELF, nat, smooth(flat, flat + SHOULDER_RAMP, hit.d));
   }
 
   nearestNode(x: number, z: number) {
