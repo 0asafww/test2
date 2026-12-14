@@ -33,6 +33,8 @@ export const BUS_CAP = 12;
 
 // ---------------------------------------------------------------- saf hesap (test edilir)
 export function levelOf(xp: number) {
+  // Bozuk/eksik tecrübe değeri seviyeyi NaN yapmasın.
+  if (!Number.isFinite(xp)) return 1;
   return Math.min(12, 1 + Math.floor(Math.sqrt(Math.max(0, xp) / 30)));
 }
 export function levelMult(level: number) {

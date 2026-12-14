@@ -289,9 +289,10 @@ export class RoadNet {
   }
 
   /**
-   * Yolun gerçek üst yüzeyi (asfalt/kaldırım/omuz). Görsel kaplama ve fizik
-   * aynı profilden gelir: görünen asfalt ile yürünen zemin ayrışmaz. Yol
-   * koridorunun dışında null döner.
+   * Yolun gerçek üst yüzeyi (asfalt/kaldırım). Görsel kaplama ve fizik aynı
+   * profilden gelir: görünen asfalt ile yürünen zemin ayrışmaz. Koridorun
+   * (asfalt + kaldırım) dışında null döner; çimen omzun yüksekliğini groundAt
+   * aynı profilden verir.
    */
   surfaceAt(x: number, z: number, refY?: number): number | null {
     if (refY !== undefined) {
@@ -299,7 +300,7 @@ export class RoadNet {
       if (deck !== null) return deck;
     }
     const p = this.profileAt(x, z);
-    if (!p || p.d > p.edge + SHOULDER_FLAT) return null;
+    if (!p || p.d > p.edge) return null;
     return profileHeight(p, this.map.heightAt(x, z));
   }
 
