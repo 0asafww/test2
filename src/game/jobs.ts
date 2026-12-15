@@ -273,9 +273,9 @@ export class Jobs {
       // ---- barınak: çatı, arka cam, yan camlar, bank ve direkler
       const ox = -nx * side, oz = -nz * side;               // kaldırımın iç tarafı
       this.box(2.0, 0.12, 3.8, px + ox * 0.25, y + 2.6, pz + oz * 0.25, ry, 0x263545);
-      this.box(0.08, 1.75, 3.5, px + ox * 0.95, y + 1.5, pz + oz * 0.95, ry, 0x9cc4e0);
+      this.box(0.08, 1.75, 3.5, px + ox * 0.95, y + 1.5, pz + oz * 0.95, ry, 0x6f8ea3);
       for (const sg of [-1, 1]) {
-        this.box(1.7, 1.7, 0.07, px + tx * sg * 1.78 + ox * 0.52, y + 1.5, pz + tz * sg * 1.78 + oz * 0.52, ry, 0x9cc4e0);
+        this.box(1.7, 1.7, 0.07, px + tx * sg * 1.78 + ox * 0.52, y + 1.5, pz + tz * sg * 1.78 + oz * 0.52, ry, 0x6f8ea3);
         this.box(0.12, 2.6, 0.12, px + tx * sg * 1.72 + ox * 0.95, y + 1.3, pz + tz * sg * 1.72 + oz * 0.95, ry, 0x3a4756);
       }
       this.box(1.2, 0.09, 2.8, px + ox * 0.72, y + 0.48, pz + oz * 0.72, ry, 0x8a6a44);
@@ -283,7 +283,7 @@ export class Jobs {
       // ---- durak direği + tabela (direk çarpışmalı)
       const sx = px + tx * 2.35 + ox * 0.55, sz = pz + tz * 2.35 + oz * 0.55;
       this.box(0.16, 3.4, 0.16, sx, y + 1.7, sz, 0, 0x9aa4ae);
-      this.box(2.2, 0.82, 0.12, sx, y + 3.05, sz, ry, 0x1f4f8a);
+      this.box(2.2, 0.82, 0.12, sx, y + 3.05, sz, ry, 0x173b66);
       this.box(1.6, 0.12, 0.13, sx, y + 3.05, sz, ry, 0xffd23f);
       this.g.col.addCirc({ x: sx, z: sz, r: 0.2, h: y + 3.5 });
       // ---- yol kenarında sarı durak çizgisi ve OTOBÜS yazısı

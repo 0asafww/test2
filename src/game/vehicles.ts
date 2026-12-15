@@ -228,13 +228,21 @@ export function stepCar(g: Game, c: Car, dt: number) {
     c.skid = clamp((Math.abs(vR) - 2.5) / 5, 0, 1) * (sp > 4 ? 1 : 0);
   }
   c.vx = fx * vF + rx * vR; c.vz = fz * vF + rz * vR;
-  // direksiyon (araba)
+  // direksiyon (araba): düşük hızda çevik, yüksek hızda oturaklı. Yanal ivme
+  // lastik tutuşuyla sınırlanır; hızlı virajda ön teker kayar (understeer),
+  // direksiyon kırmak aracı aniden savurmaz.
   if (c.type !== 'moto') {
-    const maxS = 0.62 / (1 + sp * 0.075);
-    c.steerCur = damp(c.steerCur, c.steer * maxS, 9, dt);
+    const maxS = 0.58 / (1 + sp * 0.095);
+    c.steerCur = damp(c.steerCur, c.steer * maxS, 10, dt);
     let yt = sp < 0.3 ? 0 : (-c.steerCur * vF) / 2.7;
     if (hand && sp > 3) yt *= 1.45;
-    c.yawRate = damp(c.yawRate, yt, hand ? 5 : 9, dt);
+    const aMax = hand ? 5.2 : 7.0 - wet * 2.2;
+    const aLat = Math.abs(yt * vF);
+    if (aLat > aMax) {
+      yt *= aMax / aLat;
+      c.skid = Math.max(c.skid, clamp((aLat - aMax) / 6, 0, 0.6) * (sp > 6 ? 1 : 0));
+    }
+    c.yawRate = damp(c.yawRate, yt, hand ? 5 : 8.5, dt);
   }
   c.yaw += c.yawRate * dt;
   c.x += c.vx * dt; c.z += c.vz * dt;

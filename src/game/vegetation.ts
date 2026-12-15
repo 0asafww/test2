@@ -10,15 +10,15 @@ const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.
 const rgb = (hex: number, k = 1): RGB => [lin(((hex >> 16) & 255) / 255) * k, lin(((hex >> 8) & 255) / 255) * k, lin((hex & 255) / 255) * k];
 
 /** Renk paletleri — doygun ve çeşitli. */
-const LEAF: number[] = [0x3f7f2c, 0x4c9235, 0x336d22, 0x5aa03d, 0x2c6320, 0x69ab45, 0x7bbf52];
+const LEAF: number[] = [0x3d6a32, 0x4b7a3a, 0x355c2c, 0x567f40, 0x2f5529, 0x638a48, 0x708f50];
 const AUTUMN: number[] = [0xc9771f, 0xd99a2b, 0xb85c22, 0xe0b04a];
 const BLOSSOM: number[] = [0xe98fb0, 0xf1a9c4, 0xdf7ba2, 0xf7c2d6];
 const PINE: number[] = [0x255a32, 0x1f4e2b, 0x2e6b3a, 0x3a7a44];
 const TRUNK: number[] = [0x6b4a2f, 0x5a3d26, 0x7a5735, 0x4f3722];
-const PALM_LEAF: number[] = [0x2f8a45, 0x3a9c50, 0x27803f, 0x46a95a];
-const BUSH: number[] = [0x3a6f28, 0x447d2e, 0x2f5f21, 0x568c36];
+const PALM_LEAF: number[] = [0x32704a, 0x3c7e52, 0x2c6642, 0x46885a];
+const BUSH: number[] = [0x3a6030, 0x446b36, 0x315429, 0x4f783c];
 const FLOWER: number[] = [0xf25c7a, 0xffc93c, 0xe86ad0, 0xf7f2f0, 0xf08a30, 0x8f6df0];
-const GRASS_C: number[] = [0x7fae45, 0x93bd52, 0x6d9c3b, 0xa3c860];
+const GRASS_C: number[] = [0x6f8b4c, 0x7f9958, 0x627f44, 0x8aa260];
 
 export interface VegRoads {
   nearest(x: number, z: number, maxD: number): { d: number; edge: number } | null;
@@ -428,7 +428,7 @@ export function buildParkGeometry(x: number, z: number, hw: number, hd: number, 
   const M = new Builder();
   const gy = (px: number, pz: number) => groundAt(px, pz);
   // çim halı (hafif koyu, biçilmiş)
-  const c0: RGB = rgb(0x4f8a34), c1: RGB = rgb(0x5c9a3c);
+  const c0: RGB = rgb(0x55793f), c1: RGB = rgb(0x638749);
   const nx = 6, nz = 5;
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const ax = x - hw + (i / nx) * hw * 2, bx = x - hw + ((i + 1) / nx) * hw * 2;

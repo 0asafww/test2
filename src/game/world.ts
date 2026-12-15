@@ -67,7 +67,7 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
 }
 const SKY_KEYS: { h: number; top: THREE.Color; mid: THREE.Color; bot: THREE.Color }[] = ([
   [0, 0x04061a, 0x0a1032, 0x151a45], [5, 0x0a1030, 0x2a2a6a, 0x7a4a7a], [6.2, 0x2a3a8a, 0xb06a9a, 0xffa060],
-  [8, 0x2f78e0, 0x6cb2f2, 0xcce6fa], [12, 0x1565d8, 0x48a2f2, 0xa6d8f8], [16.5, 0x2468d0, 0x78b0e8, 0xffe2b4],
+  [8, 0x2e62ad, 0x6e99cd, 0xd2dde5], [12, 0x2258a6, 0x5f90c8, 0xc6d6e2], [16.5, 0x2c5fa4, 0x7a9bc4, 0xe8dcc4],
   [18, 0x3a4aa0, 0xe0788a, 0xffa850], [19, 0x2a2468, 0xc04a7c, 0xff6a50], [20, 0x14123e, 0x5a2a74, 0xff5a70],
   [21, 0x080a28, 0x241a52, 0x6a2f6a], [22.5, 0x04061a, 0x0a1032, 0x151a45], [24, 0x04061a, 0x0a1032, 0x151a45],
 ] as [number, number, number, number][]).map(([h, a, b, c]) => ({ h, top: new THREE.Color(a), mid: new THREE.Color(b), bot: new THREE.Color(c) }));
@@ -148,10 +148,12 @@ export class World {
         float hash(vec3 p){ p=fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
         float h2(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
         float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
-        float fbm(vec2 p){ float a=0.5, s=0.0; for(int i=0;i<3;i++){ s+=a*vn(p); p=p*2.03+vec2(17.3,9.1); a*=0.5; } return s; }
+        float fbm(vec2 p){ float a=0.5, s=0.0; for(int i=0;i<5;i++){ s+=a*vn(p); p=p*2.03+vec2(17.3,9.1); a*=0.5; } return s; }
         void main(){
           vec3 d=normalize(vDir); float t=clamp(d.y,0.0,1.0);
           vec3 col=mix(bot,mid,smoothstep(0.0,0.22,t)); col=mix(col,top,smoothstep(0.18,0.85,t));
+          // ufuk pusu: gündüz gökyüzü ufukta süt beyazına yumuşar
+          col=mix(col,bot,smoothstep(0.16,0.0,t)*0.35);
           if(d.y<0.0) col=mix(bot,bot*0.5,clamp(-d.y*4.0,0.0,1.0));
           float sd=max(dot(d,sunDir),0.0);
           // güneş: sert disk + yumuşak hale + ufukta saçılma
@@ -167,12 +169,13 @@ export class World {
             vec2 uv=d.xz/(d.y+0.18)*0.9+vec2(uTime*0.006,uTime*0.002);
             float n=fbm(uv*1.3);
             float n2=n+(vn(uv*9.0+sunDir.xz*3.0)-0.5)*0.35;
-            float dens=smoothstep(0.62-uCover*0.34,0.95-uCover*0.2,n);
-            float lit=clamp(0.55+(n-n2)*3.2,0.0,1.0);
-            vec3 base=mix(vec3(0.32,0.34,0.42),vec3(1.0),lit)*(1.0-night*0.92);
-            vec3 cc=mix(base,vec3(0.42,0.44,0.5)*(1.0-night*0.85),uOver*0.8);
-            cc=mix(cc,sunCol*1.2,pow(sd,6.0)*0.35*(1.0-uOver)*lit)+mid*0.12;
-            col=mix(col,cc,dens*smoothstep(0.0,0.14,d.y)*0.92);
+            float dens=smoothstep(0.66-uCover*0.28,1.02-uCover*0.3,n);
+            // gölgeli taban + güneş alan üst: düz beyaz blob yerine hacimli bulut
+            float lit=clamp(0.35+(n-n2)*2.6+(fbm(uv*3.1+3.7)-0.5)*0.5,0.0,1.0);
+            vec3 base=mix(vec3(0.36,0.39,0.46),vec3(0.98,0.97,0.95),lit)*(1.0-night*0.92);
+            vec3 cc=mix(base,vec3(0.5,0.52,0.57)*(1.0-night*0.85),uOver*0.8);
+            cc=mix(cc,sunCol*1.05,pow(sd,5.0)*0.3*(1.0-uOver)*lit)+mid*0.10;
+            col=mix(col,cc,dens*smoothstep(0.0,0.16,d.y)*0.86);
           }
           col=mix(col,vec3(dot(col,vec3(0.33)))*vec3(0.78,0.82,0.9),uOver*0.55);
           gl_FragColor=vec4(col,1.0);
@@ -344,7 +347,7 @@ export class World {
     (u.mid.value as THREE.Color).copy(A.mid).lerp(B.mid, t);
     (u.bot.value as THREE.Color).copy(A.bot).lerp(B.bot, t);
     const warm = clamp(y / 0.5, 0, 1);
-    const sunCol = new THREE.Color(1.0, 0.42, 0.18).lerp(new THREE.Color(1, 0.95, 0.86), Math.pow(warm, 0.6));
+    const sunCol = new THREE.Color(1.0, 0.42, 0.18).lerp(new THREE.Color(1, 0.94, 0.83), Math.pow(warm, 0.6));
     (u.sunDir.value as THREE.Vector3).copy(this.sunDir);
     (u.sunCol.value as THREE.Color).copy(sunCol);
     u.night.value = this.night;
@@ -358,14 +361,14 @@ export class World {
     (w.uFog.value as THREE.Color).copy(this.fogCol);
     w.uNight.value = this.night;
     // ışıklar
-    const sunI = 3.4 * smooth(-0.04, 0.28, y);
+    const sunI = 3.0 * smooth(-0.04, 0.28, y);
     const moonI = 1.0 * smooth(-0.02, -0.2, y);
     if (sunI >= moonI) { this.sun.color.copy(sunCol); this.sun.intensity = Math.max(sunI, 0.001); this.sunTo = this.sunDir; }
     else { this.sun.color.set(0x7f9cff); this.sun.intensity = moonI; this.sunTo = this.sunDir.clone().negate(); }
-    this.hemi.color.copy(u.mid.value as THREE.Color).lerp(new THREE.Color(1, 1, 1), 0.3 * (1 - this.night));
+    this.hemi.color.copy(u.mid.value as THREE.Color).lerp(new THREE.Color(0.93, 0.96, 1), 0.35 * (1 - this.night));
     this.hemi.color.lerp(this.tmpA.setRGB(0.4, 0.5, 0.82), this.night * 0.75);
-    this.hemi.groundColor.copy(u.bot.value as THREE.Color).multiplyScalar(0.35).lerp(this.tmpA.setRGB(0.2, 0.27, 0.1), 0.5 * (1 - this.night)).lerp(this.tmpA.setRGB(0.1, 0.12, 0.2), this.night * 0.6);
-    this.hemi.intensity = 0.98 + 0.34 * (1 - this.night);
+    this.hemi.groundColor.copy(u.bot.value as THREE.Color).multiplyScalar(0.28).lerp(this.tmpA.setRGB(0.18, 0.17, 0.14), 0.5 * (1 - this.night)).lerp(this.tmpA.setRGB(0.1, 0.12, 0.2), this.night * 0.6);
+    this.hemi.intensity = 0.7 + 0.22 * (1 - this.night);
     this.sunBase = this.sun.intensity; this.hemiBase = this.hemi.intensity;
     if (this.indoor) { this.sun.intensity = 0; this.hemi.intensity = 2.2; this.sunBase = 0; this.hemiBase = 2.2; }
     else { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
@@ -392,7 +395,7 @@ export class World {
     this.rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 1000);
     this.scene.environment = this.rt.texture;
     const sc = this.scene as THREE.Scene & { environmentIntensity?: number };
-    sc.environmentIntensity = 0.7;
+    sc.environmentIntensity = 0.55;
     old?.dispose();
   }
 

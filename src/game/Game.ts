@@ -62,14 +62,14 @@ const GradeShader = {
       col+=clamp(col-nb,-0.12,0.12)*0.55;
       float l=dot(col,vec3(0.299,0.587,0.114));
       float mxc=max(col.r,max(col.g,col.b)), mnc=min(col.r,min(col.g,col.b));
-      col=mix(vec3(l),col,1.1+0.28*(1.0-(mxc-mnc)));
+      col=mix(vec3(l),col,1.0+0.05*(1.0-(mxc-mnc)));
       col=clamp(col,0.0,1.0);
-      col=col/(1.0+max(col-0.85,0.0)*0.25);
-      col=(col-0.5)*1.08+0.5;
-      col=mix(col,col*col*(3.0-2.0*col),0.3);
-      col*=mix(vec3(0.99,0.97,1.05),vec3(1.05,1.0,0.94),smoothstep(0.2,0.8,l));
-      col*=1.0-smoothstep(0.1,0.7,r2)*0.3;
-      col+=(h(uv*vec2(1000.0,700.0)+time)-0.5)*0.03;
+      col=col/(1.0+max(col-0.88,0.0)*0.2);
+      col=(col-0.5)*1.05+0.5;
+      col=mix(col,col*col*(3.0-2.0*col),0.1);
+      col*=mix(vec3(0.99,0.98,1.03),vec3(1.03,1.0,0.96),smoothstep(0.2,0.8,l));
+      col*=1.0-smoothstep(0.12,0.75,r2)*0.24;
+      col+=(h(uv*vec2(1000.0,700.0)+time)-0.5)*0.014;
       col=mix(col,col*vec3(1.25,0.55,0.55),hurt*0.55);
       col=mix(col,vec3(l)*vec3(1.0,0.82,0.8),dead*0.92);
       gl_FragColor=vec4(col,1.0);
@@ -342,7 +342,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.0;
     this.camera = new THREE.PerspectiveCamera(62, w / h, 0.4, 2800);
     this.camera.position.set(-340, 4, 10);
     this.scene.add(this.camera);
@@ -1428,7 +1428,7 @@ export class Game {
     c.hand = !frozen && k.has('Space');
     let tgt = frozen ? 0 : this.touchSteer !== null ? this.touchSteer : (this.isTouch && this.opts.tilt) ? this.tiltV : (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
     if (this.isTouch && this.opts.assist) tgt *= 1 / (1 + Math.max(0, vF) / 28); // hız arttıkça direksiyon duyarlılığı azalır
-    this.steerIn = damp(this.steerIn, tgt, tgt === 0 ? 10 : (this.touchSteer !== null ? 14 : 6), dt);
+    this.steerIn = damp(this.steerIn, tgt, tgt === 0 ? 12 : (this.touchSteer !== null ? 14 : 8), dt);
     c.steer = this.steerIn;
     c.mode = 'idle';
     pl.x = c.x; pl.y = c.y; pl.z = c.z; pl.vx = c.vx; pl.vz = c.vz; pl.yaw = c.yaw;
@@ -2768,7 +2768,7 @@ export class Game {
       if (this.mouseIdle > 1.2 && !k.has('ArrowLeft') && !k.has('ArrowRight')) {
         // Kamera aracın BAKTIĞI yöne döner (hız vektörüne değil): geri viteste ve
         // yan kaymada kendi kendine arkaya dönme/titreme biter.
-        this.camYaw += angleDiff(this.camYaw, car.yaw) * Math.min(1, 5.5 * dt);
+        this.camYaw += angleDiff(this.camYaw, car.yaw) * Math.min(1, 6.2 * dt);
         this.camPitch = damp(this.camPitch, -0.15, 2.4, dt);
       }
       yaw = this.camYaw;
