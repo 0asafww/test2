@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Colliders, type Circ, clamp, WATER_Y, groundHeight } from './physics';
+import { Colliders, clamp, WATER_Y } from './physics';
 import { softTexture } from './fx';
 import { WM, waterDistGrid } from './worldmap';
 import { MAP_N } from './mapgen';
@@ -101,9 +101,6 @@ export class World {
   viewNear = 150; viewFar = 300;
   detailRadius = 520;
   /** Çarpınca devrilen sokak lambaları ve trafik ışıkları (örnek indeksi + çarpışma dairesi). */
-  private breakables: { kind: 'lamp' | 'signal'; i: number; x: number; z: number; c: Circ; dead: boolean }[] = [];
-  private lampMeshes: THREE.InstancedMesh[] = [];
-  private signalMeshes: THREE.InstancedMesh[] = [];
   /** Devrilen direkler hazır havuzdan gelir: oyun sırasında geometri/materyal üretilmez. */
   private debrisFree: Record<'lamp' | 'signal', THREE.Group[]> = { lamp: [], signal: [] };
   private debrisActive: { g: THREE.Group; kind: 'lamp' | 'signal'; t: number }[] = [];
@@ -382,26 +379,14 @@ export class World {
   /** Araç çarpması: yakındaki sağlam sokak lambasını/trafik ışığını devirir. */
   breakNear(x: number, z: number, r = 12, imp = 6): 'lamp' | 'signal' | null {
     if (imp < 5) return null;
-    let best: { kind: 'lamp' | 'signal'; i: number; x: number; z: number; c: Circ; dead: boolean } | null = null, bd = r;
-    for (const b of this.breakables) {
-      if (b.dead) continue;
-      const d = Math.hypot(b.x - x, b.z - z);
-      if (d < bd) { bd = d; best = b; }
-    }
-    if (!best) return null;
-    best.dead = true;
-    best.c.r = 0; best.c.h = 0; best.c.x = 1e6; best.c.z = 1e6;   // çarpışma kutusundan çıkar
-    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    zero.setPosition(best.x, -80, best.z);
-    for (const im of best.kind === 'lamp' ? this.lampMeshes : this.signalMeshes) {
-      im.setMatrixAt(best.i, zero); im.instanceMatrix.needsUpdate = true;
-    }
-    const g = this.takeDebris(best.kind);
+    const hit = this.open.breakLampNear(x, z, Math.min(r, 3.2));
+    if (!hit) return null;
+    const g = this.takeDebris('lamp');
     if (g) {
-      g.position.set(best.x, groundHeight(best.x, best.z), best.z);
+      g.position.set(hit.x, hit.y, hit.z);
       g.rotation.y = Math.random() * Math.PI * 2;
     }
-    return best.kind;
+    return 'lamp';
   }
 
   /** Havuzdan hazır devrik direk al; yenisi yoksa en eskiyi geri kullan. */
@@ -471,7 +456,7 @@ export class World {
     if (!this.indoor) { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
     this.sky.position.copy(cam.position);
     this.open.update(target.x, target.z, this.detailRadius);
-    this.open.updateSignals(time);
+    this.open.updateSignals(dt, this.signalT);
     this.waterMat.uniforms.uTime.value = time;
     this.focusX = target.x; this.focusZ = target.z;
     this.sun.target.position.copy(target);

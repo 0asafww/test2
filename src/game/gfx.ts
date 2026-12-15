@@ -41,6 +41,7 @@ export function setGfx(g: Game, part: Partial<Gfx>) {
 export function saveGfx(g: Game) { try { localStorage.setItem(GFX_KEY, JSON.stringify(g.gfx)); } catch { /* */ } }
 export function applyGfx(g: Game) {
   const gf = g.gfx, w = window.innerWidth, h = window.innerHeight;
+  g.fx.density = gf.preset === 'low' ? 0.45 : gf.preset === 'medium' ? 0.7 : 1;
   g.renderer.shadowMap.autoUpdate = false;
   g.renderer.shadowMap.needsUpdate = true;
   const pr = (g.isTouch ? 1 : Math.min(window.devicePixelRatio || 1, gf.dpr)) * gf.scale;

@@ -150,7 +150,7 @@ export function buildMapCanvas(gm: Game) {
   const R = gm.mapR, s = gm.mapS * R, c = gm.mapCanvas, g = c.getContext('2d')!;
   const ox = MIN - 60, oz = MIN;
   const X = (x: number) => (x - ox) * s, Z = (z: number) => (z - oz) * s;
-  const map = WM.map, n = MAP_N, half = map.half, cell = (2 * half) / (n - 1);
+  const map = WM.map, n = (MAP_N - 1) * 2 + 1, half = map.half, cell = (2 * half) / (n - 1);
   const sea = g.createLinearGradient(0, 0, c.width, 0); sea.addColorStop(0, '#5aa3d6'); sea.addColorStop(0.5, '#86c1e8'); sea.addColorStop(1, '#6db4e0');
   g.fillStyle = sea; g.fillRect(0, 0, c.width, c.height);
   const tex = document.createElement('canvas'); tex.width = n; tex.height = n;
@@ -196,12 +196,7 @@ export function buildMapCanvas(gm: Game) {
   stroke('#ffffff', 3.2, (_k, d) => d === DECK.Bridge);
   g.fillStyle = '#4c6455'; g.font = `bold ${14 * s}px Rajdhani, sans-serif`; g.textAlign = 'center';
   WM.roads.hubs.forEach((h, i) => g.fillText(hubNameOf(i).toUpperCase(), X(h.x), Z(h.z - h.radius * 0.7)));
-  // Minimap her tick büyük haritayı çekmesin: yarı çözünürlüklü kopya bir kez üretilir.
-  gm.miniCanvas.width = Math.max(64, Math.round(c.width / 2));
-  gm.miniCanvas.height = Math.max(64, Math.round(c.height / 2));
-  const mg = gm.miniCanvas.getContext('2d')!;
-  mg.imageSmoothingEnabled = true;
-  mg.drawImage(c, 0, 0, gm.miniCanvas.width, gm.miniCanvas.height);
+  gm.miniCanvas = c;
 }
 export function toMini(gm: Game, x: number, z: number, cx: number, cy: number, zoom: number, th: number): [number, number] {
   const dx = (x - gm.targetPos.x) * gm.mapS * zoom, dz = (z - gm.targetPos.z) * gm.mapS * zoom;

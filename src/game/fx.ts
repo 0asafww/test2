@@ -24,6 +24,7 @@ export class Particles {
   private fire: Particle[] = [];
   private si = 0;
   private fi = 0;
+  density = 1;
   constructor(scene: THREE.Scene) {
     const tex = softTexture();
     const mk = (additive: boolean, n: number, arr: Particle[]) => {
@@ -46,7 +47,8 @@ export class Particles {
     p.active = true; p.s.visible = true;
   }
   smokePuff(x: number, y: number, z: number, vx = 0, vy = 1, vz = 0, size = 1.2, life = 2, color = 0x555555, a = 0.5) {
-    this.spawn(this.smoke, this.si, x, y, z, vx, vy, vz, life, size * 0.5, size * 2.2, color, a, -0.1, 0.8);
+    const sz = Math.min(size, 2.6);
+    this.spawn(this.smoke, this.si, x, y, z, vx, vy, vz, life, sz * 0.5, sz * 2.2, color, a, -0.1, 0.8);
     this.si = (this.si + 1) % this.smoke.length;
   }
   fireBall(x: number, y: number, z: number, vx = 0, vy = 1, vz = 0, size = 1.2, life = 0.8, color: number | THREE.Color = 0xff7a20, a = 0.9) {
@@ -76,15 +78,22 @@ export class Particles {
     this.si = (this.si + 1) % this.smoke.length;
   }
   explosion(x: number, y: number, z: number, scale = 1) {
-    for (let i = 0; i < 14; i++) {
+    const nf = Math.max(5, Math.round(14 * this.density)), ns = Math.max(3, Math.round(10 * this.density));
+    for (let i = 0; i < nf; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.random() * 6 * scale, up = Math.random() * 6 + 1;
-      this.fireBall(x, y + 0.5, z, Math.cos(a) * r, up, Math.sin(a) * r, (2.5 + Math.random() * 2.5) * scale, 0.6 + Math.random() * 0.7);
+      this.fireBall(x, y + 0.5, z, Math.cos(a) * r, up, Math.sin(a) * r, Math.min(3.6, (2.5 + Math.random() * 2.5) * scale), 0.6 + Math.random() * 0.7);
     }
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < ns; i++) {
       const a = Math.random() * Math.PI * 2, r = Math.random() * 4 * scale;
       this.smokePuff(x, y + 1, z, Math.cos(a) * r, 2 + Math.random() * 5, Math.sin(a) * r, (3 + Math.random() * 3) * scale, 2.5 + Math.random() * 2.5, 0x2a2a2a, 0.65);
     }
-    this.spark(x, y + 1, z, 14);
+    this.spark(x, y + 1, z, Math.max(5, Math.round(14 * this.density)));
+  }
+  prewarm(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+    const first = [this.smoke[0], this.fire[0]];
+    for (const p of first) { p.s.visible = true; p.s.position.set(0, -500, 0); }
+    try { renderer.compile(scene, camera); } catch { /* ignored */ }
+    for (const p of first) p.s.visible = false;
   }
   update(dt: number) {
     for (const arr of [this.smoke, this.fire]) {
