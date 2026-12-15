@@ -1053,8 +1053,11 @@ export class Game {
     this.grade.uniforms.speed.value = damp(this.grade.uniforms.speed.value, this.speedFx(), 4, dt);
     this.grade.uniforms.hurt.value = this.hurt;
     this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
-    this.bloom.strength = 0.26 + this.world.night * 0.2;
-    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); }     if (inside) { f.near = 80; f.far = 120; } else { f.near = 120; }
+    // Night street estetiği: gece bloom ve haze güçlenir, gündüz nötr.
+    this.bloom.strength = 0.3 + this.world.night * 0.24;
+    this.bloom.radius = 0.5 + this.world.night * 0.12;
+    this.bloom.threshold = 0.9 - this.world.night * 0.18;
+    { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); }     if (inside) { f.near = 80; f.far = 120; } else { f.near = 70 + (1 - this.world.night) * 50; }
     }
     const tRender0 = probeOn ? performance.now() : 0;
     try {

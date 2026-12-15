@@ -390,6 +390,8 @@ export class World {
     (u.sunCol.value as THREE.Color).copy(sunCol);
     u.night.value = this.night;
     this.fogCol.copy(u.bot.value as THREE.Color).lerp(u.mid.value as THREE.Color, 0.25);
+    // Night street estetiği: gece pusunu biraz daha koyu/mavi yap.
+    this.fogCol.lerp(new THREE.Color(0.06, 0.08, 0.18), this.night * 0.4);
     (this.scene.fog as THREE.Fog).color.copy(this.fogCol);
     const w = this.waterMat.uniforms;
     (w.uSkyTop.value as THREE.Color).copy(u.top.value as THREE.Color);
