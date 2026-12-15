@@ -9,6 +9,7 @@ import type { Colliders } from './physics';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
+import { JOB_PARCEL_USES, parcelDist } from './urbanparcels';
 
 type ParkSite = { x: number; z: number; hw: number; hd: number; y: number; seed: number };
 export type Seat = { x: number; z: number; y: number; yaw: number; park: boolean };
@@ -74,6 +75,9 @@ function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D)
 function buildingsList(): Building[] {
   const out: Building[] = [];
   const { map, roads } = WM;
+  // Meslek binalarının parselleri şehir binasından boş kalır: kargo, çekici,
+  // pizzacı ve soygun deposu kendi arsasına kurulur, başka bina içine girmez.
+  const jobParcels = WM.parcels.filter((p) => JOB_PARCEL_USES.has(p.use));
   const rnd = rngOf(9091);
   const cellG = new Map<number, number[]>();
   const key = (i: number, j: number) => (i + 256) * 512 + (j + 256);
@@ -132,6 +136,7 @@ function buildingsList(): Building[] {
         const ang = Math.atan2(tx, tz);
         const r = Math.hypot(w, d) * 0.5 * 0.9;
         if (!free(cx, cz, r)) continue;
+        if (jobParcels.some((p) => parcelDist(p.polygon, { x: cx, z: cz }) < r + 4)) continue;
         if (spots.some(([sx, sz]) => Math.hypot(sx - cx, sz - cz) < 13 + r)) continue;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         let hmin = 1e9, hmax = -1e9, ok = true;

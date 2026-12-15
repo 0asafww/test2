@@ -2,7 +2,7 @@ import { SEA_LEVEL, Surface, type MapData } from './mapgen';
 import { RC, type REdge, type RoadNet } from './roadnet';
 import { districtAt, dist, planRandom, sidewalkWidth, type District, type DistrictKind, type PlanPoint } from './urbanlayout';
 
-export type LandUse = 'office' | 'retail' | 'apartment' | 'house' | 'hotel' | 'cafe' | 'beach' | 'warehouse' | 'school' | 'park' | 'square' | 'parking' | 'green' | 'court' | 'access' | 'cargo' | 'tow';
+export type LandUse = 'office' | 'retail' | 'apartment' | 'house' | 'hotel' | 'cafe' | 'beach' | 'warehouse' | 'school' | 'park' | 'square' | 'parking' | 'green' | 'court' | 'access' | 'cargo' | 'tow' | 'pizzeria' | 'depot';
 export type Color3 = [number, number, number];
 export interface Parcel {
   id: number; district: District; use: LandUse; edge: number; side: number;
@@ -53,6 +53,7 @@ export const urbanColors: Record<LandUse, Color3> = {
   school: [0.80, 0.64, 0.42], park: [0.29, 0.47, 0.23], square: [0.72, 0.62, 0.49], parking: [0.27, 0.29, 0.30],
   green: [0.31, 0.46, 0.24], court: [0.33, 0.44, 0.28], access: [0.64, 0.56, 0.45],
   cargo: [0.40, 0.42, 0.40], tow: [0.44, 0.40, 0.33],
+  pizzeria: [0.74, 0.48, 0.32], depot: [0.40, 0.44, 0.47],
 };
 
 function profile(e: REdge) {
@@ -92,7 +93,20 @@ function corridorIndex(roads: RoadNet) {
   };
 }
 
-const civicUses = new Set<LandUse>(['park', 'square', 'school', 'parking', 'green', 'access', 'cargo', 'tow']);
+const civicUses = new Set<LandUse>(['park', 'square', 'school', 'parking', 'green', 'access', 'cargo', 'tow', 'pizzeria', 'depot']);
+/** Meslek binalarının kendi parselini kullanan arazi türleri. */
+export const JOB_PARCEL_USES = new Set<LandUse>(['cargo', 'tow', 'pizzeria', 'depot']);
+/** Noktanın çokgene en kısa uzaklığı (içindeyse 0). */
+export function parcelDist(poly: readonly PlanPoint[], p: PlanPoint) {
+  if (insideParcel(poly, p)) return 0;
+  let best = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], dx = b.x - a.x, dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz));
+  }
+  return best;
+}
 export function planParcels(map: MapData, roads: RoadNet, reserved: readonly UrbanSite[], seed: number) {
   const districts = [...(roads.city?.districts ?? [])];
   const villageNames = ['Dağ Köyü', 'Yayla Mahallesi', 'Tepe Köyü'];
@@ -170,13 +184,18 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
     industry: [['parking', 42, 36], ['green', 32, 37]],
     coast: [['square', 28, 27], ['access', 19, 31]],
   };
-  // Kargo deposu ve çekici garajı için iki sanayi parseli ayrılır. Bu parsellere
-  // şehir binası kurulmaz; meslek sistemi yapıyı parselin içine yerleştirir.
-  const depotUses: [LandUse, number, number][] = [['cargo', 30, 26], ['tow', 24, 22]];
-  const depotDone = new Set<LandUse>();
+  // Meslek binaları kendi parsellerine kurulur (kargo, çekici, pizzacı, soygun
+  // deposu). Bu parsellere şehir binası kurulmaz; meslek sistemi yapıyı parselin
+  // içine yerleştirir. Sayılar arsa genişliği/derinliği ve gereken adet.
+  const jobUses: Partial<Record<DistrictKind, [LandUse, number, number, number][]>> = {
+    center: [['pizzeria', 18, 18, 2]],
+    industry: [['cargo', 29, 26, 1], ['tow', 24, 22, 1], ['depot', 22, 21, 4]],
+    apartments: [['pizzeria', 18, 18, 3], ['depot', 22, 21, 2]],
+  };
+  const jobCount = new Map<LandUse, number>();
   for (const d of districts) {
-    const uses = [...(priorities[d.kind] ?? [])];
-    if (d.kind === 'industry') uses.unshift(...depotUses.filter(([u]) => !depotDone.has(u)));
+    const jobList = (jobUses[d.kind] ?? []).filter(([u, , , n]) => (jobCount.get(u) ?? 0) < n).map(([u, w, dep]) => [u, w, dep] as [LandUse, number, number]);
+    const uses: [LandUse, number, number][] = [...jobList, ...(priorities[d.kind] ?? [])];
     for (const [use, w, depth] of uses) {
     const choices: { f: typeof frontages[number]; s: number; side: number; score: number }[] = [];
     for (const f of frontages) {
@@ -196,7 +215,7 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
       }
     }
     choices.sort((a, b) => a.score - b.score);
-    for (const c of choices) if (attempt(c.f.e, c.f.at, c.side, c.s, w, depth, d, use, 9127 + parcels.length * 61)) { if (use === 'cargo' || use === 'tow') depotDone.add(use); break; }
+    for (const c of choices) if (attempt(c.f.e, c.f.at, c.side, c.s, w, depth, d, use, 9127 + parcels.length * 61)) { if (JOB_PARCEL_USES.has(use)) jobCount.set(use, (jobCount.get(use) ?? 0) + 1); break; }
     }
   }
   const choose = (d: District, e: REdge, r: number, seaSide: boolean): LandUse => {
@@ -238,9 +257,9 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
 export function makeBuildings(parcels: readonly Parcel[], roads: RoadNet): Building[] {
   const out: Building[] = [];
   for (const p of parcels) {
-    if (p.use === 'park' || p.use === 'square' || p.use === 'parking' || p.use === 'green' || p.use === 'court' || p.use === 'access' || p.use === 'cargo' || p.use === 'tow') continue;
+    if (p.use === 'park' || p.use === 'square' || p.use === 'parking' || p.use === 'green' || p.use === 'court' || p.use === 'access' || JOB_PARCEL_USES.has(p.use)) continue;
     const rnd = planRandom(p.seed), r = rnd(), q = rnd();
-    const heights: Record<LandUse, number> = { office: 32 + (r * r) * 52, retail: 7 + r * 12, apartment: 13 + r * 17, house: 4.5 + r * 4.5, hotel: 16 + r * 16, cafe: 4 + r * 3, beach: 3.3 + r * 2, warehouse: 7 + r * 6, school: 6.5 + r * 3, park: 0, square: 0, parking: 0, green: 0, court: 0, access: 0, cargo: 0, tow: 0 };
+    const heights: Record<LandUse, number> = { office: 32 + (r * r) * 52, retail: 7 + r * 12, apartment: 13 + r * 17, house: 4.5 + r * 4.5, hotel: 16 + r * 16, cafe: 4 + r * 3, beach: 3.3 + r * 2, warehouse: 7 + r * 6, school: 6.5 + r * 3, park: 0, square: 0, parking: 0, green: 0, court: 0, access: 0, cargo: 0, tow: 0, pizzeria: 0, depot: 0 };
     const height = heights[p.use];
     const set = p.use === 'office' || p.use === 'retail' ? 1.45 : p.use === 'house' ? 4.3 : p.use === 'warehouse' ? 6.8 : p.use === 'cafe' || p.use === 'beach' ? 4.5 : 2.8;
     const roof = p.use === 'office' && r > 0.32 ? 'stepped' : p.use === 'warehouse' ? 'shed' : p.use === 'house' || (p.use === 'beach' && r > 0.35) || (p.use === 'apartment' && r < 0.22) ? 'gable' : 'flat';

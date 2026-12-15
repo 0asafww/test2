@@ -7,7 +7,9 @@
 // NPC otobüsü her zaman güncellenir.
 import * as THREE from 'three';
 import type { Game } from './Game';
-import { WM, cityRoadside } from './worldmap';
+import { WM } from './worldmap';
+import { sidewalkWidth } from './urbanlayout';
+import type { Parcel } from './urbanparcels';
 import { groundHeight, rand, clamp } from './physics';
 import { propGeo, propMaterial } from './streetprops';
 import type { Car, Ped } from './types';
@@ -63,7 +65,12 @@ export function busExchange(onboard: number, waiting: number, cap: number, rnd: 
 
 interface Site { x: number; z: number; yaw: number }
 interface Loot { mesh: THREE.Object3D; x: number; z: number; price: number; taken: boolean }
-interface Depot extends Site { loot: Loot[]; group: THREE.Group }
+interface Depot extends Site { loot: Loot[]; group: THREE.Group; front: [number, number] }
+interface StopSite {
+  x: number; z: number; yaw: number; waiting: number; peds: Ped[]; t: number; noticeT?: number;
+  /** Otobüsün yanaşacağı yol noktası, şerit yönü ve kaldırım normali. */
+  road: [number, number]; tx: number; tz: number; nx: number; nz: number; dirYaw: number;
+}
 
 export class Jobs {
   /** Meslek seviyeleri: tecrübe ve tamamlanan iş sayısı. */
@@ -87,9 +94,9 @@ export class Jobs {
     watch: Ped[];
   } | null = null;
 
-  /** Otobüs durakları (şehir içinde, yola bakar) ve bekleyen yolcular. */
-  private stops: (Site & { waiting: number; peds: Ped[]; t: number; noticeT?: number })[] = [];
-  private buses: Car[] = [];
+  /** Otobüs durakları (şehir içinde, kaldırımda, yola bakar) ve bekleyen yolcular. */
+  private stops: StopSite[] = [];
+  private buses: { car: Car; onboard: number; stopI: number; dwell: number }[] = [];
   private pizzerias: (Site & { door: [number, number] })[] = [];
   private depots: Depot[] = [];
   private group = new THREE.Group();
@@ -159,9 +166,45 @@ export class Jobs {
   }
 
   // ---------------------------------------------------------------- yapılar
+  private matCache = new Map<number, THREE.MeshStandardMaterial>();
   private mat(color: number, rough = 0.85) {
-    const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.05 });
-    this.mats.push(m);
+    const key = (color & 0xffffff) * 8 + Math.round(rough * 7);
+    let m = this.matCache.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0.05 });
+      this.matCache.set(key, m);
+      this.mats.push(m);
+    }
+    return m;
+  }
+  /** Parselin yol kenarına kurulan yapı için yerel çerçeve: +z içeri, -z yol. */
+  private site(par: Parcel, set: number) {
+    const x = par.face.x + par.inward.x * set, z = par.face.z + par.inward.z * set;
+    const yaw = Math.atan2(par.inward.x, par.inward.z);
+    const ca = Math.cos(yaw), sa = Math.sin(yaw);
+    const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
+    return { x, z, yaw, ca, sa, P };
+  }
+  /** Döndürülmüş bina çarpışma kutusu (görsel gövdeyle aynı yön). */
+  private colRot(cx: number, cz: number, ca: number, sa: number, w: number, d: number, y: number, h: number) {
+    const hx = Math.abs((w / 2) * ca) + Math.abs((d / 2) * sa) + 0.1;
+    const hz = Math.abs((w / 2) * sa) + Math.abs((d / 2) * ca) + 0.1;
+    this.g.col.addBox({ minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz, h: y + h, rotation: { x: cx, z: cz, c: ca, s: sa, w: w / 2, d: d / 2, base: y } });
+  }
+  /** Yapı alanının en yüksek zemin kotu: eğimde çimen/toprak zemini delmesin. */
+  private groundMax(s: { P: (lx: number, lz: number) => [number, number] }, hw: number, hd: number, cz = 0) {
+    let m = -Infinity;
+    for (const lx of [-hw, 0, hw]) for (const lz of [cz - hd, cz, cz + hd]) {
+      const [x, z] = s.P(lx, lz);
+      m = Math.max(m, groundHeight(x, z));
+    }
+    return m;
+  }
+  /** Yerel noktadaki döndürülmüş kutu: hem görsel hem çarpışma. */
+  private lbox(s: { ca: number; sa: number; P: (lx: number, lz: number) => [number, number] }, lx: number, lz: number, w: number, h: number, d: number, y0: number, yaw: number, color: number, col = false) {
+    const [x, z] = s.P(lx, lz);
+    const m = this.box(w, h, d, x, y0 + h / 2, z, yaw, color);
+    if (col) this.colRot(x, z, Math.cos(yaw), Math.sin(yaw), w, d, y0, h);
     return m;
   }
   private box(w: number, h: number, d: number, x: number, y: number, z: number, ry: number, color: number) {
@@ -174,181 +217,192 @@ export class Jobs {
     return m;
   }
 
-  /** Duraklar: ana yollar üzerinde, kaldırım dışında; yolcular burada bekler. */
-  private buildStops() {
-    const nodes = WM.roads.nodes;
-    const city = WM.roads.hubs[0];
-    const cand = nodes
-      .filter((n) => n.edges.length >= 2 && Math.hypot(n.x - city.x, n.z - city.z) < city.radius * 0.95)
-      .map((n) => ({ n, d: Math.hypot(n.x - city.x, n.z - city.z) }))
-      .sort((a, b) => a.d - b.d);
-    for (const { n } of cand) {
-      if (this.stops.length >= 12) break;
-      if (this.stops.some((s) => Math.hypot(s.x - n.x, s.z - n.z) < 95)) continue;
-      const e = WM.roads.edges[n.edges[0]];
-      const dx = e.xs[e.xs.length - 1] - e.xs[0], dz = e.zs[e.zs.length - 1] - e.zs[0];
-      const l = Math.hypot(dx, dz) || 1;
-      const side = this.stops.length % 2 ? 1 : -1;
-      const off = e.width * 0.5 + 2.6;
-      const [x, z] = this.g.snapFree(n.x - (dz / l) * off * side, n.z + (dx / l) * off * side, 1.6);
-      const y = groundHeight(x, z);
-      if (y < 0.4) continue;
-      // Durak: direk + tabela + bank (yolcular burada bekler).
-      const yaw = Math.atan2(dx, dz);
-      // Durak: direk + hat tabelası + camlı barınak + bank.
-      this.box(0.16, 3.2, 0.16, x, y + 1.6, z, 0, 0x9aa4ae);
-      this.box(2.6, 0.95, 0.1, x, y + 3.0, z, yaw, 0x1f4f8a);
-      this.box(0.5, 0.5, 0.9, x + 0.9, y + 0.52, z, yaw, 0x2b3a4a);
-      // barınak: çatı + arka cam + iki yan
-      const bx = x - Math.sin(yaw) * 1.6, bz = z - Math.cos(yaw) * 1.6;
-      this.box(3.4, 0.1, 1.8, bx, y + 2.55, bz, yaw, 0x2a3a4a);
-      this.box(3.4, 1.3, 0.06, bx - Math.cos(yaw) * 0.85, y + 1.9, bz + Math.sin(yaw) * 0.85, yaw, 0x7fa8c8);
-      this.box(3.2, 0.08, 0.5, bx, y + 0.48, bz, yaw, 0x8a6a44);
-      this.g.col.addBox({ minX: x - 0.2, maxX: x + 0.2, minZ: z - 0.2, maxZ: z + 0.2, h: y + 3.4 });
-      this.stops.push({ x, z, yaw, waiting: stopQueue(Math.random), peds: [], t: 0 });
-    }
-  }
-
-  /** Pizza tabelası: kendi dokusu (sipariş alınan şubelerin cephesinde). */
-  private pizzaSign() {
+  /** Yola çizilen OTOBÜS durağı işareti (tüm duraklarda aynı doku). */
+  private busMarkMat: THREE.MeshBasicMaterial | null = null;
+  private roadMark() {
+    if (this.busMarkMat) return this.busMarkMat;
     const c = document.createElement('canvas');
-    c.width = 512; c.height = 128;
+    c.width = 128; c.height = 256;
     const g2 = c.getContext('2d')!;
-    g2.fillStyle = '#2a1208'; g2.fillRect(0, 0, 512, 128);
-    g2.strokeStyle = '#ffb347'; g2.lineWidth = 7; g2.strokeRect(9, 9, 494, 110);
-    g2.font = 'bold 62px system-ui, sans-serif'; g2.textAlign = 'center'; g2.textBaseline = 'middle';
-    g2.fillStyle = '#ffd28a'; g2.fillText('PIZZA NAPOLI', 256, 66);
+    g2.clearRect(0, 0, 128, 256);
+    g2.strokeStyle = 'rgba(245,200,50,0.9)'; g2.lineWidth = 6; g2.setLineDash([20, 12]);
+    g2.strokeRect(6, 6, 116, 244);
+    g2.setLineDash([]);
+    g2.save(); g2.translate(64, 128); g2.rotate(-Math.PI / 2);
+    g2.fillStyle = 'rgba(245,200,50,0.95)'; g2.font = 'bold 54px system-ui, sans-serif';
+    g2.textAlign = 'center'; g2.textBaseline = 'middle'; g2.fillText('OTOBÜS', 0, 4);
+    g2.restore();
     const t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+    const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     this.mats.push(m);
+    this.busMarkMat = m;
     return m;
   }
 
-  /**
-   * Pizza şubeleri: haritanın rastgele, mantıklı noktalarında (yol kenarı, düz
-   * zemin). Bina yola bakar; kapıda E ile girilir, sipariş tezgahtan alınır.
-   */
-  private buildPizzerias() {
-    const g = this.g;
-    // Rastgele noktalar çakışabilir: 3 şube kurulana kadar denenir.
-    for (let k = 0; k < 14 && this.pizzerias.length < 3; k++) {
-      const [sx, sz] = cityRoadside(Math.floor(Math.random() * 900) + k * 37, 18 + Math.random() * 22, Math.random() < 0.5 ? 1 : -1);
-      const hit = WM.roads.nearest(sx, sz, 60);
-      if (!hit) continue;
-      const e = WM.roads.edges[hit.edge];
-      // Cephe yolu gösterir: bina, yolun gerisinde ve kapısı yola bakar.
-      let ox = sx - hit.x, oz = sz - hit.z;
-      const ol = Math.hypot(ox, oz);
-      if (ol < 1) continue;
-      ox /= ol; oz /= ol;
-      const half = e.width * 0.5 + Math.max(1.8, 3.2);
-      const W = 11, D = 8, H = 4.6;
-      const [x, z] = g.snapFree(hit.x + ox * (half + 1.8 + D / 2), hit.z + oz * (half + 1.8 + D / 2), 3.2);
-      const y = groundHeight(x, z);
-      if (y < 0.5 || WM.map.slopeAt(x, z) > 0.18 || WM.map.isWater(x, z)) continue;
-      if (this.pizzerias.some((p) => Math.hypot(p.x - x, p.z - z) < 90)) continue;
-      // Yerel +z yolu gösterir: kapı cephesi yerel -z tarafında.
-      const yaw = Math.atan2(-ox, -oz);
-      const ca = Math.cos(yaw), sa = Math.sin(yaw);
-      const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
-      // ---- gövde, çatı ve cephe
-      this.box(W, H, D, x, y + H / 2, z, yaw, 0xf2e6d0);
-      this.box(W + 0.5, 0.35, D + 0.5, x, y + H + 0.1, z, yaw, 0x8a3a28);
-      const [fx0, fz0] = P(-0.4, -D / 2 - 0.06);
-      this.box(7.0, 2.4, 0.14, fx0, y + 1.45, fz0, yaw, 0x2f3f4a);
-      const [dx0, dz0] = P(3.9, -D / 2 - 0.1);
-      this.box(1.7, 2.6, 0.16, dx0, y + 1.3, dz0, yaw, 0x1f2a30);
-      this.box(1.5, 0.12, 0.16, dx0, y + 2.66, dz0, yaw, 0xffd28a);
-      // tente: kırmızı-yeşil çizgili, kapının üstünde
-      const [aw0, aw1] = P(0, -D / 2 - 0.9);
-      this.box(8.6, 0.26, 2.0, aw0, y + 3.4, aw1, yaw, 0xc23a2a);
-      const [sw0, sw1] = P(0, -D / 2 - 1.9);
-      this.box(8.6, 0.16, 0.4, sw0, y + 3.3, sw1, yaw, 0x2f7a48);
-      // ---- tabela (cephede, ışıklı)
-      const [gx0, gz0] = P(0, -D / 2 - 0.14);
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 1.5), this.pizzaSign());
-      sign.position.set(gx0, y + H - 0.55, gz0);
-      sign.rotation.y = yaw;
-      this.group.add(sign);
-      // ---- fırın bacası ve çatı detayı
-      const [ch0, ch1] = P(-4.2, 0.6);
-      this.box(0.8, 2.4, 0.8, ch0, y + H + 1.2, ch1, yaw, 0x9aa0a6);
-      const [cc0, cc1] = P(-4.2, 0.6);
-      this.box(1.2, 0.22, 1.2, cc0, y + H + 2.4, cc1, yaw, 0x6a7078);
-      // ---- dış oturma: iki masa, sandalye ve saksılar (yaya yolunda)
-      for (const lx of [-3.2, 0.6]) {
-        const [tx0, tz0] = P(lx, -D / 2 - 2.2);
-        this.box(1.1, 0.08, 1.1, tx0, y + 0.76, tz0, yaw, 0x8a5a34);
-        this.box(0.14, 0.74, 0.14, tx0, y + 0.37, tz0, yaw, 0x3a3a40);
-        for (const [cx2, cz2] of [[-0.9, 0], [0.9, 0]]) {
-          const [qx, qz] = P(lx + cx2, -D / 2 - 2.2 + cz2);
-          this.box(0.5, 0.06, 0.5, qx, y + 0.44, qz, yaw, 0x9a6b3c);
-          this.box(0.5, 0.5, 0.08, qx, y + 0.7, qz + 0.24, yaw, 0x9a6b3c);
-        }
+  /** Duraklar: şehir içi sokakların kaldırımında, yola bakar; yolcular burada bekler. */
+  private buildStops() {
+    const city = WM.roads.hubs[0];
+    if (!city) return;
+    const cand: { e: typeof WM.roads.edges[number]; i: number; d: number }[] = [];
+    for (const e of WM.roads.edges) {
+      if (!e.street || e.street === 'circle' || e.street === 'parkway' || e.len < 70) continue;
+      const i = e.xs.length >> 1;
+      if (e.deck[i] || e.deck[i + 1]) continue;
+      const mx = (e.xs[i] + e.xs[i + 1]) / 2, mz = (e.zs[i] + e.zs[i + 1]) / 2;
+      const d = Math.hypot(mx - city.x, mz - city.z);
+      if (d < city.radius * 1.02) cand.push({ e, i, d });
+    }
+    cand.sort((a, b) => a.d - b.d);
+    for (const { e, i } of cand) {
+      if (this.stops.length >= 12) break;
+      const x0 = e.xs[i], z0 = e.zs[i], dx = e.xs[i + 1] - e.xs[i], dz = e.zs[i + 1] - e.zs[i];
+      const l = Math.hypot(dx, dz) || 1;
+      const tx = dx / l, tz = dz / l, nx = -tz, nz = tx;
+      const side = this.stops.length % 2 ? 1 : -1;
+      const sw = Math.max(1.7, sidewalkWidth(e.cls, e.street));
+      const half = e.width / 2;
+      const px = x0 + nx * side * (half + sw * 0.55);
+      const pz = z0 + nz * side * (half + sw * 0.55);
+      if (this.stops.some((st) => Math.hypot(st.x - px, st.z - pz) < 70)) continue;
+      if (WM.map.isWater(px, pz) || groundHeight(px, pz) < 0.4) continue;
+      const road: [number, number] = [x0 + nx * side * (half - 1.9), z0 + nz * side * (half - 1.9)];
+      const yaw = Math.atan2(-nx * side, -nz * side);      // yüzü yola dönük
+      const dirYaw = side > 0 ? Math.atan2(tx, tz) : Math.atan2(-tx, -tz); // sağdan trafik: durak sağda
+      const y = groundHeight(px, pz), ry = Math.atan2(tx, tz);
+      // ---- barınak: çatı, arka cam, yan camlar, bank ve direkler
+      const ox = -nx * side, oz = -nz * side;               // kaldırımın iç tarafı
+      this.box(2.0, 0.12, 3.8, px + ox * 0.25, y + 2.6, pz + oz * 0.25, ry, 0x263545);
+      this.box(0.08, 1.75, 3.5, px + ox * 0.95, y + 1.5, pz + oz * 0.95, ry, 0x9cc4e0);
+      for (const sg of [-1, 1]) {
+        this.box(1.7, 1.7, 0.07, px + tx * sg * 1.78 + ox * 0.52, y + 1.5, pz + tz * sg * 1.78 + oz * 0.52, ry, 0x9cc4e0);
+        this.box(0.12, 2.6, 0.12, px + tx * sg * 1.72 + ox * 0.95, y + 1.3, pz + tz * sg * 1.72 + oz * 0.95, ry, 0x3a4756);
       }
-      for (const lx of [-5.0, 4.6]) {
-        const [px0, pz0] = P(lx, -D / 2 - 0.9);
-        this.box(0.7, 1.0, 0.7, px0, y + 0.5, pz0, yaw, 0x2f6b3a);
-      }
-      // ---- çarpışma: gövde (döndürülmüş, üç daire) ve tente sütunları yok
-      for (const off of [-3.6, 0, 3.6]) this.g.col.addCirc({ x: x + off * ca, z: z - off * sa, r: 3.8, h: y + H });
-      // ---- kapı noktası: E ile içeri gir (menü/sipariş odası ayrı mekân)
-      const [doorX, doorZ] = P(0.6, -D / 2 - 1.3);
-      g.spots.push({ id: 'pizzeria', x: doorX, z: doorZ, r: 2.4, label: 'Pizza Napoli — içeri gir', color: '#ffb347', icon: '▣' });
-      this.pizzerias.push({ x, z, yaw, door: [doorX, doorZ] });
+      this.box(1.2, 0.09, 2.8, px + ox * 0.72, y + 0.48, pz + oz * 0.72, ry, 0x8a6a44);
+      this.box(0.1, 0.44, 0.12, px + ox * 0.72, y + 0.24, pz + oz * 0.72, ry, 0x4a4f55);
+      // ---- durak direği + tabela (direk çarpışmalı)
+      const sx = px + tx * 2.35 + ox * 0.55, sz = pz + tz * 2.35 + oz * 0.55;
+      this.box(0.16, 3.4, 0.16, sx, y + 1.7, sz, 0, 0x9aa4ae);
+      this.box(2.2, 0.82, 0.12, sx, y + 3.05, sz, ry, 0x1f4f8a);
+      this.box(1.6, 0.12, 0.13, sx, y + 3.05, sz, ry, 0xffd23f);
+      this.g.col.addCirc({ x: sx, z: sz, r: 0.2, h: y + 3.5 });
+      // ---- yol kenarında sarı durak çizgisi ve OTOBÜS yazısı
+      const [bx, bz] = [x0 + nx * side * (half - 0.32), z0 + nz * side * (half - 0.32)];
+      this.box(0.22, 0.035, 8.0, bx, groundHeight(bx, bz) + 0.075, bz, ry, 0xf2c230);
+      const mkx = road[0] - tx * 5.5, mkz = road[1] - tz * 5.5;
+      const mark = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 4.4).rotateX(-Math.PI / 2), this.roadMark());
+      mark.position.set(mkx, groundHeight(mkx, mkz) + 0.095, mkz);
+      mark.rotation.y = ry;
+      this.group.add(mark);
+      this.stops.push({ x: px, z: pz, yaw, waiting: stopQueue(Math.random), peds: [], t: 0, road, tx, tz, nx: nx * side, nz: nz * side, dirYaw });
     }
   }
 
-  /** Soygun depoları: haritanın 6 ayrı yerinde, içine girilebilen açık cepheli yapı. */
+  /**
+   * Pizza şubeleri: planlayıcının pizzacı için ayırdığı parsellere kurulur.
+   * Bina yola bakar; taş ocağı, tente, pencere, tabela ve dış oturma alanı vardır.
+   */
+  private buildPizzerias() {
+    for (const par of WM.parcels.filter((p) => p.use === 'pizzeria')) {
+      const W = Math.min(12, Math.max(9, Math.round(par.frontage * 0.62))), D = 8, H = 4.8;
+      const s = this.site(par, 5.2);
+      const y0 = this.groundMax(s, W / 2 + 2.1, 7.5, 1.75);
+      if (y0 < 0.4) continue;
+      const P = s.P, yaw = s.yaw;
+      // ---- ön avlu: açık renk taş zemin
+      this.lbox(s, 0, D / 2 - 2.2, W + 4.2, 0.14, D + 6.6, y0, yaw, 0x8b857a);
+      // ---- gövde: tuğla kaide + krem sıva, köşe pilastrları
+      this.lbox(s, 0, D / 2, W, 1.05, D, y0, yaw, 0x8a4a36, true);
+      this.lbox(s, 0, D / 2, W, H - 1.05, D, y0 + 1.05, yaw, 0xf2e2c8, true);
+      this.lbox(s, 0, D / 2, W + 0.5, 0.3, D + 0.5, y0 + H, yaw, 0x8a3a28);
+      for (const sx of [-1, 1]) this.lbox(s, sx * (W / 2 - 0.2), D / 2, 0.4, H, D + 0.12, y0, yaw, 0xd9c4a2);
+      // ---- cephe: vitrin camı, kayıtlar (mullion), kapı
+      this.lbox(s, 0, -0.06, W - 1.4, 2.45, 0.12, y0 + 1.1, yaw, 0x223844);
+      for (let i = 0; i <= 4; i++) {
+        const lx = -W / 2 + 0.7 + (W - 1.4) * i / 4;
+        this.lbox(s, lx, -0.11, 0.14, 2.45, 0.16, y0 + 1.1, yaw, 0x6a7078);
+      }
+      this.lbox(s, 0, -0.12, W - 1.4, 0.14, 0.17, y0 + 1.1, yaw, 0x6a7078);
+      const doorLx = Math.min(W / 2 - 1.7, 2.4);
+      this.lbox(s, doorLx, -0.16, 1.35, 2.5, 0.16, y0, yaw, 0x1f2a30);
+      this.lbox(s, doorLx + 0.45, -0.25, 0.08, 0.34, 0.08, y0 + 1.15, yaw, 0xd8c07a);
+      // ---- tente: kırmızı gölgelik + yeşil saçak
+      this.lbox(s, 0, -D / 2 - 0.85, W - 0.6, 0.26, 2.0, y0 + 3.35, yaw, 0xc23a2a);
+      this.lbox(s, 0, -D / 2 - 1.92, W - 0.6, 0.18, 0.4, y0 + 3.22, yaw, 0x2f7a48);
+      for (const sx of [-1, 1]) this.lbox(s, sx * (W / 2 - 0.75), -D / 2 - 1.55, 0.16, 3.4, 0.16, y0, yaw, 0x3a3f46);
+      // ---- tabela
+      const [gx0, gz0] = P(0, -D / 2 - 0.16);
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(8.2, W - 2), 1.35), this.plate('PIZZA NAPOLI', '#2a1208', '#ffd28a'));
+      sign.position.set(gx0, y0 + H - 0.55, gz0);
+      sign.rotation.y = yaw + Math.PI;
+      this.group.add(sign);
+      // ---- çatı: baca, havalandırma ve yan pencereler
+      this.lbox(s, -W / 2 + 2.0, D / 2 + 0.5, 1.0, 2.2, 1.0, y0 + H, yaw, 0x9aa0a6);
+      this.lbox(s, -W / 2 + 2.0, D / 2 + 0.5, 1.4, 0.24, 1.4, y0 + H + 2.2, yaw, 0x6a7078);
+      this.lbox(s, W / 2 - 2.4, D / 2 - 0.6, 1.6, 0.9, 1.3, y0 + H, yaw, 0x868c92);
+      for (const sx of [-1, 1]) for (const lz of [D * 0.32, D * 0.68]) {
+        this.lbox(s, sx * (W / 2 + 0.03), lz, 1.5, 1.4, 0.1, y0 + 1.9, yaw, 0x223844);
+        this.lbox(s, sx * (W / 2 + 0.06), lz, 1.7, 0.12, 0.14, y0 + 1.8, yaw, 0x6a7078);
+      }
+      // ---- dış oturma: iki masa, sandalye, saksı
+      for (const lx of [-W * 0.26, W * 0.18]) {
+        const lz = -D / 2 - 1.7;
+        this.lbox(s, lx, lz, 1.1, 0.08, 1.1, y0 + 0.72, yaw, 0x8a5a34);
+        this.lbox(s, lx, lz, 0.14, 0.72, 0.14, y0, yaw, 0x3a3a40);
+        for (const sx of [-0.95, 0.95]) {
+          this.lbox(s, lx + sx, lz, 0.5, 0.06, 0.5, y0 + 0.4, yaw, 0x9a6b3c);
+          this.lbox(s, lx + sx, lz + 0.24, 0.5, 0.5, 0.08, y0 + 0.42, yaw, 0x9a6b3c);
+        }
+      }
+      for (const lx of [-W / 2 - 0.5, W / 2 + 0.5]) this.lbox(s, lx, -D / 2 - 0.9, 0.7, 1.0, 0.7, y0, yaw, 0x2f6b3a);
+      // ---- sıcak ampuller: tente altında küçük ışıklar
+      for (let i = 0; i < 5; i++) this.lbox(s, -W / 2 + 1.5 + i * ((W - 3) / 4), -D / 2 - 1.4, 0.16, 0.16, 0.16, y0 + 3.0, yaw, 0xffe2a0);
+      // ---- kapı noktası: E ile içeri gir
+      const [doorX, doorZ] = P(doorLx, -D / 2 - 1.3);
+      this.g.spots.push({ id: 'pizzeria', x: doorX, z: doorZ, r: 2.4, label: 'Pizza Napoli — içeri gir', color: '#ffb347', icon: '▣' });
+      this.pizzerias.push({ x: s.x, z: s.z, yaw, door: [doorX, doorZ] });
+    }
+  }
+
+  /** Soygun depoları: sanayi parsellerine kurulu, önü açık, içine girilen depolar. */
   private buildDepots() {
-    // Rastgele noktalar çakışabilir: 6 depo kurulana kadar denenir.
-    for (let k = 0; k < 30 && this.depots.length < 6; k++) {
-      // Depo: rastgele yol kenarı; eğimli/sulu yer reddedilir (mantıklı konum).
-      const [sx, sz] = cityRoadside(Math.floor(Math.random() * 900) + k * 53, 22 + Math.random() * 16, Math.random() < 0.5 ? 1 : -1);
-      const [x, z] = this.g.snapFree(sx, sz, 3);
-      const y = groundHeight(x, z);
-      if (y < 0.4) continue;
-      if (WM.map.slopeAt(x, z) > 0.18 || WM.map.isWater(x, z)) continue;
-      if (this.depots.some((d) => Math.hypot(d.x - x, d.z - z) < 150)) continue;
-      if (this.pizzerias.some((p) => Math.hypot(p.x - x, p.z - z) < 45)) continue;
-      const yaw = Math.atan2(-x, -z);
-      const W = 11, D = 9, H = 3.6;
-      const ca = Math.cos(yaw), sa = Math.sin(yaw);
-      // Köşe yardımcısı: yerel (lx,lz) → dünya (kepenk yönüne göre döner).
-      const P = (lx: number, lz: number) => [x + lx * ca + lz * sa, z - lx * sa + lz * ca] as [number, number];
-      this.box(W, 0.12, D, x, y + 0.06, z, yaw, 0x55585c);
-      // Arka duvar + iki yan duvar (ön açık: içeri yürüyerek girilir), çatı kirişleri.
-      const walls: [number, number, number, number][] = [[W, 0.5, 0, -(D / 2)], [0.5, D, -(W / 2), 0], [0.5, D, W / 2, 0]];
-      for (const [w, d, lx, lz] of walls) {
-        const [wx, wz] = P(lx, lz);
-        this.box(w, d === 0.5 ? H : H, d === 0.5 ? 0.5 : D, wx, y + H / 2, wz, yaw, 0x8a8f96);
-        const hx = w / 2, hz = d === 0.5 ? 0.25 : d / 2;
-        this.g.col.addBox({ minX: wx - Math.max(hx, 0.4), maxX: wx + Math.max(hx, 0.4), minZ: wz - Math.max(hz, 0.4), maxZ: wz + Math.max(hz, 0.4), h: y + H });
-      }
-      for (let i = 0; i < 5; i++) {
-        const lx = -W / 2 + 1.6 + i * 2.1;
-        const [bx, bz] = P(lx, -(D / 2) + 1.4);
-        this.box(2.0, H, 0.3, bx, y + H / 2, bz, yaw, 0x5a6068);
-      }
-      for (let i = 0; i < 4; i++) {
-        const lx = -W / 2 + 1.2 + i * 2.6;
-        const [rx, rz] = P(lx, 0);
-        this.box(W, 0.22, 0.3, rx, y + H, rz, yaw, 0x3f4348);
-      }
-      // Depo içi raflar: üzerinde çalınacak kutular.
+    for (const par of WM.parcels.filter((p) => p.use === 'depot')) {
+      const s = this.site(par, 3.6);
+      const W = 14, D = 9.5, H = 4.4;
+      const y = this.groundMax(s, W / 2 + 2.0, 8, 5);
+      if (y < 0.5) continue;
+      const P = s.P, yaw = s.yaw;
+      // ---- beton saha (parsel sınırları içinde)
+      this.lbox(s, 0, 5.0, W + 4.0, 0.14, 16.0, y, yaw, 0x676b70);
+      // ---- arka ve yan duvarlar (ön açık: içeri yürünür)
+      this.lbox(s, 0, D - 0.25, W, H, 0.5, y, yaw, 0x8a929b, true);
+      for (const sx of [-1, 1]) this.lbox(s, sx * (W / 2 - 0.25), D / 2, 0.5, H, D, y, yaw, 0x8a929b, true);
+      // ---- ön giriş: iki köşe dikmesi + üst kiriş (giriş boş kalır)
+      for (const sx of [-1, 1]) this.lbox(s, sx * (W / 2 - 0.55), 0.35, 0.75, H, 0.75, y, yaw, 0x626a72, true);
+      this.lbox(s, 0, 0.35, W, 0.95, 0.7, y + H - 0.95, yaw, 0x626a72);
+      // ---- çatı: sac çatı, kenar lentosu, aydınlatma şeritleri
+      this.lbox(s, 0, D / 2, W + 0.8, 0.3, D + 0.8, y + H, yaw, 0x3d4a55);
+      for (let i = 0; i < 3; i++) this.lbox(s, -W / 3 + i * (W / 3), D / 2, 1.8, 0.08, D * 0.55, y + H + 0.3, yaw, 0x9fd8ff);
+      // ---- arka duvarda kepenk ve iç raflar
+      this.lbox(s, 0, D - 0.52, W - 3.2, 2.9, 0.12, y + 0.1, yaw, 0x2d343c);
+      for (let i = 1; i <= 4; i++) this.lbox(s, 0, D - 0.59, W - 3.3, 0.06, 0.05, y + 0.1 + i * 0.58, yaw, 0x4a525c);
       const loot: Loot[] = [];
       for (let i = 0; i < 5; i++) {
-        const [sx, sz] = P(-W / 2 + 1.1 + i * 2.0, D / 2 - 1.5);
-        this.box(1.7, 2.1, 0.8, sx, y + 1.05, sz, yaw, 0x4a4f55);
-        const [cx2, cz2] = P(-W / 2 + 1.1 + i * 2.0, D / 2 - 2.3);
-        const mesh = this.box(0.8, 0.8, 0.8, cx2, y + 0.5, cz2, yaw + i * 0.4, i % 2 ? 0xb08a4a : 0x8a6a3a);
-        // Ganimet fiyatı rastgele: ucuz kutu da var, çok pahalı kasa da.
+        const lx = -W / 2 + 1.5 + i * 2.75;
+        this.lbox(s, lx, D - 1.35, 2.0, 2.1, 0.8, y + 0.1, yaw, 0x4a5058, true);
+        this.lbox(s, lx, D - 1.3, 2.0, 0.13, 0.85, y + 1.15, yaw, 0x5c646c);
+        const [cx2, cz2] = P(lx, D - 2.2);
+        const mesh = this.box(0.8, 0.8, 0.8, cx2, y + 0.5, cz2, yaw + i * 0.35, i % 2 ? 0xb08a4a : 0x8a6a3a);
         loot.push({ mesh, x: cx2, z: cz2, price: 45 + Math.floor(Math.random() * 1255), taken: false });
       }
+      // ---- ön köşede güvenlik kulübesi ve variller
+      this.lbox(s, W / 2 + 0.9, -0.3, 1.4, 2.3, 1.4, y, yaw, 0x35414d);
+      this.lbox(s, W / 2 + 0.15, -0.3, 0.08, 1.1, 1.0, y + 0.95, yaw, 0x9fd8ff);
+      for (const [bx, bz] of [[-W / 2 - 0.8, 0.4], [-W / 2 - 1.5, 1.1]] as [number, number][]) this.lbox(s, bx, bz, 0.7, 0.9, 0.7, y, yaw, 0x3f5a6a);
       const group = new THREE.Group();
       this.group.add(group);
-      this.depots.push({ x, z, yaw, loot, group });
+      const [fx2, fz2] = P(0, -1.6);
+      this.depots.push({ x: s.x, z: s.z, yaw, loot, group, front: [fx2, fz2] });
     }
   }
 
@@ -403,6 +457,7 @@ export class Jobs {
     this.clearBroken();
     this.holdBox(false);
     if (this.towed) { if (this.g.cars.includes(this.towed)) this.g.removeCar(this.towed); this.towed = null; }
+    for (const pl of this.piles) this.group.remove(pl.mesh);
     this.piles.length = 0; this.drops.length = 0;
     this.g.toast(reason);
     this.active = null; this.run = null;
@@ -605,18 +660,26 @@ export class Jobs {
     for (let i = 0; i < n; i++) {
       const p = stop.peds.pop();
       if (!p) break;
-      p.state = 'walk';
-      p.keep = true;   // binen yolcu, kalabalık temizliğinde silinmesin
-      p.reachT = 0.9;
+      // Yolcu yürüme yapay zekâsıyla kapıya yürür (script), kapıda uzanır, sonra biner.
+      p.state = 'walk'; p.keep = true;
+      p.script = { x: bus.x, z: bus.z, spd: 2.9, r: 1.8, arrived: false };
+      p.reachT = 0;
       this.walkers.push({ p, bus, away: false, t: 0 });
     }
   }
   private alightFrom(bus: Car, n: number) {
     const g = this.g;
+    const fx = Math.sin(bus.yaw), fz = Math.cos(bus.yaw);
     for (let i = 0; i < n; i++) {
-      const a = rand(0, 6.283);
-      const p = g.spawnPed('civ', bus.x + Math.cos(a) * 2.2, bus.z + Math.sin(a) * 2.2, { yaw: a });
+      const side = Math.random() < 0.5 ? 1 : -1;
+      const back = rand(-bus.halfLen * 0.55, bus.halfLen * 0.55);
+      const px = bus.x + fx * back - fz * side * (bus.halfW + 0.8);
+      const pz = bus.z + fz * back + fx * side * (bus.halfW + 0.8);
+      const a = Math.atan2(-fz * side, fx * side) + rand(-0.5, 0.5);
+      const p = g.spawnPed('civ', px, pz, { yaw: a });
+      if (!p) continue;
       p.state = 'walk';
+      p.script = { x: px + Math.sin(a) * 18 + rand(-3, 3), z: pz + Math.cos(a) * 18 + rand(-3, 3), spd: 3.0, r: 2.2, arrived: false };
       this.walkers.push({ p, bus, away: true, t: 0 });
     }
   }
@@ -624,24 +687,25 @@ export class Jobs {
     const g = this.g;
     for (let i = this.walkers.length - 1; i >= 0; i--) {
       const w = this.walkers[i];
-      if (!g.peds.includes(w.p)) { this.walkers.splice(i, 1); continue; }
+      if (!g.peds.includes(w.p) || w.p.state === 'dead') { this.walkers.splice(i, 1); continue; }
       w.t += dt;
-      const dx = w.p.x - w.bus.x, dz = w.p.z - w.bus.z;
-      const d = Math.hypot(dx, dz) || 1;
-      const sp = 2.7 * dt;
       if (w.away) {
-        // İnen yolcu otobüsten uzaklaşır; 17 m sonra kalabalığa karışır.
-        w.p.x += (dx / d) * sp; w.p.z += (dz / d) * sp;
-        w.p.yaw = Math.atan2(dx, dz);
-        if (d > 17 || w.t > 9) { g.removePed(w.p); this.walkers.splice(i, 1); continue; }
-      } else {
-        // Binen yolcu kapıya yürür, kapıda UZANIR, sonra biner (binmiş sayılır).
-        if (d > 2.6) { w.p.x -= (dx / d) * sp; w.p.z -= (dz / d) * sp; }
-        else w.p.reachT = Math.max(w.p.reachT ?? 0, 0.05);
-        w.p.yaw = Math.atan2(-dx, -dz);
-        if ((d < 2.6 && (w.p.reachT ?? 0) <= 0 && w.t > 1.2) || d < 1.2 || w.t > 9) { g.removePed(w.p); this.walkers.splice(i, 1); continue; }
+        const d = Math.hypot(w.p.x - w.bus.x, w.p.z - w.bus.z);
+        if (d > 18 || w.t > 9) { g.removePed(w.p); this.walkers.splice(i, 1); }
+        continue;
       }
-      w.p.y = groundHeight(w.p.x, w.p.z);
+      // Binen yolcu: otobüsün kapısına yürür; otobüs durunca uzanıp biner.
+      const bus = w.bus;
+      if (g.cars.includes(bus) && w.p.script) {
+        const rx = -Math.cos(bus.yaw), rz = Math.sin(bus.yaw);
+        const doorX = bus.x + rx * (bus.halfW + 0.6), doorZ = bus.z + rz * (bus.halfW + 0.6);
+        w.p.script.x = doorX; w.p.script.z = doorZ;
+        const dd = Math.hypot(w.p.x - doorX, w.p.z - doorZ);
+        const sp = Math.hypot(bus.vx, bus.vz);
+        if (dd < 2.4 || w.p.script.arrived) w.p.reachT = Math.max(w.p.reachT ?? 0, 0.5);
+        if ((w.p.script.arrived || dd < 1.6) && sp < 3 && w.t > 0.6) { g.removePed(w.p); this.walkers.splice(i, 1); continue; }
+      }
+      if (w.t > 14) { g.removePed(w.p); this.walkers.splice(i, 1); }
     }
   }
 
@@ -654,8 +718,7 @@ export class Jobs {
       if (d < best) { best = d; start = i; }
     });
     const st = this.stops[start];
-    const [x, z] = g.snapFree(st.x, st.z, 2.8);
-    const bus = g.spawnCar('bus', 0x2a5aa8, x, z, st.yaw, 'none', 'idle', true);
+    const bus = g.spawnCar('bus', 0x2a5aa8, st.road[0], st.road[1], st.dirYaw, 'none', 'idle', true);
     r.car = bus; r.phase = 0; r.onboard = 0; r.stop = (start - 1 + this.stops.length) % this.stops.length;
     r.target = [bus.x, bus.z];
     st.waiting = Math.max(1, st.waiting);
@@ -674,13 +737,12 @@ export class Jobs {
     const d = Math.hypot(bus.x - tgt[0], bus.z - tgt[1]);
     const sp = Math.hypot(bus.vx, bus.vz);
     g.hud.progress = `${r.onboard} yolcu · durak ${r.stop + 1}/${this.stops.length}`;
-    if (d < 18 && sp < 4 && r.stop >= 0) {
+    if (d < 12 && sp < 3.5 && r.stop >= 0) {
       const stop = this.stops[r.stop];
       if (stop) {
         const ex = busExchange(r.onboard, stop.waiting, BUS_CAP, Math.random);
         r.onboard = ex.onboard;
         stop.waiting = Math.max(0, stop.waiting - ex.board);
-        // İnenler otobüsten uzağa yürür; binenler kapıya yürüyüp kaybolur.
         if (ex.alight) this.alightFrom(bus, ex.alight);
         if (ex.board) this.boardFrom(stop, ex.board, bus);
         if (ex.board) {
@@ -700,10 +762,10 @@ export class Jobs {
     r.stop = (r.stop + 1) % Math.max(1, this.stops.length);
     const st = this.stops[r.stop];
     if (!st) return;
-    r.target = [st.x, st.z];
+    r.target = [st.road[0], st.road[1]];
     // Tahmini varış süresi her durakta güncellenir (yol/uzaklık değişir).
     const px = this.g.inCar?.x ?? this.g.pl.x, pz = this.g.inCar?.z ?? this.g.pl.z;
-    const sec = Math.round(Math.hypot(px - st.x, pz - st.z) / 9);
+    const sec = Math.round(Math.hypot(px - st.road[0], pz - st.road[1]) / 9);
     this.setObj(`Durağa yanaş · ${r.stop + 1}/${this.stops.length} · tahmini ${Math.max(8, sec)} sn`);
   }
 
@@ -713,10 +775,11 @@ export class Jobs {
     let best = 0, bd = 1e9;
     this.depots.forEach((p, i) => { const d = Math.hypot(p.x - pl.x, p.z - pl.z); if (d < bd) { bd = d; best = i; } });
     const depot = this.depots[best];
-    r.depot = depot; r.phase = 0; r.target = [depot.x, depot.z]; r.heat = 0;
-    // Kamyonet: depo yakınında, ganimeti taşımak için.
-    const [x, z] = g.snapFree(depot.x + Math.cos(depot.yaw) * 12, depot.z + Math.sin(depot.yaw) * 12, 2.6);
-    r.car = g.spawnCar('van', 0x30363c, x, z, depot.yaw, 'none', 'idle', true);
+    r.depot = depot; r.phase = 0; r.target = [depot.front[0], depot.front[1]]; r.heat = 0;
+    // Kamyonet: deponun yol tarafındaki sahasında, bina duvarına girmeden durur.
+    const tX = Math.cos(depot.yaw), tZ = -Math.sin(depot.yaw);
+    const [x, z] = g.snapFree(depot.front[0] + tX * 5.5, depot.front[1] + tZ * 5.5, 2.8);
+    r.car = g.spawnCar('van', 0x30363c, x, z, depot.yaw + Math.PI / 2, 'none', 'idle', true);
     this.setObj('Soygun deposuna git');
     for (const l of depot.loot) { l.taken = false; l.mesh.visible = true; }
   }
@@ -726,7 +789,7 @@ export class Jobs {
     const van = r.car;
     if (g.bustedT > 0 || pl.dead) { this.stop('Yakalandın — ganimet gitti'); return; }
     if (r.phase === 0) {
-      if (Math.hypot(pl.x - depot.x, pl.z - depot.z) < 9) {
+      if (Math.hypot(pl.x - depot.front[0], pl.z - depot.front[1]) < 11) {
         r.phase = 1;
         this.setObj(`Eşyaları topla (${CARRY_MAX} taşınır) · işaretli kamyonete yükle`);
       }
@@ -816,8 +879,8 @@ export class Jobs {
   // ---------------------------------------------------------------- kargo / çöp / çekici
   /** Mesai sırasında eklenen noktalar (mesai bitince hepsi kaldırılır). */
   private extra: { id: string; x: number; z: number; r: number; label: string; color: string; icon: string }[] = [];
-  private cargo: { x: number; z: number; yaw: number; van: [number, number] } | null = null;
-  private towYard: { x: number; z: number; yaw: number } | null = null;
+  private cargo: { x: number; z: number; yaw: number; ca: number; sa: number; D: number; van: [number, number] } | null = null;
+  private towYard: { x: number; z: number; yaw: number; drop: [number, number] } | null = null;
   /** Depodaki koliler, sokaktaki çöp poşetleri ve yolda kalan araçlar. */
   private piles: Loot[] = [];
   private trash: Loot[] = [];
@@ -881,126 +944,121 @@ export class Jobs {
     return WM.parcels.find((p) => p.use === use) ?? null;
   }
 
-  /** Kargo deposu: parselin içine kurulur; rampa yola bakar. */
+  /** Kargo deposu: kendi parseline kurulur; rampa ve yükleme alanı yola bakar. */
   private buildCargo() {
-    const g = this.g;
     const par = this.depotParcel('cargo');
     if (!par) return;
-    const W = 20, D = 13, H = 6, set = 2.6;
-    const x = par.face.x + par.inward.x * (set + D / 2);
-    const z = par.face.z + par.inward.z * (set + D / 2);
-    const y = groundHeight(x, z);
-    if (y < 0.5) return;
-    const yaw = Math.atan2(-par.inward.x, -par.inward.z);
-    const ca = Math.cos(yaw), sa = Math.sin(yaw);
-    {
-      const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
-      // ---- beton zemin, arka ve yan duvarlar (ön açık: içeri yürünür)
-      this.box(W, 0.4, D, x, y + 0.2, z, yaw, 0x70767e);
-      const [bw0, bw1] = P(0, D / 2 - 0.4);
-      this.box(W, H, 0.8, bw0, y + H / 2, bw1, yaw, 0x8f959d);
-      for (const sd of [-1, 1]) {
-        const [sw0, sw1] = P(sd * (W / 2 - 0.4), 0);
-        this.box(0.8, H, D, sw0, y + H / 2, sw1, yaw, 0x8f959d);
-      }
-      // ---- çatı, kepenk rulosu ve yükleme rampası
-      this.box(W + 0.6, 0.3, D + 0.6, x, y + H, z, yaw, 0x6f767e);
-      const [rr0, rr1] = P(0, -D / 2 + 0.2);
-      this.box(W - 1.4, 1.0, 0.7, rr0, y + H - 0.55, rr1, yaw, 0x5a6068);
-      const [dk0, dk1] = P(0, -D / 2 - 1.7);
-      this.box(W - 2, 1.0, 2.8, dk0, y + 0.5, dk1, yaw, 0x9aa0a8);
-      // ---- raflar (arkada) + ofis (sağ önde cam bölme)
-      for (let i = 0; i < 4; i++) {
-        const [sh0, sh1] = P(-W / 2 + 2.4 + i * 4.4, D / 2 - 2.2);
-        this.box(3.8, 3.4, 0.9, sh0, y + 1.7, sh1, yaw, 0x4a5058);
-      }
-      const [of0, of1] = P(W / 2 - 3.4, -D / 2 + 3.4);
-      this.box(3.8, 3.3, 3.4, of0, y + 1.65, of1, yaw, 0x3f4650);
-      const [wd0, wd1] = P(W / 2 - 3.4, -D / 2 + 1.65);
-      this.box(2.6, 1.6, 0.1, wd0, y + 2.2, wd1, yaw, 0x9fd8ff);
-      // ---- forklift, paletler ve tavan floresanları (depo içi detay)
-      const [fk0, fk1] = P(6.2, 2.6);
-      this.box(1.7, 1.3, 2.8, fk0, y + 0.75, fk1, yaw, 0xd8a020);
-      this.box(0.95, 0.95, 0.95, fk0, y + 1.75, fk1 - 0.6, yaw, 0x2a2f36);
-      for (const sd of [-1, 1]) {
-        const [w0, w1] = P(6.2 + sd * 0.72, 2.6);
-        this.box(0.45, 0.5, 0.5, w0, y + 0.3, w1, yaw, 0x1a1d22);
-      }
-      for (let i = 0; i < 3; i++) {
-        const [p0, p1] = P(-6.4 + i * 3.2, 4.2);
-        this.box(2.0, 0.16, 1.3, p0, y + 0.26, p1, yaw, 0x9a7a4a);
-        this.box(1.7, 0.42, 1.1, p0, y + 0.56, p1, yaw, 0xc8b48a);
-      }
-      for (let i = 0; i < 6; i++) {
-        const [l0, l1] = P(-7 + i * 2.8, 0);
-        this.box(2.0, 0.09, 0.5, l0, y + H - 0.12, l1, yaw, 0xfff4dc);
-      }
-      // ---- tabela (arka duvarda, cepheye bakar)
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(9, 1.8), this.plate('NEON KARGO', '#141a24', '#7dd3fc'));
-      const [sg0, sg1] = P(0, D / 2 - 0.92);
-      sign.position.set(sg0, y + H - 1.5, sg1);
-      sign.rotation.y = yaw + Math.PI;
-      this.group.add(sign);
-      // ---- çarpışma: yalnız duvarlar (ön açık kalır)
-      const walls: [number, number, number, number][] = [[0, D / 2 - 0.4, W, 0.9], [-(W / 2 - 0.4), 0, 0.9, D], [W / 2 - 0.4, 0, 0.9, D]];
-      for (const [lx, lz, w2, d2] of walls) {
-        const [bx0, bz0] = P(lx, lz);
-        const hx2 = Math.abs((w2 / 2) * ca) + Math.abs((d2 / 2) * sa) + 0.2;
-        const hz2 = Math.abs((w2 / 2) * sa) + Math.abs((d2 / 2) * ca) + 0.2;
-        g.col.addBox({ minX: bx0 - hx2, maxX: bx0 + hx2, minZ: bz0 - hz2, maxZ: bz0 + hz2, h: y + H });
-      }
-      const [vx, vz] = P(0, -D / 2 - 2.4);
-      this.cargo = { x, z, yaw, van: [vx, vz] };
+    const W = 20, D = 12, H = 6.2, set = 5.5;
+    const s = this.site(par, set);
+    const y0 = this.groundMax(s, W / 2 + 2.2, 11.5, 5.75);
+    if (y0 < 0.5) return;
+    const P = s.P, yaw = s.yaw;
+    // ---- yükleme sahası: beton zemin + sarı rampa çizgileri
+    this.lbox(s, 0, D / 2 - 0.4, W + 4.4, 0.16, D + 11, y0, yaw, 0x646970);
+    for (let i = 0; i < 4; i++) this.lbox(s, -7.2 + i * 3.6, -4.2, 0.16, 0.035, 5.2, y0 + 0.16, yaw, 0xe8c23a);
+    this.lbox(s, 0, -1.2, W - 2, 0.035, 0.16, y0 + 0.16, yaw, 0xe8c23a);
+    // ---- duvarlar: arka + yanlar (ön açık), üstte tam genişlik lento
+    this.lbox(s, 0, D - 0.35, W, H, 0.7, y0, yaw, 0x9aa3ac, true);
+    for (const sx of [-1, 1]) this.lbox(s, sx * (W / 2 - 0.35), D / 2, 0.7, H, D, y0, yaw, 0x9aa3ac, true);
+    this.lbox(s, 0, 0.35, W, 1.4, 0.7, y0 + H - 1.4, yaw, 0x757e88);
+    // duvar bantları: bina gövdesini şehir yapıları gibi katmanlı gösterir
+    for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) this.lbox(s, sx * (W / 2 - 0.02), 2.4 + i * 3.0, 0.1, 1.5, 1.9, y0 + 2.2, yaw, 0x223844);
+    this.lbox(s, 0, D - 0.02, W - 4, 1.0, 0.1, y0 + 4.6, yaw, 0xd6dde4);
+    // ---- sağ önde camlı ofis (duvarlı) ve kapısı
+    const offL = W / 2 - 2.6;
+    this.lbox(s, offL, 2.4, 4.4, 4.5, 3.8, y0, yaw, 0x515a66, true);
+    this.lbox(s, offL, 0.48, 3.4, 1.9, 0.1, y0 + 2.1, yaw, 0x9fd8ff);
+    this.lbox(s, offL, 0.42, 0.18, 1.9, 0.14, y0 + 2.1, yaw, 0x2b3138);
+    this.lbox(s, offL - 0.8, 0.45, 1.05, 2.25, 0.12, y0 + 0.05, yaw, 0x222a32);
+    this.lbox(s, offL, 3.8, 4.6, 0.25, 4.0, y0 + 4.5, yaw, 0x3d4650);
+    // ---- açık yük alanının solunda kolon
+    this.lbox(s, -W / 2 + 0.9, 0.6, 0.5, H, 0.6, y0, yaw, 0x757e88, true);
+    // ---- iç: raflar, paletler, forklift, tavan lambaları
+    for (let i = 0; i < 4; i++) this.lbox(s, -W / 2 + 2.6 + i * 4.2, D - 1.6, 3.4, 3.6, 0.9, y0, yaw, 0x4a5058, true);
+    for (let i = 0; i < 3; i++) {
+      this.lbox(s, -6.6 + i * 3.2, D - 4.6, 2.0, 0.16, 1.3, y0 + 0.16, yaw, 0x9a7a4a);
+      this.lbox(s, -6.6 + i * 3.2, D - 4.6, 1.7, 0.45, 1.1, y0 + 0.32, yaw, 0xc8b48a);
     }
+    this.lbox(s, -7.2, 3.2, 1.7, 1.3, 2.8, y0 + 0.14, yaw, 0xd8a020);
+    this.lbox(s, -7.2, 3.2, 0.95, 0.95, 0.95, y0 + 1.44, yaw, 0x2a2f36);
+    for (const sd of [-1, 1]) this.lbox(s, -7.2 + sd * 0.72, 3.2, 0.45, 0.5, 2.9, y0 + 0.14, yaw, 0x1a1d22);
+    for (let i = 0; i < 5; i++) this.lbox(s, -7.2 + i * 3.6, D / 2 - 0.2, 2.2, 0.1, 0.5, y0 + H - 0.35, yaw, 0xfff4dc);
+    // ---- çatı: kenar parapeti, klima üniteleri, havalandırma
+    this.lbox(s, 0, D / 2, W + 0.7, 0.32, D + 0.7, y0 + H, yaw, 0x5b626a);
+    for (const sx of [-1, 1]) this.lbox(s, sx * (W / 2 - 0.2), D / 2, 0.4, 0.6, D + 0.7, y0 + H + 0.3, yaw, 0x6d757d);
+    this.lbox(s, 0, 0.2, W + 0.7, 0.6, 0.4, y0 + H + 0.3, yaw, 0x6d757d);
+    for (const lx of [-5.4, 4.6]) {
+      this.lbox(s, lx, D / 2 + 1.6, 2.6, 1.1, 2.0, y0 + H + 0.32, yaw, 0x8d959d);
+      this.lbox(s, lx, D / 2 + 1.6, 1.6, 0.9, 0.12, y0 + H + 0.5, yaw, 0x2b333b);
+    }
+    this.lbox(s, 0.6, D / 2 - 2.4, 1.0, 1.6, 1.0, y0 + H + 0.32, yaw, 0x7f878f);
+    // ---- tabela: ön lento üzerinde, yola bakar
+    const [sgx, sgz] = P(0, -0.04);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(10, 1.9), this.plate('NEON KARGO', '#141a24', '#7dd3fc'));
+    sign.position.set(sgx, y0 + H - 0.72, sgz);
+    sign.rotation.y = yaw + Math.PI;
+    this.group.add(sign);
+    // ---- kamyonetin duracağı ön saha
+    const [vx, vz] = P(0, -3.0);
+    this.cargo = { x: s.x, z: s.z, yaw, ca: s.ca, sa: s.sa, D, van: [vx, vz] };
   }
 
-  /** Çekici garajı: ofis, kanopi, iki arızalı araç ve çekici tabelası. */
+  /** Çekici garajı: ofis, çelik kanopi, park cepleri ve çekici tabelası. */
   private buildTowYard() {
     const g = this.g;
     const par = this.depotParcel('tow');
     if (!par) return;
-    const W = 13, D = 10, H = 4.2, set = 2.2;
-    const x = par.face.x + par.inward.x * (set + D / 2);
-    const z = par.face.z + par.inward.z * (set + D / 2);
-    const y = groundHeight(x, z);
-    if (y < 0.5) return;
-    const yaw = Math.atan2(-par.inward.x, -par.inward.z);
-    {
-      const ca = Math.cos(yaw), sa = Math.sin(yaw);
-      const P = (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca];
-      // ---- ofis (küçük bina, cam cephe) + garaj kanopisi
-      const [of0, of1] = P(-3.2, 1.6);
-      this.box(6.4, H, 5.2, of0, y + H / 2, of1, yaw, 0xd8d2c4);
-      const [ofw0, ofw1] = P(-3.2, -1.05);
-      this.box(4.6, 1.6, 0.1, ofw0, y + 2.2, ofw1, yaw, 0x2f4a5a);
-      // kanopi: 4 direk + çatı (iki çekici yeri)
-      for (const [px, pz] of [[2.6, -2.6], [2.6, 2.6], [7.4, -2.6], [7.4, 2.6]] as [number, number][]) {
-        const [cx2, cz2] = P(px, pz);
-        this.box(0.3, 4.0, 0.3, cx2, y + 2.0, cz2, yaw, 0x6a7078);
-      }
-      const [cn0, cn1] = P(5.0, 0);
-      this.box(W / 2, 0.25, 7.2, cn0, y + 4.1, cn1, yaw, 0x7a828a);
-      // ---- tabela + varil ve alet rafı
-      const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 1.4), this.plate('ÇEKİCİ 7/24', '#1a1408', '#ffb347'));
-      const [sg0, sg1] = P(-3.2, -1.12);
-      sign.position.set(sg0, y + 3.35, sg1);
-      sign.rotation.y = yaw;
-      this.group.add(sign);
-      for (const [bx, bz] of [[-5.6, -2.6], [-5.0, -3.4]] as [number, number][]) {
-        const [ox2, oz2] = P(bx, bz);
-        this.box(0.7, 0.9, 0.7, ox2, y + 0.45, oz2, yaw, 0x3f5a3a);
-      }
-      const [tl0, tl1] = P(6.4, 4.2);
-      this.box(3.2, 1.6, 0.5, tl0, y + 0.8, tl1, yaw, 0x4a4a52);
-      // ---- çarpışma: ofis gövdesi + kanopi direkleri
-      const hx2 = Math.abs(3.2 * ca) + Math.abs(2.6 * sa), hz2 = Math.abs(3.2 * sa) + Math.abs(2.6 * ca);
-      g.col.addBox({ minX: of0 - hx2, maxX: of0 + hx2, minZ: of1 - hz2, maxZ: of1 + hz2, h: y + 3.6 });
-      this.towYard = { x, z, yaw };
-      // Garajda park hâlinde bir çekici durur (mesai başında kullanılır).
-      const [tx, tz] = P(5.0, 0);
-      const truck = g.spawnCar('van', 0xd8a020, tx, tz, yaw + Math.PI / 2, 'none', 'idle', true);
-      truck.keep = true;
+    const s = this.site(par, 4.2);
+    const y0 = this.groundMax(s, 10.25, 7, 7);
+    if (y0 < 0.5) return;
+    const P = s.P, yaw = s.yaw;
+    const WY = 20.5, DY = 14;
+    // ---- saha: beton zemin + park cebi çizgileri
+    this.lbox(s, 0, DY / 2, WY, 0.16, DY, y0, yaw, 0x5f646a);
+    for (const lx of [-0.6, 3.4, 7.4]) this.lbox(s, lx, 8.6, 0.16, 0.035, 7.0, y0 + 0.16, yaw, 0xf2f2ee);
+    this.lbox(s, 3.4, 12.15, 8.0, 0.035, 0.16, y0 + 0.16, yaw, 0xf2f2ee);
+    // ---- ofis: iki tonlu cephe, vitrin, kapı, parapet
+    const OX = -6.6, OZ = 3.6, OW = 7.4, OD = 6.2, OH = 4.9;
+    this.lbox(s, OX, OZ, OW, 1.1, OD, y0, yaw, 0x3a4048, true);
+    this.lbox(s, OX, OZ, OW, OH - 1.1, OD, y0 + 1.1, yaw, 0xe4dccb, true);
+    this.lbox(s, OX, OZ, OW + 0.5, 0.3, OD + 0.5, y0 + OH, yaw, 0x2f3740);
+    const fz = OZ - OD / 2;
+    this.lbox(s, OX, fz - 0.06, OW - 1.8, 2.35, 0.12, y0 + 1.15, yaw, 0x223844);
+    for (let i = 0; i <= 3; i++) this.lbox(s, OX - (OW - 1.8) / 2 + i * (OW - 1.8) / 3, fz - 0.11, 0.14, 2.35, 0.16, y0 + 1.15, yaw, 0x6a7078);
+    const dl = OX + OW / 2 - 1.15;
+    this.lbox(s, dl, fz - 0.16, 1.3, 2.45, 0.16, y0, yaw, 0x1f2a30);
+    this.lbox(s, dl + 0.42, fz - 0.25, 0.08, 0.32, 0.08, y0 + 1.15, yaw, 0xd8c07a);
+    this.lbox(s, OX, fz - 0.9, OW - 1.2, 0.24, 1.7, y0 + 3.35, yaw, 0xd88a1e);
+    const [gx, gz] = P(OX, fz - 0.16);
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(6.0, 1.25), this.plate('ÇEKİCİ 7/24', '#1a1408', '#ffb347'));
+    sign.position.set(gx, y0 + OH - 0.55, gz);
+    sign.rotation.y = yaw + Math.PI;
+    this.group.add(sign);
+    // ofis yan pencereleri + çatı ünitesi
+    for (const lz of [OZ - 1.2, OZ + 1.2]) this.lbox(s, OX - OW / 2 - 0.03, lz, 0.1, 1.3, 1.5, y0 + 1.9, yaw, 0x223844);
+    this.lbox(s, OX - 1.6, OZ + 1.4, 2.0, 0.9, 1.3, y0 + OH + 0.3, yaw, 0x8d959d);
+    // ---- kanopi: 4 çelik direk + çatı
+    const CX = 3.4, CZ = 8.6;
+    for (const [px, pz] of [[CX - 4.6, CZ - 3.0], [CX - 4.6, CZ + 3.0], [CX + 4.6, CZ - 3.0], [CX + 4.6, CZ + 3.0]] as [number, number][]) {
+      this.lbox(s, px, pz, 0.34, 4.2, 0.34, y0, yaw, 0x4a5560);
+      const [wx, wz] = P(px, pz);
+      g.col.addCirc({ x: wx, z: wz, r: 0.3, h: y0 + 4.2 });
     }
+    this.lbox(s, CX, CZ, 10.4, 0.32, 7.2, y0 + 4.2, yaw, 0x5b6a78);
+    this.lbox(s, CX, CZ - 3.4, 10.6, 0.5, 0.3, y0 + 4.15, yaw, 0xd88a1e);
+    for (const lx of [CX - 2.4, CX + 2.4]) this.lbox(s, lx, CZ, 1.6, 0.09, 0.5, y0 + 4.04, yaw, 0xfff4dc);
+    // ---- alet dolabı, lastik kuleleri, variller
+    this.lbox(s, OX - 3.9, OZ + 2.0, 0.7, 1.7, 2.4, y0, yaw, 0x3f4852);
+    for (const [tx2, tz2] of [[OX - 3.6, OZ - 2.0], [OX - 3.6, OZ - 2.9]] as [number, number][]) {
+      this.lbox(s, tx2, tz2, 0.95, 1.0, 0.95, y0, yaw, 0x1f2226);
+      this.lbox(s, tx2, tz2, 0.7, 0.14, 0.7, y0 + 1.0, yaw, 0x3a3d42);
+    }
+    for (const [bx, bz] of [[-WY / 2 + 0.8, 0.8], [-WY / 2 + 1.5, 1.4]] as [number, number][]) this.lbox(s, bx, bz, 0.7, 0.9, 0.7, y0, yaw, 0x3f5a3a);
+    this.towYard = { x: s.x, z: s.z, yaw, drop: P(3.4, -1.6) };
+    // Garajda park hâlinde bir çekici durur.
+    const [tx, tz] = P(CX, CZ);
+    const truck = g.spawnCar('van', 0xd8a020, tx, tz, yaw + Math.PI / 2, 'none', 'idle', true);
+    truck.keep = true;
   }
 
   /** Kargo: kolileri belde taşı, kamyonetin arkasına yükle, adreslere bırak. */
@@ -1009,11 +1067,11 @@ export class Jobs {
     if (!c) { this.stop('Kargo deposu yok'); return; }
     r.car = g.spawnCar('van', 0x2f6f9a, c.van[0], c.van[1], c.yaw + Math.PI / 2, 'none', 'idle', true);
     this.piles = [];
-    const ca = Math.cos(c.yaw), sa = Math.sin(c.yaw);
+    const ca = c.ca, sa = c.sa;
     for (let i = 0; i < 8; i++) {
-      const lx = -7.2 + (i % 4) * 4.0, lz = i < 4 ? -1.4 : 1.6;
+      const lx = -7.4 + (i % 4) * 3.8, lz = i < 4 ? 3.2 : 6.6;
       const px = c.x + lx * ca + lz * sa, pz = c.z - lx * sa + lz * ca;
-      const py = groundHeight(px, pz) + 0.4;
+      const py = groundHeight(px, pz) + 0.42;
       const mesh = this.box(0.9, 0.8, 0.9, px, py, pz, c.yaw + i * 0.3, i % 2 ? 0xb08a5a : 0xa07c4c);
       this.piles.push({ mesh, x: px, z: pz, price: 110 + Math.floor(Math.random() * 90), taken: false });
       this.addSpot(`koli_${i}`, px, pz, 'Koli al (belinde taşınır)', '#c8a05a', '▣', 1.9);
@@ -1199,7 +1257,7 @@ export class Jobs {
       this.broken.push(c);
       this.addSpot(`cekilen_${i}`, bx, bz, 'Kancayı tak (çekiciyle yanaş)', '#d8a020', '⌁', 5.5);
     }
-    this.addSpot('cekici_birak', yard.x, yard.z, 'Garaja bırak (E)', '#ffd28a', '▤', 6.0);
+    this.addSpot('cekici_birak', yard.drop[0], yard.drop[1], 'Garaja bırak (E)', '#ffd28a', '▤', 6.5);
     r.phase = 0; r.done = 0; r.goal = 3; r.target = [x, z];
     this.setObj('İşaretli çekiciye git ve F ile bin');
     g.hud.progress = `0/${r.goal} araç`;
@@ -1246,7 +1304,7 @@ export class Jobs {
       this.setObj('İşaretli araca yanaş · çekiciyle otomatik bağlanır');
     }
     if (this.towed) {
-      r.target = [yard.x, yard.z];
+      r.target = [yard.drop[0], yard.drop[1]];
       const t = this.towed;
       if (!g.cars.includes(t)) { this.towed = null; return; }
       // Çekilen araç çekicinin arkasında kalır (kanca).
@@ -1255,7 +1313,7 @@ export class Jobs {
       t.x = bx; t.z = bz; t.y = groundHeight(bx, bz);
       t.yaw = r.car.yaw;
       t.vx = 0; t.vz = 0;
-      if (Math.hypot(r.car.x - yard.x, r.car.z - yard.z) < 12 && Math.hypot(r.car.vx, r.car.vz) < 4) this.towUse('cekici_birak');
+      if (Math.hypot(r.car.x - yard.drop[0], r.car.z - yard.drop[1]) < 13 && Math.hypot(r.car.vx, r.car.vz) < 4) this.towUse('cekici_birak');
       return;
     }
     let best: Car | null = null, bd = Infinity;
@@ -1264,13 +1322,13 @@ export class Jobs {
       const d = Math.hypot(pl.x - c.x, pl.z - c.z);
       if (d < bd) { bd = d; best = c; }
     }
-    r.target = best ? [best.x, best.z] : [yard.x, yard.z];
+    r.target = best ? [best.x, best.z] : [yard.drop[0], yard.drop[1]];
     // Çekiciyle bozuk aracın yanına yanaşınca kanca kendiliğinden takılır.
     if (best && g.inCar === r.car && bd < 7) this.towUse(`cekilen_${this.broken.indexOf(best)}`);
   }
 
 
-  /** Oyuncu otobüsçü olmasa da hat çalışır: durak yolcuları + NPC otobüsü. */
+  /** Oyuncu otobüsçü olmasa da hat çalışır: durak yolcuları + NPC otobüsleri. */
   private updateAmbient(dt: number) {
     this.tick += dt;
     const g = this.g, pl = g.pl;
@@ -1286,13 +1344,15 @@ export class Jobs {
         if (d > 200) { for (const p of st.peds) g.removePed(p); st.peds.length = 0; }
         while (st.peds.length < st.waiting && st.peds.length < STOP_MAX) {
           if (d > 200) break;
-          const p = g.spawnPed('civ', st.x + rand(-1.6, 1.6), st.z + rand(-1.6, 1.6), { yaw: st.yaw + Math.PI / 2 });
+          // Yolcular barınak içinde, kaldırımda bekler; yola taşmaz.
+          const along = rand(-1.3, 1.3), out = rand(0.1, 0.45);
+          const px = st.x + st.tx * along - st.nx * out, pz = st.z + st.tz * along - st.nz * out;
+          const p = g.spawnPed('civ', px, pz, { yaw: st.yaw + rand(-0.4, 0.4) });
+          if (!p) break;
           p.state = 'idle';
           st.peds.push(p);
         }
-        // Fazla bekleyen: yakında görünüyorsa ANİDEN SİLİNMEZ (eski hata: binen
-        // yolcularla birlikte duraktaki NPC'ler bir anda kayboluyordu). Yürüyerek
-        // uzaklaşır; yalnız oyuncudan uzaktakiler kaldırılır.
+        // Fazla bekleyen: yakında görünüyorsa ANİDEN SİLİNMEZ, yürüyerek uzaklaşır.
         while (st.peds.length > st.waiting) {
           const p = st.peds.pop();
           if (!p) break;
@@ -1302,32 +1362,56 @@ export class Jobs {
         }
       }
     }
-    // NPC otobüsü: hat boyunca kendi gider; durakta inen/binen sayılır.
+    // ---- NPC otobüsleri: durak sırasıyla sefer yapar; durur, indirir/bindirir.
     for (let i = this.buses.length - 1; i >= 0; i--) {
-      const b = this.buses[i];
+      const u = this.buses[i], b = u.car;
       if (!g.cars.includes(b) || b.dead) { this.buses.splice(i, 1); continue; }
-      if (Math.hypot(b.x - pl.x, b.z - pl.z) > 320) continue;
+      if (!this.stops.length) continue;
+      if (u.stopI < 0 || u.stopI >= this.stops.length) u.stopI = 0;
+      const st = this.stops[u.stopI];
+      b.mode = 'bus'; b.driver = 'ai';
+      if (u.dwell > 0) {
+        u.dwell -= dt;
+        b.dwell = u.dwell;
+        b.dest = { x: st.road[0], z: st.road[1] };
+        if (u.dwell <= 0) {
+          b.dwell = 0;
+          u.stopI = (u.stopI + 1) % this.stops.length;
+          b.busStop = u.stopI;
+          const nx2 = this.stops[u.stopI];
+          b.dest = { x: nx2.road[0], z: nx2.road[1] };
+        }
+        continue;
+      }
+      b.dwell = 0;
+      b.dest = { x: st.road[0], z: st.road[1] };
+      const dStop = Math.hypot(b.x - st.road[0], b.z - st.road[1]);
       const sp = Math.hypot(b.vx, b.vz);
-      if (sp > 3) continue;
-      for (const st of this.stops) {
-        if (Math.hypot(b.x - st.x, b.z - st.z) > 16) continue;
-        if (st.t < 3) continue;
-        st.t = 0;
-        const ex = busExchange(0, st.waiting, BUS_CAP, Math.random);
-        st.waiting = Math.max(0, st.waiting - ex.board);
-        // NPC otobüsü de yolcu alır/indirir: binen kapıya yürür, inen uzaklaşır.
-        if (ex.board) this.boardFrom(st, ex.board, b);
-        if (Math.random() < 0.5) this.alightFrom(b, 1 + Math.floor(Math.random() * 2));
+      if (dStop < 9 && sp < 2.2) {
+        if (st.waiting > 0 || u.onboard > 0) {
+          const ex = busExchange(u.onboard, st.waiting, BUS_CAP, Math.random);
+          u.onboard = ex.onboard;
+          st.waiting = Math.max(0, st.waiting - ex.board);
+          if (ex.alight) this.alightFrom(b, ex.alight);
+          if (ex.board) this.boardFrom(st, ex.board, b);
+        }
+        u.dwell = Math.hypot(b.x - pl.x, b.z - pl.z) < 300 ? 5.0 : 1.4;
+        b.dwell = u.dwell;
       }
     }
-    // Hat her zaman işler: aynı anda 3 otobüs, farklı renklerde. Oyuncu uzaktayken de
-    // trafik yapay zekâsı sürer; durakta bekleme hesabı yalnız 320 m içinde yapılır.
+    // Hat her zaman işler: en fazla 3 otobüs, farklı renklerde, sırayla duraklara uğrar.
     const BUS_COLORS = [0x2a5aa8, 0xc23a3a, 0x2f8a5a, 0xd4a017];
-    if (this.buses.length < 3 && this.stops.length && Math.random() < dt * 0.12) {
-      const st = this.stops[Math.floor(Math.random() * this.stops.length)];
-      if (Math.hypot(st.x - pl.x, st.z - pl.z) < 300) {
-        const b = g.spawnCar('bus', BUS_COLORS[this.buses.length % BUS_COLORS.length], st.x, st.z, st.yaw, 'ai', 'traffic', false);
-        this.buses.push(b);
+    if (this.buses.length < 3 && this.stops.length >= 2 && Math.random() < dt * 0.25) {
+      const si = Math.floor(Math.random() * this.stops.length);
+      const st = this.stops[si];
+      if (Math.hypot(st.road[0] - pl.x, st.road[1] - pl.z) < 290 && !g.cars.some((c) => Math.hypot(c.x - st.road[0], c.z - st.road[1]) < 22)) {
+        const b = g.spawnCar('bus', BUS_COLORS[this.buses.length % BUS_COLORS.length], st.road[0], st.road[1], st.dirYaw, 'ai', 'bus', false);
+        b.vx = Math.sin(st.dirYaw) * 4; b.vz = Math.cos(st.dirYaw) * 4;
+        const nextI = (si + 1) % this.stops.length;
+        const nx2 = this.stops[nextI];
+        b.dest = { x: nx2.road[0], z: nx2.road[1] };
+        b.busStop = nextI;
+        this.buses.push({ car: b, onboard: 3 + Math.floor(Math.random() * 4), stopI: nextI, dwell: 0 });
       }
     }
     // Durak bekçisi: yakındaki durakta tahmini varış süresini ara sıra bildir.
@@ -1345,10 +1429,11 @@ export class Jobs {
   /** Durağa en yakın otobüsün tahmini varış süresi (saniye). */
   busEta(st: { x: number; z: number }): number {
     let best = 1e9;
-    for (const b of this.buses) {
+    const pp = this.run?.id === 'bus' && this.run.car ? [this.run.car] : [];
+    for (const b of [...this.buses.map((u) => u.car), ...pp]) {
       const d = Math.hypot(b.x - st.x, b.z - st.z);
       const sp = Math.hypot(b.vx, b.vz);
-      best = Math.min(best, d / Math.max(5, sp) + (sp < 1.5 ? 10 : 0));
+      best = Math.min(best, d / Math.max(5, sp));
     }
     if (!this.buses.length || best === 1e9) return 60;
     return Math.max(8, Math.min(240, Math.round(best)));
@@ -1379,6 +1464,7 @@ export class Jobs {
     for (const w of this.walkers) this.g.removePed(w.p);
     this.walkers.length = 0;
     for (const m of this.mats) m.dispose();
+    this.matCache.clear();
     this.g.scene.remove(this.group);
   }
 }

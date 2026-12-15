@@ -6,7 +6,7 @@ export interface Car {
   lodT?: number;
   x: number; y: number; z: number; yaw: number; vx: number; vz: number; vy: number; yawRate: number;
   hp: number; maxHp: number; driver: 'none' | 'ai' | 'cop' | 'player';
-  mode: 'traffic' | 'chase' | 'idle' | 'dispatch';
+  mode: 'traffic' | 'chase' | 'idle' | 'dispatch' | 'bus';
   throttle: number; steer: number; brake: number; hand: boolean; steerCur: number;
   pitch: number; roll: number; rollV: number; lastVF: number; lastGh?: number;
   tp?: number; tr?: number;
@@ -16,6 +16,8 @@ export interface Car {
   smokeT: number; copsSpawned: boolean; shootCd: number; thinkT: number; skid: number; clear: boolean; blocked: number;
   lastHit: number;
   dest?: { x: number; z: number };
+  /** NPC otobüsü: beklediği durak indeksi ve duraklama sayacı (sn). */
+  busStop?: number; dwell?: number;
   fleeing?: boolean; sink?: number; wakeT?: number; waitRed?: number;
   /** 0..1 depo; yalnız oyuncunun sürdüğü araçta tükenir. */
   fuel?: number;

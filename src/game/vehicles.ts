@@ -14,13 +14,27 @@ const RED = new THREE.Color(4, 0.1, 0.1), BLUE = new THREE.Color(0.1, 0.3, 4), D
 function aiDrive(g: Game, c: Car, dt: number) {
   const fx = Math.sin(c.yaw), fz = Math.cos(c.yaw);
   const vF = c.vx * fx + c.vz * fz;
+  const busMode = c.mode === 'bus' && !!c.dest;
   const disp = c.mode === 'dispatch' && !!c.dest;
-  const chasing = c.mode === 'chase' || disp;
+  const chasing = !busMode && (c.mode === 'chase' || disp);
   let tx = 0, tz = 0, vt = 12;
   c.thinkT -= dt;
-  const tg = disp ? c.dest! : g.targetPos;
-  const tvel = disp ? { x: 0, z: 0 } : g.targetVel;
-  if (chasing) {
+  const tg = disp || busMode ? c.dest! : g.targetPos;
+  const tvel = disp || busMode ? { x: 0, z: 0 } : g.targetVel;
+  if (busMode) {
+    // NPC otobüsü: yol kenarını (şerit çizgisini) izleyerek durağa yaklaşır,
+    // durur, sonra sıradaki durağa gider. Düz düğüm çizgisi kesilmez; viraj
+    // ve kavşaklarda yol grafiğinin kenar noktaları takip edilir.
+    const d = Math.hypot(tg.x - c.x, tg.z - c.z);
+    let [ax, az, de] = ROADS.advance(c, 10 + Math.max(0, vF) * 0.7);
+    if (de < 15) { ROADS.pickNext(c, ROADS.nearest(tg.x, tg.z)); [ax, az] = ROADS.advance(c, 10 + Math.max(0, vF) * 0.7); }
+    tx = ax; tz = az;
+    if (d < 18) { tx = tg.x; tz = tg.z; }
+    vt = Math.min(9.5, Math.max(0.6, (d - 8) * 0.75));
+    if (d < 9.5 || (c.dwell ?? 0) > 0) vt = 0;
+    const stop = ROADS.stopDistance(c, g.time);
+    if (stop !== null) { vt = Math.min(vt, Math.sqrt(8 * Math.max(0, stop - c.halfLen - 0.65))); c.waitRed = 1; }
+  } else if (chasing) {
     const d = Math.hypot(tg.x - c.x, tg.z - c.z);
     if (c.thinkT <= 0) { c.thinkT = 0.35; c.clear = d < 110 && !lineBlocked(g.col, c.x, c.z, tg.x, tg.z, 0.8); }
     if (c.clear) {

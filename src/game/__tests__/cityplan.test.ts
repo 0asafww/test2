@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WM } from '../worldmap';
 import { RC, signalPhase } from '../roadnet';
 import { districtAt, sidewalkWidth, streetWidths } from '../urbanlayout';
-import { insideParcel, polygonsOverlap, urbanColors } from '../urbanparcels';
+import { insideParcel, polygonsOverlap, urbanColors, JOB_PARCEL_USES } from '../urbanparcels';
 
 const city = WM.roads.city!;
 const districts = city.districts;
@@ -117,5 +117,12 @@ describe('parcels and buildings', () => {
   it('spawns the player on a planned street', () => {
     const start = WM.locs.start;
     expect(WM.roads.nearest(start[0], start[1], 24, false)?.d).toBeLessThan(20);
+  });
+
+  it('keeps job buildings on their own parcels and off city lots', () => {
+    const job = WM.parcels.filter((p) => JOB_PARCEL_USES.has(p.use));
+    for (const u of ['cargo', 'tow', 'pizzeria', 'depot'] as const) expect(job.some((p) => p.use === u), u).toBe(true);
+    for (let i = 0; i < job.length; i++) for (let j = i + 1; j < job.length; j++) expect(polygonsOverlap(job[i].polygon, job[j].polygon)).toBe(false);
+    for (const b of WM.buildings) for (const p of job) expect(insideParcel(p.polygon, b)).toBe(false);
   });
 });
