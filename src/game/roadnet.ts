@@ -8,9 +8,11 @@ export type HubKind = 'city' | 'coast' | 'lake' | 'mountain' | 'plain';
 
 export interface Hub { id: number; kind: HubKind; x: number; z: number; radius: number; node: number }
 export interface RNode { id: number; x: number; z: number; y: number; edges: number[] }
+export interface Profile { hw: number; sw: number; oc: number; hwy: boolean }
 export interface REdge {
   id: number; a: number; b: number; cls: number; width: number; len: number; street?: StreetKind;
   xs: Float32Array; zs: Float32Array; ys: Float32Array; deck: Uint8Array;
+  prof?: Profile; cum?: Float64Array; cutA?: number; cutB?: number;
 }
 export interface SignalApproach { edge: number; group: 0 | 1; tx: number; tz: number; stop: number }
 export interface Signal { node: number; offset: number; approaches: SignalApproach[] }
@@ -39,6 +41,36 @@ const smooth = (a: number, b: number, x: number) => {
 };
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
+export const LIFT = { asphalt: 0.08, curb: 0.23, walk: 0.21, shoulder: 0.05, dip: 0.3 };
+const BLEND = 14;
+const SHOULDER = 4.4;
+const OVER_H = 6.8;
+const OVER_FLAT = 26;
+const OVER_REACH = 108;
+
+export function profileOf(e: REdge): Profile {
+  const hwy = e.cls === RC.Highway;
+  const hw = e.width * 0.5;
+  const sw = hwy ? 1.8 : Math.max(1.7, sidewalkWidth(e.cls, e.street));
+  return { hw, sw, oc: hw + sw, hwy };
+}
+
+export function profilePoints(p: Profile): [number, number][] {
+  if (p.hwy) return [[p.hw - 0.05, LIFT.asphalt], [p.hw + 0.05, LIFT.shoulder], [p.oc, LIFT.shoulder]];
+  return [[p.hw - 0.05, LIFT.asphalt], [p.hw + 0.1, LIFT.curb], [p.hw + 0.24, LIFT.curb], [p.hw + 0.34, LIFT.walk], [p.oc, LIFT.walk]];
+}
+
+export function liftAt(p: Profile, o: number) {
+  const pts = profilePoints(p);
+  if (o <= pts[0][0]) return LIFT.asphalt;
+  for (let i = 1; i < pts.length; i++) {
+    if (o <= pts[i][0]) return lerp(pts[i - 1][1], pts[i][1], (o - pts[i - 1][0]) / (pts[i][0] - pts[i - 1][0]));
+  }
+  return pts[pts.length - 1][1];
+}
+
+export interface SurfHit { y: number; o: number; s: number; edge: number; zone: number }
+
 export class RoadNet {
   nodes: RNode[] = [];
   edges: REdge[] = [];
@@ -48,6 +80,8 @@ export class RoadNet {
   private grid = new Map<number, number[]>();
   private deckGrid = new Map<number, number[]>();
   private ground: Float32Array | null = null;
+  private flat: Float32Array | null = null;
+  private cuts = new Float32Array(0);
   private gn = 0;
   readonly gres = 4;
   private map: MapData;
@@ -55,7 +89,84 @@ export class RoadNet {
 
   private key(cx: number, cz: number) { return (cx + 1024) * 2048 + (cz + 1024); }
 
+  private prep() {
+    for (const e of this.edges) {
+      e.prof = profileOf(e);
+      const n = e.xs.length, cum = new Float64Array(n);
+      for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + Math.hypot(e.xs[i] - e.xs[i - 1], e.zs[i] - e.zs[i - 1]);
+      e.cum = cum;
+    }
+    this.cuts = new Float32Array(this.nodes.length);
+    for (const nd of this.nodes) {
+      if (nd.edges.length < 2) continue;
+      if (nd.edges.length === 2) {
+        const dir = (id: number) => {
+          const e = this.edges[id], n = e.xs.length;
+          const dx = e.a === nd.id ? e.xs[1] - e.xs[0] : e.xs[n - 2] - e.xs[n - 1];
+          const dz = e.a === nd.id ? e.zs[1] - e.zs[0] : e.zs[n - 2] - e.zs[n - 1];
+          const l = Math.hypot(dx, dz) || 1;
+          return [dx / l, dz / l];
+        };
+        const [ax, az] = dir(nd.edges[0]), [bx, bz] = dir(nd.edges[1]);
+        if (ax * bx + az * bz < -0.94) continue;
+      }
+      let m = 0;
+      for (const id of nd.edges) m = Math.max(m, this.edges[id].prof!.oc);
+      this.cuts[nd.id] = m + 0.6;
+    }
+    for (const e of this.edges) {
+      const len = e.cum![e.cum!.length - 1];
+      let ca = this.cuts[e.a], cb = this.cuts[e.b];
+      const room = Math.max(0, len - 3);
+      if (ca + cb > room) { const k = room / (ca + cb || 1); ca *= k; cb *= k; }
+      e.cutA = ca; e.cutB = cb;
+      const n = e.ys.length, cum = e.cum!;
+      const ya = this.nodes[e.a].y, yb = this.nodes[e.b].y;
+      let za = ca > 0 ? ca + 8.5 : 0, zb = cb > 0 ? cb + 8.5 : 0;
+      const need = Math.abs(ya - yb) / 0.1;
+      const avail = len - need;
+      if (za + zb > avail) {
+        const extra = Math.max(0, avail - ca - cb);
+        const wa = za > 0 ? 8.5 : 0, wb = zb > 0 ? 8.5 : 0;
+        const k = wa + wb > 0 ? Math.min(1, extra / (wa + wb)) : 0;
+        za = ca > 0 ? ca + wa * k : 0;
+        zb = cb > 0 ? cb + wb * k : 0;
+      }
+      const flat = (from: number, zone: number, y0: number) => {
+        if (zone <= 0) return;
+        let dev = 0;
+        for (let i = 0; i < n; i++) {
+          const d = from === 0 ? cum[i] : len - cum[i];
+          if (d <= zone + 14) dev = Math.max(dev, Math.abs(e.ys[i] - y0));
+        }
+        const other = from === 0 ? zb : za;
+        const blend = Math.min(Math.max(10, dev / 0.06), Math.max(4, (len - zone - other) * 0.5));
+        for (let i = 1; i < n - 1; i++) {
+          if (e.deck[i]) continue;
+          const d = from === 0 ? cum[i] : len - cum[i];
+          if (d <= zone) e.ys[i] = y0;
+          else if (d < zone + blend) e.ys[i] = lerp(y0, e.ys[i], smooth(zone, zone + blend, d));
+        }
+      };
+      flat(0, za, ya);
+      flat(1, zb, yb);
+      for (let pass = 0; pass < 3; pass++) {
+        for (let i = 1; i < n - 1; i++) {
+          if (e.deck[i]) continue;
+          const lim = 0.15 * (cum[i] - cum[i - 1]);
+          e.ys[i] = Math.min(e.ys[i - 1] + lim, Math.max(e.ys[i - 1] - lim, e.ys[i]));
+        }
+        for (let i = n - 2; i >= 1; i--) {
+          if (e.deck[i]) continue;
+          const lim = 0.15 * (cum[i + 1] - cum[i]);
+          e.ys[i] = Math.min(e.ys[i + 1] + lim, Math.max(e.ys[i + 1] - lim, e.ys[i]));
+        }
+      }
+    }
+  }
+
   index() {
+    this.prep();
     this.grid.clear();
     this.deckGrid.clear();
     for (const e of this.edges) {
@@ -77,62 +188,114 @@ export class RoadNet {
   private bake() {
     const H = this.map.half, R = this.gres;
     const n = Math.floor((H * 2) / R) + 1;
-    const ground = new Float32Array(n * n);
-    const best = new Float32Array(n * n).fill(1e9);
-    const by = new Float32Array(n * n);
-    const bh = new Float32Array(n * n);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) ground[j * n + i] = this.map.heightAt(i * R - H, j * R - H);
+    const nat = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) nat[j * n + i] = this.map.heightAt(i * R - H, j * R - H);
+    const ground = Float32Array.from(nat), flat = Float32Array.from(nat);
+    const touched = new Uint8Array(n * n);
+    const fbest = new Float32Array(n * n).fill(1e9);
+    const ec = new Float32Array(n * n).fill(1e9);
+    const ey = new Float32Array(n * n);
+    const list: number[] = [];
     for (const e of this.edges) {
-      const half = e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3;
-      const reach = half + 16;
-      for (let s = 0; s < e.xs.length; s++) {
-        if (e.deck[s] === DECK.Bridge) continue;
-        const cx = (e.xs[s] + H) / R, cz = (e.zs[s] + H) / R, rc = Math.ceil(reach / R);
-        const i0 = Math.max(0, Math.floor(cx - rc)), i1 = Math.min(n - 1, Math.ceil(cx + rc));
-        const j0 = Math.max(0, Math.floor(cz - rc)), j1 = Math.min(n - 1, Math.ceil(cz + rc));
+      const p = e.prof!;
+      const reach = p.oc + SHOULDER + BLEND + 3;
+      list.length = 0;
+      for (let s = 0; s + 1 < e.xs.length; s++) {
+        if (e.deck[s] || e.deck[s + 1]) continue;
+        const ax = e.xs[s], az = e.zs[s], dx = e.xs[s + 1] - ax, dz = e.zs[s + 1] - az;
+        const l2 = dx * dx + dz * dz || 1;
+        const i0 = Math.max(0, Math.floor((Math.min(ax, ax + dx) - reach + H) / R)), i1 = Math.min(n - 1, Math.ceil((Math.max(ax, ax + dx) + reach + H) / R));
+        const j0 = Math.max(0, Math.floor((Math.min(az, az + dz) - reach + H) / R)), j1 = Math.min(n - 1, Math.ceil((Math.max(az, az + dz) + reach + H) / R));
         for (let j = j0; j <= j1; j++) {
           for (let i = i0; i <= i1; i++) {
-            const d = Math.hypot(i * R - H - e.xs[s], j * R - H - e.zs[s]);
-            if (d > reach) continue;
+            const gx = i * R - H, gz = j * R - H;
+            const t = Math.max(0, Math.min(1, ((gx - ax) * dx + (gz - az) * dz) / l2));
+            const c = Math.hypot(ax + dx * t - gx, az + dz * t - gz) - p.oc;
             const k = j * n + i;
-            if (d < best[k]) { best[k] = d; by[k] = e.ys[s]; bh[k] = half; }
+            if (ec[k] > 1e8) list.push(k);
+            if (c < ec[k]) { ec[k] = c; ey[k] = e.ys[s] + (e.ys[s + 1] - e.ys[s]) * t; }
           }
         }
       }
-    }
-    for (let k = 0; k < n * n; k++) {
-      if (best[k] >= 1e8) continue;
-      const d = best[k], h = bh[k];
-      ground[k] = d <= h ? by[k] : lerp(by[k], ground[k], smooth(h, h + 16, d));
+      for (const k of list) {
+        const c = ec[k], y = ey[k];
+        ec[k] = 1e9;
+        if (c >= SHOULDER + BLEND) continue;
+        const f = c <= 0 ? y + 0.04 : c >= BLEND ? nat[k] : lerp(y + 0.04, nat[k], smooth(0, BLEND, c));
+        const base = lerp(y - LIFT.dip, y - 0.1, smooth(-0.3, SHOULDER, c));
+        const g = c <= SHOULDER ? base : lerp(base, nat[k], smooth(SHOULDER, SHOULDER + BLEND, c));
+        if (!touched[k]) { touched[k] = 1; ground[k] = g; } else ground[k] = Math.min(ground[k], g);
+        if (c < fbest[k]) { fbest[k] = c; flat[k] = f; }
+      }
     }
     this.ground = ground;
+    this.flat = flat;
     this.gn = n;
   }
 
-  deckAt(x: number, z: number, refY?: number): number | null {
+  private static CE = new Int32Array(64);
+  private static CO = new Float64Array(64);
+  private static CY = new Float64Array(64);
+  private static CS = new Float64Array(64);
+
+  private surf(x: number, z: number, deckMode: boolean, refY: number | undefined, out: SurfHit): boolean {
     const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
-    let best: number | null = null, bd = 1e9;
+    const gridMap = deckMode ? this.deckGrid : this.grid;
+    const CE = RoadNet.CE, CO = RoadNet.CO, CY = RoadNet.CY, CS = RoadNet.CS;
+    let nc = 0;
     for (let i = cx - 1; i <= cx + 1; i++) {
       for (let j = cz - 1; j <= cz + 1; j++) {
-        const list = this.deckGrid.get(this.key(i, j));
+        const list = gridMap.get(this.key(i, j));
         if (!list) continue;
         for (const ref of list) {
-          const e = this.edges[(ref / 4096) | 0], si = ref % 4096;
+          const ei = (ref / 4096) | 0, si = ref % 4096;
+          const e = this.edges[ei];
+          const p = e.prof!;
           for (let sj = si - 1; sj <= si; sj++) {
             if (sj < 0 || sj + 1 >= e.xs.length) continue;
+            const dk = e.deck[sj] || e.deck[sj + 1];
+            if (deckMode ? !dk : !!dk) continue;
             const ax = e.xs[sj], az = e.zs[sj], dx = e.xs[sj + 1] - ax, dz = e.zs[sj + 1] - az;
             const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
-            const d = Math.hypot(ax + dx * t - x, az + dz * t - z);
-            if (d > e.width * 0.5 + 1 || d >= bd) continue;
+            const o = Math.hypot(ax + dx * t - x, az + dz * t - z);
+            if (o > p.oc) continue;
             const y = e.ys[sj] + (e.ys[sj + 1] - e.ys[sj]) * t;
-            if (e.deck[si] === DECK.Overpass && (refY === undefined || Math.abs(refY - y) > 2.6)) continue;
-            bd = d;
-            best = y;
+            if (deckMode && dk === DECK.Overpass && (refY === undefined || Math.abs(refY - y) > 2.6)) continue;
+            const cum = e.cum!;
+            const s = cum[sj] + (cum[sj + 1] - cum[sj]) * t;
+            let k = 0;
+            while (k < nc && CE[k] !== ei) k++;
+            if (k === nc) { if (nc >= 64) continue; nc++; CE[k] = ei; CO[k] = 1e9; }
+            if (o < CO[k]) { CO[k] = o; CY[k] = y; CS[k] = s; }
           }
         }
       }
     }
-    return best;
+    if (!nc) return false;
+    let bt = -1e9;
+    for (let k = 0; k < nc; k++) {
+      const e = this.edges[CE[k]];
+      const len = e.cum![e.cum!.length - 1];
+      const top = CY[k] + (CS[k] < e.cutA! || CS[k] > len - e.cutB! ? LIFT.asphalt : liftAt(e.prof!, CO[k]));
+      if (top > bt) { bt = top; out.edge = CE[k]; out.o = CO[k]; out.s = CS[k]; out.y = top; }
+    }
+    const e = this.edges[out.edge];
+    const len = e.cum![e.cum!.length - 1];
+    out.zone = out.s < e.cutA! || out.s > len - e.cutB! || out.o <= e.prof!.hw - 0.05 ? 0 : 1;
+    return true;
+  }
+
+  private static HIT: SurfHit = { y: 0, o: 0, s: 0, edge: 0, zone: 0 };
+
+  deckAt(x: number, z: number, refY?: number): number | null {
+    const h = RoadNet.HIT;
+    return this.surf(x, z, true, refY, h) ? h.y : null;
+  }
+
+  roadSurface(x: number, z: number, refY?: number, out: SurfHit = { y: 0, o: 0, s: 0, edge: 0, zone: 0 }): SurfHit | null {
+    if (this.surf(x, z, true, refY, out)) return out;
+    if (this.surf(x, z, false, undefined, out)) return out;
+    return null;
   }
 
   nearest(x: number, z: number, maxR = 40, skipDeck = false): RoadHit | null {
@@ -157,25 +320,22 @@ export class RoadNet {
     return best;
   }
 
-  groundAt(x: number, z: number) {
-    const g = this.ground;
-    if (!g) return this.groundAtExact(x, z);
+  terrainH(x: number, z: number, trench = true) {
+    const g = trench ? this.ground : this.flat;
+    if (!g) return this.map.heightAt(x, z);
     const n = this.gn, R = this.gres, H = this.map.half;
     const fx = (x + H) / R, fz = (z + H) / R;
     const i0 = Math.max(0, Math.min(n - 2, Math.floor(fx))), j0 = Math.max(0, Math.min(n - 2, Math.floor(fz)));
     const tx = Math.max(0, Math.min(1, fx - i0)), tz = Math.max(0, Math.min(1, fz - j0));
     const a = g[j0 * n + i0], b = g[j0 * n + i0 + 1], c = g[(j0 + 1) * n + i0], d = g[(j0 + 1) * n + i0 + 1];
-    return a + (b - a) * tx + (c - a) * tz + (a - b - c + d) * tx * tz;
+    if (tx + tz <= 1) return a + tx * (b - a) + tz * (c - a);
+    return (1 - tz) * b + (1 - tx) * c + (tx + tz - 1) * d;
   }
 
-  groundAtExact(x: number, z: number) {
-    const nat = this.map.heightAt(x, z);
-    const hit = this.nearest(x, z, 26, true);
-    if (!hit) return nat;
-    const e = this.edges[hit.edge];
-    const half = e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3;
-    if (hit.d <= half) return hit.y;
-    return lerp(hit.y, nat, smooth(half, half + 16, hit.d));
+  groundAt(x: number, z: number) {
+    const h = RoadNet.HIT;
+    if (this.ground && this.surf(x, z, false, undefined, h)) return h.y;
+    return this.terrainH(x, z, true);
   }
 
   nearestNode(x: number, z: number) {
@@ -464,6 +624,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     }
     return pts;
   };
+  const deg = new Int32Array(sx.length);
   const uf = new Int32Array(sx.length).map((_, i) => i);
   const find = (i: number): number => { while (uf[i] !== i) { uf[i] = uf[uf[i]]; i = uf[i]; } return i; };
   const link = (a: number, b: number) => { uf[find(a)] = find(b); };
@@ -475,15 +636,17 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
       const mx = (sx[a] + sx[b]) / 2, mz = (sz[a] + sz[b]) / 2;
       const rr = Math.hypot(sx[a] - sx[b], sz[a] - sz[b]) / 2;
       let blocked = false;
-      for (const c of near(mx, mz, rr)) {
+      const dab = rr * 2;
+      for (const c of near(mx, mz, dab)) {
         if (c === a || c === b) continue;
-        if ((sx[c] - mx) ** 2 + (sz[c] - mz) ** 2 < rr * rr * 0.96) { blocked = true; break; }
+        if (Math.max(Math.hypot(sx[c] - sx[a], sz[c] - sz[a]), Math.hypot(sx[c] - sx[b], sz[c] - sz[b])) < dab * 0.94) { blocked = true; break; }
       }
       if (blocked) continue;
-      const pts = bend(a, b, 0.09);
+      const pts = bend(a, b, 0.035);
       if (!checkPoly(pts, 64, 0.2)) continue;
       pairSeen.add(pairKey(a, b));
       link(a, b);
+      deg[a]++; deg[b]++;
       polys.push(makePoly(pts, rr * 2 > 120 && (a + b) % 5 === 0 ? RC.Arterial : RC.Street));
     }
   }
@@ -572,8 +735,19 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     return out.reverse();
   };
 
+  const cityUsed = new Set<number>(planned?.streets.flatMap((q) => [q.a, q.b]) ?? []);
+  const gate = (hub: Hub, tx: number, tz: number) => {
+    let best = hub.node, bd = 1e18;
+    for (let i = 0; i < sx.length; i++) {
+      if (sh[i] !== hub.id || (planned && hub.kind === 'city' ? !cityUsed.has(i) : deg[i] === 0)) continue;
+      if (Math.hypot(sx[i] - hub.x, sz[i] - hub.z) > hub.radius * 0.85) continue;
+      const d = (sx[i] - tx) ** 2 + (sz[i] - tz) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  };
   for (const [i, j] of hubEdges) {
-    const a = live[i].node, b = live[j].node;
+    const a = gate(live[i], live[j].x, live[j].z), b = gate(live[j], live[i].x, live[i].z);
     const raw = routeGrid(sx[a], sz[a], sx[b], sz[b]);
     if (!raw || raw.length < 2) continue;
     raw[0] = { x: sx[a], z: sz[a] };
@@ -677,7 +851,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
   for (const c of cross) {
     const poly = polys[c.over];
     const stops = [0, poly.total, ...splits[c.over], ...poly.overs];
-    const clear = stops.every((q) => Math.abs(q - c.so) > 82) && c.so > 82 && poly.total - c.so > 82;
+    const clear = stops.every((q) => Math.abs(q - c.so) > OVER_REACH + 12) && c.so > OVER_REACH + 12 && poly.total - c.so > OVER_REACH + 12;
     if (clear) poly.overs.push(c.so);
     else { splits[c.a].push(c.sa); splits[c.b].push(c.sb); }
   }
@@ -780,7 +954,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     for (let i = 0; i < n; i++) {
       if (i > 0) s += Math.hypot(r.xs[i] - r.xs[i - 1], r.zs[i] - r.zs[i - 1]);
       for (const sc of poly.overs) {
-        const lift = 6.6 * smooth(70, 30, Math.abs(s - sc));
+        const lift = OVER_H * smooth(OVER_REACH, OVER_FLAT, Math.abs(s - sc));
         if (lift > 0.01) { y[i] += lift; if (lift > 1.2) deck[i] = DECK.Overpass; }
       }
     }

@@ -119,7 +119,7 @@ export function surveyCity(map: MapData, center: PlanPoint, seed: number): CityP
     const n = Math.ceil(len / 6);
     for (const f of [1, 0.55, -0.5, 0, 1.7, -1.7]) {
       const points = Array.from({ length: n + 1 }, (_, i) => {
-        const t = i / n, off = 4 * t * (1 - t) * bend * f / len;
+        const t = i / n, off = 4 * t * (1 - t) * bend * 0.35 * f / len;
         return { x: p.x + (q.x - p.x) * t - (q.z - p.z) * off, z: p.z + (q.z - p.z) * t + (q.x - p.x) * off };
       });
       if (!valid(points, kind)) continue;

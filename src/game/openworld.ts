@@ -3,7 +3,7 @@ import { createNoiseTexture, patchTerrain, patchWall, srgbHex, mixRgb, fbm, type
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { WM, inlandDistAt } from './worldmap';
 import { SEA_LEVEL, Surface } from './mapgen';
-import { DECK, RC, type REdge } from './roadnet';
+import { DECK, RC, LIFT, profilePoints, type Profile, type REdge } from './roadnet';
 import type { Colliders } from './physics';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, setArchRich, type ArchKind, type ArchMaterials } from './architecture';
@@ -27,7 +27,7 @@ export interface Building {
 
 interface Chunk {
   ci: number; cj: number; cx: number; cz: number;
-  terrain: THREE.Mesh | null; lod: number;
+  terrain: THREE.Mesh | null; lod: number; road: boolean; trench: boolean;
   detail: THREE.Group | null;
   bg: THREE.Group | null; blod: number;
   nb: number; nt: number;
@@ -194,27 +194,131 @@ function buildingsList(): Building[] {
 }
 
 
-function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, lift: number, pos: number[], uv: number[], col: number[], idx: number[], tint: [number, number, number], uBand: [number, number], vScale: number, vBase: number) {
-  const base = pos.length / 3;
-  for (let i = i0; i <= i1; i++) {
-    const a = e.xs.length > 1 ? Math.max(0, i - 1) : i, b = Math.min(e.xs.length - 1, i + 1);
-    const dx = e.xs[b] - e.xs[a], dz = e.zs[b] - e.zs[a];
-    const l = Math.hypot(dx, dz) || 1;
-    const nx = dz / l, nz = -dx / l;
-    const y = e.ys[i] + lift;
-    pos.push(e.xs[i] + nx * off0, y, e.zs[i] + nz * off0, e.xs[i] + nx * off1, y, e.zs[i] + nz * off1);
-    let dist = 0;
-    for (let k = 1; k <= i; k++) dist += Math.hypot(e.xs[k] - e.xs[k - 1], e.zs[k] - e.zs[k - 1]);
-    const v = (dist + vBase) / vScale;
-    uv.push(uBand[0], v, uBand[1], v);
-    for (let k = 0; k < 2; k++) col.push(tint[0], tint[1], tint[2]);
+export interface Geo { p: number[]; u: number[]; c: number[]; i: number[] }
+interface Pt { x: number; z: number; y: number; nx: number; nz: number; s: number }
+const nrmCache = new WeakMap<REdge, Float32Array>();
+
+function edgeNormals(e: REdge) {
+  let a = nrmCache.get(e);
+  if (!a) {
+    const n = e.xs.length;
+    a = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      const p = Math.max(0, i - 1), q = Math.min(n - 1, i + 1);
+      const dx = e.xs[q] - e.xs[p], dz = e.zs[q] - e.zs[p], l = Math.hypot(dx, dz) || 1;
+      a[i * 2] = dz / l; a[i * 2 + 1] = -dx / l;
+    }
+    nrmCache.set(e, a);
   }
-  const n = i1 - i0;
-  // Sarma yönü: (a,a+1,a+2) normali AŞAĞI bakıyordu; FrontSide materyalde yol ve
-  // kaldırım tamamen görünmezdi (asfalt yerine çıplak arazi görünüyordu).
-  for (let k = 0; k < n; k++) {
-    const a = base + k * 2;
-    idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+  return a;
+}
+
+function pointAt(e: REdge, k: number, t: number, s: number): Pt {
+  const nr = edgeNormals(e);
+  let nx = nr[k * 2] + (nr[k * 2 + 2] - nr[k * 2]) * t, nz = nr[k * 2 + 1] + (nr[k * 2 + 3] - nr[k * 2 + 1]) * t;
+  const l = Math.hypot(nx, nz) || 1;
+  nx /= l; nz /= l;
+  return { x: e.xs[k] + (e.xs[k + 1] - e.xs[k]) * t, z: e.zs[k] + (e.zs[k + 1] - e.zs[k]) * t, y: e.ys[k] + (e.ys[k + 1] - e.ys[k]) * t, nx, nz, s };
+}
+
+export function edgePointAtS(e: REdge, s: number): Pt {
+  const cum = e.cum!;
+  const last = cum.length - 1;
+  const ss = Math.max(0, Math.min(cum[last], s));
+  let k = 0;
+  while (k < last - 1 && cum[k + 1] < ss) k++;
+  const l = cum[k + 1] - cum[k] || 1;
+  return pointAt(e, k, Math.max(0, Math.min(1, (ss - cum[k]) / l)), ss);
+}
+
+function slicePts(e: REdge, i0: number, i1: number, s0: number, s1: number): Pt[] {
+  const cum = e.cum!;
+  const lo = Math.max(s0, cum[i0]), hi = Math.min(s1, cum[i1]);
+  const out: Pt[] = [];
+  if (hi - lo < 0.05) return out;
+  out.push(edgePointAtS(e, lo));
+  for (let k = i0; k <= i1; k++) if (cum[k] > lo + 0.05 && cum[k] < hi - 0.05) out.push(pointAt(e, Math.min(k, e.xs.length - 2), k >= e.xs.length - 1 ? 1 : 0, cum[k]));
+  out.push(edgePointAtS(e, hi));
+  return out;
+}
+
+function gv(g: Geo, x: number, y: number, z: number, c: [number, number, number], u = 0, v = 0) {
+  g.p.push(x, y, z); g.u.push(u, v); g.c.push(c[0], c[1], c[2]);
+  return g.p.length / 3 - 1;
+}
+
+function quad(g: Geo, a: number, b: number, c: number, d: number, nx: number, ny: number, nz: number) {
+  const p = g.p;
+  const ux = p[b * 3] - p[a * 3], uy = p[b * 3 + 1] - p[a * 3 + 1], uz = p[b * 3 + 2] - p[a * 3 + 2];
+  const vx = p[c * 3] - p[a * 3], vy = p[c * 3 + 1] - p[a * 3 + 1], vz = p[c * 3 + 2] - p[a * 3 + 2];
+  const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+  if (cx * nx + cy * ny + cz * nz >= 0) g.i.push(a, b, c, a, c, d);
+  else g.i.push(a, c, b, a, d, c);
+}
+
+const COL_CURB: [number, number, number] = [0.55, 0.54, 0.51];
+const COL_WALK: [number, number, number] = [0.74, 0.73, 0.7];
+const COL_SHOULDER: [number, number, number] = [0.62, 0.55, 0.42];
+const COL_RISER: [number, number, number] = [0.46, 0.45, 0.43];
+const WALL_DEPTH = 0.6;
+
+function asphaltRun(pts: Pt[], wl: number, wr: number, bandU: [number, number], tint: [number, number, number], g: Geo) {
+  const ids: number[][] = [];
+  for (const q of pts) {
+    ids.push([
+      gv(g, q.x - q.nx * wl, q.y + LIFT.asphalt, q.z - q.nz * wl, tint, bandU[0], q.s / 8),
+      gv(g, q.x + q.nx * wr, q.y + LIFT.asphalt, q.z + q.nz * wr, tint, bandU[1], q.s / 8),
+    ]);
+  }
+  for (let k = 0; k + 1 < ids.length; k++) quad(g, ids[k][0], ids[k][1], ids[k + 1][1], ids[k + 1][0], 0, 1, 0);
+}
+
+function wallRun(pts: Pt[], side: number, off: number, topLift: number, g: Geo, col = COL_RISER) {
+  const ids: number[][] = [];
+  for (const q of pts) {
+    const x = q.x + q.nx * off * side, z = q.z + q.nz * off * side;
+    ids.push([gv(g, x, q.y + topLift, z, col), gv(g, x, q.y + topLift - WALL_DEPTH, z, col)]);
+  }
+  for (let k = 0; k + 1 < ids.length; k++) quad(g, ids[k][0], ids[k + 1][0], ids[k + 1][1], ids[k][1], pts[k].nx * side, 0, pts[k].nz * side);
+}
+
+function sideRun(pts: Pt[], side: number, prof: Profile, g: Geo) {
+  const pp = profilePoints(prof);
+  const colors: [number, number, number][] = prof.hwy ? pp.map(() => COL_SHOULDER) : [COL_CURB, COL_CURB, COL_CURB, COL_WALK, COL_WALK];
+  const ids: number[][] = [];
+  for (const q of pts) ids.push(pp.map((m, j) => gv(g, q.x + q.nx * m[0] * side, q.y + m[1], q.z + q.nz * m[0] * side, colors[j])));
+  for (let k = 0; k + 1 < ids.length; k++) for (let j = 0; j + 1 < pp.length; j++) quad(g, ids[k][j], ids[k][j + 1], ids[k + 1][j + 1], ids[k + 1][j], 0, 1, 0);
+  wallRun(pts, side, prof.oc, pp[pp.length - 1][1], g);
+}
+
+function capRun(q: Pt, side: number, prof: Profile, dir: number, g: Geo) {
+  const pp = profilePoints(prof);
+  const bot = pp.map((m) => gv(g, q.x + q.nx * m[0] * side, q.y + LIFT.asphalt, q.z + q.nz * m[0] * side, COL_RISER));
+  const top = pp.map((m) => gv(g, q.x + q.nx * m[0] * side, q.y + m[1], q.z + q.nz * m[0] * side, COL_RISER));
+  const tx = -q.nz * dir, tz = q.nx * dir;
+  for (let j = 0; j + 1 < pp.length; j++) quad(g, bot[j], bot[j + 1], top[j + 1], top[j], tx, 0, tz);
+}
+
+export function buildEdgeSurface(e: REdge, i0: number, i1: number, road: Geo, side: Geo, bandU: [number, number], tint: [number, number, number]) {
+  const prof = e.prof!, cum = e.cum!, len = cum[cum.length - 1];
+  const m0 = e.cutA!, m1 = len - e.cutB!;
+  const spans: [number, number, number][] = [];
+  if (m0 > 0.05) spans.push([0, m0, prof.oc]);
+  spans.push([m0, m1, prof.hw - 0.05]);
+  if (len - m1 > 0.05) spans.push([m1, len, prof.oc]);
+  for (const [f, t, w] of spans) {
+    const pts = slicePts(e, i0, i1, f, t);
+    if (pts.length < 2) continue;
+    asphaltRun(pts, w, w, bandU, tint, road);
+    if (w === prof.oc) for (const sd of [-1, 1]) wallRun(pts, sd, prof.oc, LIFT.asphalt, side);
+  }
+  const mid = slicePts(e, i0, i1, m0, m1);
+  if (mid.length >= 2) {
+    for (const sd of [-1, 1]) sideRun(mid, sd, prof, side);
+    if (!prof.hwy) {
+      if (m0 > 0.05 && m0 >= cum[i0] - 1e-6 && m0 < cum[i1]) for (const sd of [-1, 1]) capRun(mid[0], sd, prof, -1, side);
+      if (len - m1 > 0.05 && m1 > cum[i0] && m1 <= cum[i1] + 1e-6) for (const sd of [-1, 1]) capRun(mid[mid.length - 1], sd, prof, 1, side);
+    }
   }
 }
 
@@ -334,7 +438,15 @@ export class OpenWorld {
     this.parks = this.findParks();
     this.seats = this.makeSeats();
     for (let cj = 0; cj < NCH; cj++) for (let ci = 0; ci < NCH; ci++) {
-      this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null, bg: null, blod: -1, nb: 0, nt: 0 });
+      this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, road: false, trench: false, detail: null, bg: null, blod: -1, nb: 0, nt: 0 });
+    }
+    for (const e of WM.roads.edges) {
+      const reach = e.prof!.oc + 18;
+      for (let k = 0; k < e.xs.length; k++) {
+        const i0 = Math.max(0, Math.floor((e.xs[k] - reach + HALF) / CH)), i1 = Math.min(NCH - 1, Math.floor((e.xs[k] + reach + HALF) / CH));
+        const j0 = Math.max(0, Math.floor((e.zs[k] - reach + HALF) / CH)), j1 = Math.min(NCH - 1, Math.floor((e.zs[k] + reach + HALF) / CH));
+        for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) this.chunks[j * NCH + i].road = true;
+      }
     }
     this.buildWater();
   }
@@ -463,7 +575,7 @@ export class OpenWorld {
     this.group.add(g);
   }
 
-  private terrainMesh(ch: Chunk, lod: number) {
+  private terrainMesh(ch: Chunk, lod: number, trench: boolean) {
     const res = LOD_RES[lod];
     const n = CH / res;
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH;
@@ -475,7 +587,7 @@ export class OpenWorld {
     for (let j = 0; j <= n; j++) {
       for (let i = 0; i <= n; i++) {
         const x = x0 + i * res, z = z0 + j * res, k = j * (n + 1) + i;
-        const y = roads.groundAt(x, z);
+        const y = roads.terrainH(x, z, trench);
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
         map.normalAt(x, z, nv);
         nor[k * 3] = nv.x; nor[k * 3 + 1] = nv.y; nor[k * 3 + 2] = nv.z;
@@ -560,31 +672,18 @@ export class OpenWorld {
     const g = new THREE.Group();
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH, x1 = x0 + CH, z1 = z0 + CH;
     const { roads, map } = WM;
-    const rp: number[] = [], ru: number[] = [], rc: number[] = [], ri: number[] = [];
-    const sp: number[] = [], su: number[] = [], sc: number[] = [], si: number[] = [];
-    // Yaya geçidi (zebra) parçaları: kavşak ağızlarında, ayrı bir beyaz çizgi ağı.
+    const road: Geo = { p: [], u: [], c: [], i: [] };
+    const side: Geo = { p: [], u: [], c: [], i: [] };
     const zp: number[] = [], zc: number[] = [], zi: number[] = [];
     const structs: THREE.BufferGeometry[] = [];
     const lampPts: [number, number, number, number][] = [];
-    const lampCol: Record<number, number> = {};
-    void lampCol;
     for (const e of roads.edges) {
       const bandU: [number, number] = e.cls === RC.Highway ? [0.01, 0.32] : e.cls === RC.Arterial ? [0.34, 0.65] : [0.67, 0.98];
       const tint: [number, number, number] = e.cls === RC.Highway ? [0.92, 0.92, 0.95] : [1, 1, 1];
+      const cum = e.cum!, len = cum[cum.length - 1];
       let runStart = -1;
       const flush = (iEnd: number) => {
-        if (runStart < 0 || iEnd <= runStart) { runStart = -1; return; }
-        ribbon(e, runStart, iEnd, -e.width / 2, e.width / 2, 0.08, rp, ru, rc, ri, tint, bandU, 8, 0);
-        if (e.cls !== RC.Highway) {
-          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 2.2, 0.17, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - 2.2, -e.width / 2, 0.17, sp, su, sc, si, [0.74, 0.73, 0.7], [0, 0], 1, 0);
-          // Bordür: kaldırımın yol kenarındaki ince koyu şerit (kaldırımı yoldan ayırır)
-          ribbon(e, runStart, iEnd, e.width / 2 - 0.02, e.width / 2 + 0.24, 0.2, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - 0.24, -e.width / 2 + 0.02, 0.2, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
-        } else {
-          ribbon(e, runStart, iEnd, e.width / 2, e.width / 2 + 1.8, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -e.width / 2 - 1.8, -e.width / 2, 0.05, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
-        }
+        if (runStart >= 0 && iEnd > runStart) buildEdgeSurface(e, runStart, iEnd, road, side, bandU, tint);
         runStart = -1;
       };
       for (let i = 0; i < e.xs.length - 1; i++) {
@@ -594,11 +693,12 @@ export class OpenWorld {
         if (inside && i === e.xs.length - 2) flush(i + 1);
         if (!inside) continue;
         if (e.deck[i] || e.deck[i + 1]) this.deckParts(e, i, structs);
-        if (e.cls !== RC.Highway && !e.deck[i] && (i + e.id) % 5 === 0) {
-          const side = ((i + e.id) / 5) % 2 === 0 ? 1 : -1;
-          const dx = e.xs[i + 1] - e.xs[i], dz = e.zs[i + 1] - e.zs[i], l = Math.hypot(dx, dz) || 1;
-          const off = e.width / 2 + 1.1;
-          lampPts.push([e.xs[i] - (dz / l) * off * side, e.ys[i], e.zs[i] + (dx / l) * off * side, Math.atan2(dz, dx) + (side > 0 ? Math.PI / 2 : -Math.PI / 2)]);
+        if (e.cls !== RC.Highway && !e.deck[i] && !e.deck[i + 1] && (i + e.id) % 5 === 0 && cum[i] > e.cutA! + 3 && cum[i] < len - e.cutB! - 3) {
+          const sd = ((i + e.id) / 5) % 2 === 0 ? 1 : -1;
+          const q = edgePointAtS(e, cum[i]);
+          const prof = e.prof!;
+          const off = prof.hw + 0.34 + (prof.sw - 0.34) * 0.5;
+          lampPts.push([q.x + q.nx * off * sd, q.y + LIFT.walk, q.z + q.nz * off * sd, Math.atan2(q.nz * sd, q.nx * sd)]);
         }
       }
     }
@@ -611,13 +711,13 @@ export class OpenWorld {
       geo.computeVertexNormals();
       return geo;
     };
-    if (ri.length) {
-      const m = new THREE.Mesh(mk(rp, ru, rc, ri), this.roadMat);
+    if (road.i.length) {
+      const m = new THREE.Mesh(mk(road.p, road.u, road.c, road.i), this.roadMat);
       m.receiveShadow = true; m.matrixAutoUpdate = false;
       g.add(m);
     }
-    if (si.length) {
-      const m = new THREE.Mesh(mk(sp, su, sc, si), this.plainMat);
+    if (side.i.length) {
+      const m = new THREE.Mesh(mk(side.p, side.u, side.c, side.i), this.plainMat);
       m.receiveShadow = true; m.matrixAutoUpdate = false;
       g.add(m);
     }
@@ -625,7 +725,7 @@ export class OpenWorld {
       if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1 || nd.edges.length < 2) continue;
       let w = 0;
       for (const ei of nd.edges) w = Math.max(w, roads.edges[ei].width);
-      const cg = new THREE.CircleGeometry(w * 0.5 + 1.4, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + 0.085, nd.z);
+      const cg = new THREE.CircleGeometry(w * 0.5 + 1.4, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + 0.07, nd.z);
       const col: number[] = [];
       for (let k = 0; k < cg.attributes.position.count; k++) col.push(0.23, 0.24, 0.26);
       cg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -822,15 +922,17 @@ export class OpenWorld {
     }
     for (const c of this._chunkOrder) {
       const d = Math.hypot(c.cx - px, c.cz - pz);
-      const lod = this.lodFor(d);
-      if (c.lod !== lod && ops < budget) {
+      const want = d < detailRadius + CH * 0.5;
+      const trench = c.road && (want || !!c.detail);
+      const lod = trench ? 0 : this.lodFor(d);
+      if ((c.lod !== lod || c.trench !== trench) && ops < budget) {
         if (c.terrain) { this.group.remove(c.terrain); c.terrain.geometry.dispose(); this.stats.terrainTris = Math.max(0, this.stats.terrainTris - (c.terrain.geometry.index?.count ?? 0) / 3); }
-        c.terrain = this.terrainMesh(c, lod);
+        c.terrain = this.terrainMesh(c, lod, trench);
         c.lod = lod;
+        c.trench = trench;
         this.group.add(c.terrain);
         ops++;
       }
-      const want = d < detailRadius + CH * 0.5;
       const blod = this.bLodFor(d);
       if (want && !c.detail && ops < budget + 1) {
         c.detail = this.detailFor(c, blod);

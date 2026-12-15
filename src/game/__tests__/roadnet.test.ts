@@ -90,12 +90,19 @@ describe('roadnet', () => {
   });
 
   it('en yakın yol sorgusu ve zemin uyumu çalışır', () => {
-    const e = net.edges[3];
-    const mid = e.xs.length >> 1;
-    const hit = net.nearest(e.xs[mid], e.zs[mid], 20);
-    expect(hit).not.toBeNull();
-    expect(hit!.d).toBeLessThan(1);
-    if (!e.deck[mid]) expect(net.groundAt(e.xs[mid], e.zs[mid])).toBeCloseTo(e.ys[mid], 1);
+    let checked = 0;
+    for (const e of net.edges.slice(0, 40)) {
+      const mid = e.xs.length >> 1;
+      const hit = net.nearest(e.xs[mid], e.zs[mid], 20);
+      expect(hit).not.toBeNull();
+      expect(hit!.d).toBeLessThan(1);
+      const surf = net.roadSurface(e.xs[mid], e.zs[mid]);
+      if (!e.deck[mid] && surf && surf.edge === e.id) {
+        expect(net.groundAt(e.xs[mid], e.zs[mid])).toBeCloseTo(e.ys[mid] + 0.08, 1);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(10);
     expect(net.nearestNode(net.nodes[7].x + 2, net.nodes[7].z)).toBe(7);
   });
 });
