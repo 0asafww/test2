@@ -13,7 +13,7 @@ export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
 export function loadGfx(g: Game) {
   try {
     const raw = localStorage.getItem(GFX_KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { delete s.auto; const base = s.preset in GFX_PRESETS ? GFX_PRESETS[s.preset as 'low' | 'medium' | 'high'] : GFX_PRESETS.high; g.gfx = { ...g.gfx, ...base, ...(s.gv === GFX_VER ? s : { preset: s.preset }), gv: GFX_VER }; if (!g.gfx.tex) g.gfx.tex = 512; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
+    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { delete s.auto; const base = s.preset in GFX_PRESETS ? GFX_PRESETS[s.preset as 'lowest' | 'low' | 'medium' | 'high'] : GFX_PRESETS.high; g.gfx = { ...g.gfx, ...base, ...(s.gv === GFX_VER ? s : { preset: s.preset }), gv: GFX_VER }; if (!g.gfx.tex) g.gfx.tex = 512; if (typeof g.gfx.ao !== 'boolean') g.gfx.ao = false; if (typeof g.gfx.ssr !== 'boolean') g.gfx.ssr = false; if (typeof g.gfx.clouds !== 'boolean') g.gfx.clouds = false; if (typeof g.gfx.godrays !== 'boolean') g.gfx.godrays = false; if (typeof g.gfx.wind !== 'boolean') g.gfx.wind = false; if (typeof g.gfx.waterQ !== 'number') g.gfx.waterQ = 0; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
     g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length);
   } catch { /* */ }
   // ilk açılış: donanım tahmini
@@ -29,7 +29,7 @@ export function loadGfx(g: Game) {
   } catch { /* */ }
   setPreset(g, preset);
 }
-export function setPreset(g: Game, p: 'low' | 'medium' | 'high') {
+export function setPreset(g: Game, p: 'lowest' | 'low' | 'medium' | 'high') {
   const pr = GFX_PRESETS[p];
   g.gfx = { ...g.gfx, ...pr, preset: p, gv: GFX_VER };
   applyGfx(g); saveGfx(g); emitHud(g, true);
@@ -53,15 +53,25 @@ export function applyGfx(g: Game) {
     if (g.composerOk) {
       try { g.composer.setPixelRatio(pr); g.composer.setSize(w, h); }
       catch (e) { console.warn('[gfx] composer boyutlandıramadı, sade moda geçildi', e); g.composerOk = false; }
+      const ppw = Math.max(1, Math.round(w * pr)), pph = Math.max(1, Math.round(h * pr));
+      try { g.gtao?.setSize(ppw, pph); g.ssr?.setSize(ppw, pph); g.fxaa?.setSize(ppw, pph); } catch { /* */ }
     }
   }
   if (g.composerOk) for (const rt of [g.composer.renderTarget1, g.composer.renderTarget2]) if (rt.samples !== gf.msaa) { try { rt.samples = gf.msaa; rt.dispose(); } catch { g.composerOk = false; break; } }
   g.bloom.enabled = gf.bloom;
   g.smaa.enabled = gf.smaa;
-  g.grade.uniforms.lite.value = gf.preset === 'low' ? 1 : 0;
-  g.useComposer = true;
+  if (g.gtao) g.gtao.enabled = !!gf.ao && g.composerOk;
+  if (g.ssr) g.ssr.enabled = !!gf.ssr && g.composerOk;
+  if (g.godraysPass) g.godraysPass.enabled = !!gf.godrays && g.composerOk;
+  if (g.fxaa) g.fxaa.enabled = !!gf.smaa === false && gf.msaa === 0 && g.composerOk; // FXAA: SMAA kapalıyken
+  // Gölge yumuşaklığı: Orta PCF, Yüksek PCFSoft.
+  g.renderer.shadowMap.type = gf.shadows >= 2 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  g.grade.uniforms.lite.value = (gf.preset === 'low' || gf.preset === 'lowest') ? 1 : 0;
+  g.useComposer = gf.preset !== 'lowest';
   const sun = g.world.sun;
-  sun.castShadow = gf.shadows > 0;
+  const csmOn = !!g.csm && gf.shadows >= 2;
+  if (g.csm) for (const l of g.csm.lights) { l.castShadow = csmOn; l.visible = csmOn; }
+  sun.castShadow = !csmOn && gf.shadows > 0;
   const ms = gf.shadows >= 3 ? 4096 : gf.shadows === 2 ? 2048 : 1024;
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
   // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·lodK) sis bitiminden önce kalmalı.
@@ -72,12 +82,15 @@ export function applyGfx(g: Game) {
   const lodK = g.isTouch ? 0.75 : 1.05;
   { const far = Math.min(640, Math.max(300, gf.dist * 0.92)); g.world.viewFar = far; g.world.viewNear = far * 0.45; (g.scene.fog as THREE.Fog).far = Math.min(gf.dist, far * lodK); }
   g.world.setDetail(gf.detail, gf.trees);
+  g.world.setClouds(!!gf.clouds);
+  g.world.setWind(!!gf.wind);
+  g.world.setWaterQ(gf.waterQ);
   // Doku kalitesi bütçesi: telefonda 512 ile SINIRLI (1024 = iOS'ta doku bozulması/bellek
   // baskısı). Yeni değer bir SONRAKİ açılışta uygulanır (dokular yüklemede küçültülür).
   TEX.max = Math.min(gf.tex, g.isTouch ? 512 : 1024);
   const cf = Math.max(gf.dist * 1.15, 700);
   if (g.camera.far !== cf) { g.camera.far = cf; g.camera.updateProjectionMatrix(); }
-  g.hud.gfx = { preset: gf.preset, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom, tex: gf.tex };
+  g.hud.gfx = { preset: gf.preset, scale: Math.round(gf.scale * 100) / 100, shadows: gf.shadows, bloom: gf.bloom, tex: gf.tex, ao: !!gf.ao, ssr: !!gf.ssr, clouds: !!gf.clouds, godrays: !!gf.godrays, wind: !!gf.wind, waterQ: gf.waterQ };
 }
 export function perfTick(g: Game, dt: number) {
   g.ftAcc += dt; g.ftN++; g.perfWinT += dt;

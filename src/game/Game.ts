@@ -3,6 +3,10 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { SSRPass } from 'three/examples/jsm/postprocessing/SSRPass.js';
+import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
+import { CSM } from 'three/examples/jsm/csm/CSM.js';
 import { LightBudget } from './lightbudget';
 import { GFX_VER } from './gfxpresets';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
@@ -76,6 +80,28 @@ const GradeShader = {
     }`,
 };
 
+const GodraysShader = {
+  uniforms: { tDiffuse: { value: null }, lightPos: { value: new THREE.Vector2(0.5, 0.5) }, density: { value: 0.9 }, weight: { value: 0.25 }, decay: { value: 0.96 }, exposure: { value: 0.45 }, samples: { value: 48.0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: `
+    varying vec2 vUv; uniform sampler2D tDiffuse; uniform vec2 lightPos; uniform float density,weight,decay,exposure,samples;
+    void main(){
+      vec2 delta=(vUv-lightPos)/samples*density;
+      vec2 uv=vUv;
+      float decayAcc=1.0;
+      vec3 rays=vec3(0.0);
+      for(int i=0;i<48;i++){
+        uv-=delta;
+        vec3 s=texture2D(tDiffuse,clamp(uv,0.0,1.0)).rgb;
+        s*=max(0.0,dot(s,vec3(0.299,0.587,0.114))-0.35);
+        s*=decayAcc*weight;
+        rays+=s;
+        decayAcc*=decay;
+      }
+      vec3 base=texture2D(tDiffuse,vUv).rgb;
+      gl_FragColor=vec4(base+rays*exposure,1.0);
+    }`,
+};
 const CAR_COLORS = [0xd01830, 0x1a6fd8, 0xf2f2f2, 0xf0b020, 0x20a870, 0xa040d0, 0xe8e8ec, 0xff6a2a, 0x6a7a8a, 0xff4fa0, 0x2ad0d8];
 // Kamera sıcak yolunda yeniden kullanılan vektörler (dönüşte GC baskısını azaltır)
 const _camF = new THREE.Vector3(), _camR = new THREE.Vector3(), _camDv = new THREE.Vector3(), _camLook = new THREE.Vector3(), _camPivot = new THREE.Vector3(), _camDesired = new THREE.Vector3();
@@ -128,6 +154,11 @@ export class Game {
   bloom: UnrealBloomPass;
   grade: ShaderPass;
   smaa: SMAAPass;
+  gtao: GTAOPass | null = null;
+  ssr: SSRPass | null = null;
+  fxaa: FXAAPass | null = null;
+  godraysPass: ShaderPass | null = null;
+  csm: CSM | null = null;
   useComposer = true;
   lightBudget!: LightBudget;
   col = new Colliders();
@@ -185,7 +216,7 @@ export class Game {
     this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · ${fmtMoney(-40)}`, 'money');
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', gv: GFX_VER, scale: 1, shadows: 2, bloom: true, msaa: 0, smaa: true, dpr: 1.5, lights: 6, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1 };
+  gfx: Gfx = { preset: 'high', gv: GFX_VER, scale: 1, shadows: 2, bloom: true, msaa: 0, smaa: true, dpr: 1.5, lights: 6, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1, ao: true, ssr: true, clouds: true, godrays: true, wind: true, waterQ: 2 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -353,19 +384,44 @@ export class Game {
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const pw = Math.max(1, Math.round(w * pr)), ph = Math.max(1, Math.round(h * pr));
+    // GTAO + SSR (Yüksek mod): varsayılan kapalı, bayrak açılınca etkin.
+    this.gtao = new GTAOPass(this.scene, this.camera, pw, ph);
+    this.gtao.enabled = false;
+    this.composer.addPass(this.gtao);
+    this.ssr = new SSRPass({ renderer: this.renderer, scene: this.scene, camera: this.camera, width: pw, height: ph, selects: null, groundReflector: null });
+    this.ssr.enabled = false;
+    this.composer.addPass(this.ssr);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.3, 0.55, 1.35);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    this.godraysPass = new ShaderPass(GodraysShader);
+    this.godraysPass.enabled = false;
+    this.composer.addPass(this.godraysPass);
     this.grade = new ShaderPass(GradeShader);
     this.smaa = new SMAAPass();
     this.smaa.enabled = false;
     this.composer.addPass(this.smaa);
+    this.fxaa = new FXAAPass();
+    this.fxaa.enabled = false;
+    this.composer.addPass(this.fxaa);
     this.composer.addPass(this.grade);
     // Post-process yalnız masaüstünde ve HalfFloat render hedefi destekleniyorsa açık.
     // Telefonda (iOS/touch) doğrudan çizim: hem siyah ekran riski yok hem kare daha ucuz.
     { const gl = this.renderer.getContext(); const halfFloat = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'); this.composerOk = !this.isTouch && !!halfFloat; }
 
     this.world = new World(this.scene, this.renderer, this.col);
+    this.csm = new CSM({
+      camera: this.camera, parent: this.scene, cascades: 3, shadowMapSize: 1024,
+      lightDirection: new THREE.Vector3(0, -1, 0), lightNear: 1, lightFar: 2000, lightMargin: 200,
+      maxFar: 1000, mode: 'practical',
+    });
+    this.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) if (mat) this.csm!.setupMaterial(mat as THREE.Material);
+    });
     this.lightBudget = new LightBudget(this.scene);
     this.incidents = new IncidentManager(this);
     this.cityEvents = new CityEvents(this);
@@ -650,6 +706,7 @@ export class Game {
     const model = makeCar(type, color);
     const spec = CAR_SPECS[type];
     this.scene.add(model.group);
+    this.setupCSMFor(model.group);
     const c: Car = {
       id: this.nextId++, type, model, color, x, y: type === 'boat' ? WATER_Y - 0.12 : groundHeight(x, z), z, yaw, vx: 0, vz: 0, vy: 0, yawRate: 0,
       hp: spec.hp, maxHp: spec.hp, driver, mode, throttle: 0, steer: 0, brake: 0, hand: false, steerCur: 0, pitch: 0, roll: 0, rollV: 0, lastVF: 0,
@@ -663,6 +720,15 @@ export class Game {
     // yapay zekâsı rastgele bir yola doğru sürüyordu (araçlar yoldan çıkıyordu).
     if (driver === 'ai' || driver === 'cop') ROADS.place(c);
     return c;
+  }
+  private setupCSMFor(o: THREE.Object3D) {
+    if (!this.csm || this.gfx.shadows < 2) return;
+    o.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) if (mat) this.csm!.setupMaterial(mat as THREE.Material);
+    });
   }
   removeCar(c: Car) {
     this.scene.remove(c.model.group);
@@ -734,6 +800,7 @@ export class Game {
       });
     }
     this.scene.add(model.group);
+    this.setupCSMFor(model.group);
     const maxHp = kind === 'civ' || kind === 'swimmer' || kind === 'sunbather' ? 60 : kind === 'ally' || kind === 'doc' || kind === 'hostage' ? 9999 : kind === 'boss' ? 700 : 100;
     const ambientCop = kind === 'cop' && !!o.ambient;
     const startState: Ped['state'] = kind === 'civ' || ambientCop ? 'walk' : kind === 'cop' ? 'attack' : kind === 'swimmer' ? 'swim' : kind === 'sunbather' ? 'lie' : kind === 'hostage' ? 'cower' : 'idle';
@@ -784,6 +851,7 @@ export class Game {
     }
     g.position.set(x, groundHeight(x, z) + 0.8, z);
     this.scene.add(g);
+    this.setupCSMFor(g);
     this.pickups.push({ kind, x, z, value, weapon, mesh: m, t: Math.random() * 6, keep, life: keep ? 1e9 : 90 });
     (this.pickups[this.pickups.length - 1] as Pickup & { group: THREE.Group }).group = g;
   }
@@ -966,9 +1034,22 @@ export class Game {
     this.updateLights(dt);
     this.updateBeams();
     this.world.update(dt, this.clockT, this.camera, this.worldTarget.set(this.pl.x, 0, this.pl.z));
+    if (this.csm) {
+      this.csm.lightDirection.copy(this.world.sunDir).negate();
+      if (this.gfx.shadows >= 2) {
+        this.world.sun.intensity = 0;
+        const sunI = this.world.sunBase * (1 - 0.55 * this.world.wet);
+        for (const l of this.csm.lights) { l.color.copy(this.world.sun.color); l.intensity = sunI / this.csm.lights.length; }
+      }
+      this.csm.update();
+    }
     // post
     this.weather.update(dt);
     this.grade.uniforms.time.value = this.clockT;
+    if (this.godraysPass && this.godraysPass.enabled) {
+      const v = this.world.sun.position.clone().project(this.camera);
+      (this.godraysPass.uniforms.lightPos.value as THREE.Vector2).set(v.x * 0.5 + 0.5, -v.y * 0.5 + 0.5);
+    }
     this.grade.uniforms.speed.value = damp(this.grade.uniforms.speed.value, this.speedFx(), 4, dt);
     this.grade.uniforms.hurt.value = this.hurt;
     this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
@@ -1694,7 +1775,7 @@ export class Game {
 
   // ---------------------------------------------------------------- grafik ayarları
   private loadGfx() { gfxLoadGfx(this); }
-  setPreset(p: 'low' | 'medium' | 'high') { gfxSetPreset(this, p); }
+  setPreset(p: 'lowest' | 'low' | 'medium' | 'high') { gfxSetPreset(this, p); }
   setGfx(part: Partial<Gfx>) { gfxSetGfx(this, part); }
   private applyGfx() { gfxApplyGfx(this); }
   lastPr = -1; lastW = -1; lastH = -1;

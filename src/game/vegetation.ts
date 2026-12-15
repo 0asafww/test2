@@ -407,10 +407,30 @@ export function buildVegetation(ctx: VegCtx): VegResult {
 }
 
 let sharedMat: THREE.MeshStandardMaterial | null = null;
+/** Rüzgâr uniform'ları: onBeforeCompile sonrası doldurulur. */
+export const vegWindUniforms: { uTime?: { value: number }; uWind?: { value: number } } = {};
 export function vegMaterial() {
-  if (!sharedMat) sharedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide });
+  if (!sharedMat) {
+    sharedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide });
+    sharedMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = { value: 0 };
+      shader.uniforms.uWind = { value: 1 };
+      vegWindUniforms.uTime = shader.uniforms.uTime;
+      vegWindUniforms.uWind = shader.uniforms.uWind;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float _h = max(0.0, transformed.y);
+        float _sway = sin(uTime*1.7 + transformed.x*0.35 + transformed.z*0.27) * 0.06 * _h * uWind;
+        transformed.x += _sway;
+        transformed.z += _sway * 0.35;`
+      );
+    };
+  }
   return sharedMat;
 }
+export function setVegWind(on: boolean) { if (vegWindUniforms.uWind) vegWindUniforms.uWind.value = on ? 1 : 0; }
+export function updateVegWind(time: number) { if (vegWindUniforms.uTime) vegWindUniforms.uTime.value = time; }
 
 function hash(a: number, b: number) {
   let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263);

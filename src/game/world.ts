@@ -4,6 +4,7 @@ import { softTexture } from './fx';
 import { WM, waterDistGrid, hubRoadside } from './worldmap';
 import { MAP_N } from './mapgen';
 import { OpenWorld } from './openworld';
+import { setVegWind, updateVegWind } from './vegetation';
 
 export const LOC = WM.locs;
 
@@ -107,6 +108,7 @@ export class World {
   private signMats: THREE.MeshBasicMaterial[] = [];
   private beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2020, toneMapped: false });
   private clouds: THREE.Sprite[] = [];
+  private volClouds!: THREE.Mesh;
   private boats: { g: THREE.Group; y: number; ph: number }[] = [];
   private pmrem: THREE.PMREMGenerator;
   private envScene = new THREE.Scene();
@@ -209,6 +211,7 @@ export class World {
         uSkyTop: { value: new THREE.Color() }, uSkyHor: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
         uSunCol: { value: new THREE.Color() }, uFog: { value: new THREE.Color() }, uNight: { value: 0 },
         uShore: { value: shoreTexture() },
+        uWQ: { value: 2 },
       },
       vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
       fragmentShader: `
@@ -222,9 +225,8 @@ export class World {
           float fade=1.0-smoothstep(40.0,320.0,camd);
           g+=vec2(0.91,0.41)*cos(wave(p,vec2(0.91,0.41),0.22,1.0))*0.055;
           g+=vec2(-0.55,0.83)*cos(wave(p,vec2(-0.55,0.83),0.37,1.35))*0.04;
-          g+=vec2(0.28,-0.96)*cos(wave(p,vec2(0.28,-0.96),0.83,2.1))*0.03*(1.0-smoothstep(25.0,140.0,camd));
-          g+=vec2(-0.72,-0.69)*cos(wave(p,vec2(-0.72,-0.69),1.45,2.6))*0.018*(1.0-smoothstep(12.0,70.0,camd));
-          g+=vec2(0.83,0.55)*cos(wave(p,vec2(0.83,0.55),2.7,3.4))*0.009*(1.0-smoothstep(6.0,36.0,camd));
+          if(uWQ>0.5){ g+=vec2(0.28,-0.96)*cos(wave(p,vec2(0.28,-0.96),0.83,2.1))*0.03*(1.0-smoothstep(25.0,140.0,camd)); g+=vec2(-0.72,-0.69)*cos(wave(p,vec2(-0.72,-0.69),1.45,2.6))*0.018*(1.0-smoothstep(12.0,70.0,camd)); }
+          if(uWQ>1.5){ g+=vec2(0.83,0.55)*cos(wave(p,vec2(0.83,0.55),2.7,3.4))*0.009*(1.0-smoothstep(6.0,36.0,camd)); }
           g*=mix(1.0,0.08,smoothstep(40.0,260.0,camd));
           vec3 n=normalize(vec3(-g.x,1.0,-g.y));
           vec3 V=normalize(cameraPosition-vW);
@@ -242,7 +244,7 @@ export class World {
           float ndh=max(dot(n,H),0.0);
           float wide=pow(ndh,40.0)*0.55;
           float tight=pow(ndh,600.0)*3.4;
-          float twinkle=pow(max(0.0,0.5*(sin(p.x*7.0+p.y*5.0+uTime*2.3)+sin(p.x*13.0-p.y*11.0-uTime*1.7))),12.0)*0.35*(1.0-smoothstep(10.0,120.0,camd));
+          float twinkle=uWQ>1.5?pow(max(0.0,0.5*(sin(p.x*7.0+p.y*5.0+uTime*2.3)+sin(p.x*13.0-p.y*11.0-uTime*1.7))),12.0)*0.35*(1.0-smoothstep(10.0,120.0,camd)):0.0;
           col+=uSunCol*(wide+tight+twinkle*ndh)*step(0.0,uSunDir.y+0.05);
           // Kıyı köpüğü: iki hareketli bant + kum üzerindeki ince köpük
           float w1=0.5+0.5*sin(dist*1.1-uTime*1.5+sin(p.y*0.07)*3.0);
@@ -274,6 +276,7 @@ export class World {
     this.spots = buildSpots();
     this.buildDebrisPool();
     this.buildClouds();
+    this.buildVolClouds();
     this.setHour(this.hour);
     this.updateEnv(true);
   }
@@ -328,6 +331,41 @@ export class World {
     }
   }
 
+
+  private buildVolClouds() {
+    const geo = new THREE.PlaneGeometry(4200, 4200);
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
+      uniforms: {
+        uTime: { value: 0 }, uNight: { value: 0 },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 0.9, 0.7) },
+        uTop: { value: new THREE.Color(0.9, 0.95, 1.0) },
+      },
+      vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+      fragmentShader: `
+        varying vec3 vW; uniform float uTime,uNight; uniform vec3 uSunDir,uSunCol,uTop;
+        float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+        float noise(vec2 p){ vec2 i=floor(p); vec2 f=fract(p); f=f*f*(3.0-2.0*f); float a=hash(i); float b=hash(i+vec2(1.0,0.0)); float c=hash(i+vec2(0.0,1.0)); float d=hash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }
+        float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<5;i++){ v+=a*noise(p); p*=2.0; a*=0.5; } return v; }
+        void main(){
+          vec2 p=vW.xz*0.0012+vec2(uTime*0.004,uTime*0.002);
+          float n=fbm(p);
+          float density=smoothstep(0.35,0.72,n);
+          if(density<0.01) discard;
+          vec3 col=mix(uTop,uTop*0.7, n);
+          float lit=clamp(dot(normalize(uSunDir),vec3(0,1,0))*0.5+0.5,0.0,1.0);
+          col*=mix(vec3(0.45,0.5,0.65),uSunCol,lit*0.6);
+          col=mix(col,col*0.7, uNight);
+          gl_FragColor=vec4(col, density*(0.55+0.25*(1.0-uNight)));
+        }`,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.y = 260;
+    m.matrixAutoUpdate = false;
+    m.visible = false;
+    this.scene.add(m);
+    this.volClouds = m;
+  }
 
   // ---------- Zaman ----------
   setHour(h: number) {
@@ -384,6 +422,13 @@ export class World {
     // bulutlar
     const cloudCol = this.tmpA.copy(u.mid.value as THREE.Color).lerp(new THREE.Color(1, 1, 1), 0.35 * (1 - this.night)).multiplyScalar(0.4 + 0.8 * (1 - this.night));
     for (const c of this.clouds) (c.material as THREE.SpriteMaterial).color.copy(cloudCol);
+    if (this.volClouds) {
+      const vm = this.volClouds.material as THREE.ShaderMaterial;
+      vm.uniforms.uNight.value = this.night;
+      (vm.uniforms.uSunDir.value as THREE.Vector3).copy(this.sunDir);
+      (vm.uniforms.uSunCol.value as THREE.Color).copy(sunCol);
+      (vm.uniforms.uTop.value as THREE.Color).copy(u.mid.value as THREE.Color).lerp(new THREE.Color(1, 1, 1), 0.2);
+    }
   }
   private sunTo = new THREE.Vector3(0, 1, 0);
   get fogBaseColor() { return this.fogCol; }
@@ -482,6 +527,16 @@ export class World {
     this.detailRadius = radius;
     this.open.setTrees(trees);
   }
+  setClouds(on: boolean) {
+    for (const c of this.clouds) c.visible = on;
+    if (this.volClouds) this.volClouds.visible = on;
+  }
+  setWind(on: boolean) { setVegWind(on); }
+  // store import
+
+  setWaterQ(q: number) {
+    this.waterMat.uniforms.uWQ.value = q;
+  }
 
   update(dt: number, time: number, cam: THREE.Camera, target: THREE.Vector3) {
     this.updateDebris(dt);
@@ -492,6 +547,8 @@ export class World {
     this.open.update(target.x, target.z, this.detailRadius);
     this.open.updateSignals(time);
     this.waterMat.uniforms.uTime.value = time;
+    if (this.volClouds) (this.volClouds.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
+    updateVegWind(time);
     this.focusX = target.x; this.focusZ = target.z;
     this.sun.target.position.copy(target);
     this.sun.position.copy(target).addScaledVector(this.sunTo, 220);

@@ -14,9 +14,9 @@ export function GfxPanel({ game, h }: { game: Game | null; h: HudState }) {
     <div className="space-y-2.5">
       <SectionTitle icon="frame">KALİTE ÖN AYARI</SectionTitle>
       <div className="flex flex-wrap gap-1.5">
-        {(['low', 'medium', 'high'] as const).map((p) => (
-          <Chip key={p} on={preset === p} onClick={() => game?.setPreset(p)}>
-            {p === 'low' ? 'Düşük' : p === 'medium' ? 'Orta' : 'Yüksek'}
+        {(['lowest', 'low', 'medium', 'high'] as const).map((p) => (
+          <Chip key={p} on={preset === p} onClick={() => game?.setPreset(p as 'lowest' | 'low' | 'medium' | 'high')}>
+            {p === 'lowest' ? 'En düşük' : p === 'low' ? 'Düşük' : p === 'medium' ? 'Orta' : 'Yüksek'}
           </Chip>
         ))}
         {preset === 'custom' && <Chip on>Özel</Chip>}
@@ -45,6 +45,22 @@ export function GfxPanel({ game, h }: { game: Game | null; h: HudState }) {
       </div>
       <ToggleRow label="Bloom (parlama)" hint="Neon tabela ve farların parlama geçişi" icon="sun"
         on={g.bloom} onChange={() => game?.setGfx({ bloom: !g.bloom })} />
+      <ToggleRow label="Ortam oklüzyonu (AO)" hint="Nesnelerin birleşim yerlerinde yumuşak gölge" icon="eye"
+        on={g.ao} onChange={() => game?.setGfx({ ao: !g.ao })} />
+      <ToggleRow label="Yansıma (SSR)" hint="Cam ve ıslak yüzeylerde yansıma" icon="eye"
+        on={g.ssr} onChange={() => game?.setGfx({ ssr: !g.ssr })} />
+      <ToggleRow label="Hacimli bulutlar" hint="Gökyüzünde hareketli bulut katmanı" icon="sun"
+        on={g.clouds} onChange={() => game?.setGfx({ clouds: !g.clouds })} />
+      <ToggleRow label="Işık huzmeleri" hint="Güneş ışınları (godrays)" icon="sun"
+        on={g.godrays} onChange={() => game?.setGfx({ godrays: !g.godrays })} />
+      <ToggleRow label="Rüzgâr (ağaç/çim)" hint="Ağaç ve çimde rüzgâr salınımı" icon="waves"
+        on={g.wind} onChange={() => game?.setGfx({ wind: !g.wind })} />
+      <div className="flex items-center gap-2">
+        <span className="text-[11px] opacity-70">Su kalitesi:</span>
+        {([['Düşük', 0], ['Orta', 1], ['Yüksek', 2]] as [string, number][]).map(([l, n]) => (
+          <Chip key={n} on={g.waterQ === n} onClick={() => game?.setGfx({ waterQ: n })}>{l}</Chip>
+        ))}
+      </div>
       <div className="flex items-start gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[12px] leading-snug opacity-70">
         <Icon name="info" size={16} className="mt-0.5 shrink-0" />
         <span>Kalite kendiliğinden düşmez: ölçek ve gölge yalnız senin seçiminle değişir. Ölçüm için F3 (masaüstü) ya da sol üst köşeye 5 hızlı dokunuş.</span>

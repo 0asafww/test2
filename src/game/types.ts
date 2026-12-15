@@ -102,5 +102,5 @@ export interface HudState {
   bank?: { balance: number; value: number; days: number };
   /** Dokunmatik cihaz: HUD ipuçları tuş adı yerine eylem gösterir, düzen kompaktlaşır. */
   touch: boolean;
-  opts?: UiOpts; binds?: Record<string, string>; vol?: { music: number; sfx: number; amb: number }; perf: string; gfx: { preset: string; scale: number; shadows: number; bloom: boolean; tex: number };
+  opts?: UiOpts; binds?: Record<string, string>; vol?: { music: number; sfx: number; amb: number }; perf: string; gfx: { preset: string; scale: number; shadows: number; bloom: boolean; tex: number; ao: boolean; ssr: boolean; clouds: boolean; godrays: boolean; wind: boolean; waterQ: number };
 }
