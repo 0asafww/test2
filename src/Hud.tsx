@@ -379,8 +379,8 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: RefObject<HTMLCanvas
       {/* altyazı */}
       {h.subtitle && (
         <div className="absolute left-1/2 w-[min(900px,92vw)] -translate-x-1/2 text-center" style={{ bottom: h.cine ? '3vh' : touch ? 132 : 140 }} data-hud="subtitle">
-          <div className="inline-block rounded-lg bg-black/65 px-4 py-2 text-white backdrop-blur-sm"
-            style={{ fontSize: touch ? 16 : 21, lineHeight: 1.35, textShadow: '0 2px 0 #000' }}>
+          <div className="inline-block rounded-lg bg-black/25 px-4 py-2 text-white"
+            style={{ fontSize: touch ? 16 : 21, lineHeight: 1.35, textShadow: '0 1px 2px rgba(0,0,0,0.9), 0 2px 6px rgba(0,0,0,0.75)' }}>
             <span className="mr-2 font-bold" style={{ color: SPEAKER_COLORS[h.subtitle.speaker] || '#fff' }}>{h.subtitle.speaker}:</span>
             {h.subtitle.text}
           </div>
@@ -411,36 +411,6 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: RefObject<HTMLCanvas
           <div className="leading-none tracking-[0.08em] text-red-600" style={{ fontFamily: FONT, fontSize: 'min(18vw,210px)', textShadow: '0 6px 0 #000, 0 0 50px rgba(255,0,0,0.6)', animation: 'wastedIn 1.6s ease-out forwards' }}>ÖLDÜN</div>
         </div>
       )}
-    </div>
-  );
-}
-
-/** İlk oyunda bir kez görünen kısa kullanım kartı (dokunmatik ve masaüstü metni ayrı). */
-export function Tutorial({ touch, onDone }: { touch: boolean; onDone: () => void }) {
-  const rows: [IconName, string][] = touch ? [
-    ['run', 'Sol yarıyı sürükle: yürü · sonuna kadar it: koş'],
-    ['target', 'Sağ yarıyı sürükle: bak · ATEŞ / NİŞAN sağ altta'],
-    ['phone', 'TEL: telefon · HRT: harita · II: duraklat'],
-  ] : [
-    ['run', 'W A S D yürü · SHIFT koş · SPACE zıpla'],
-    ['target', 'Fare: bak · SOL TIK ateş · SAĞ TIK nişan'],
-    ['phone', 'F: etkileşim · P: telefon · N: harita · ESC: duraklat'],
-  ];
-  return (
-    <div className="pointer-events-none absolute left-1/2 z-[45] w-[min(92vw,420px)] -translate-x-1/2" style={{ top: '28%' }} data-hud="tutorial">
-      <div className="pointer-events-auto rounded-2xl border border-white/15 bg-panel/95 p-3 text-white shadow-[0_16px_40px_rgba(0,0,0,0.6)]">
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5 text-[11px] tracking-[0.2em] text-cyan-300"><Icon name="info" size={14} /> NASIL OYNANIR</span>
-          <button onClick={onDone} className="min-h-[32px] shrink-0 rounded-full bg-white/10 px-3 text-[12px] font-semibold active:scale-95">ANLADIM</button>
-        </div>
-        <div className="space-y-1">
-          {rows.map(([ic, t]) => (
-            <div key={t} className="flex items-start gap-2 text-[12px] leading-snug text-white/85">
-              <Icon name={ic} size={14} className="mt-0.5 shrink-0 text-white/50" /> <span>{t}</span>
-            </div>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }

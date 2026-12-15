@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Game } from './game/Game';
 import { loadGlbAssets } from './game/glbmodels';
 import type { HudState } from './game/types';
-import { Hud, Menu, Pause, Shop, Tutorial } from './Hud';
+import { Hud, Menu, Pause, Shop } from './Hud';
 import { FullscreenButton } from './FullscreenButton';
 import { Phone } from './Phone';
 import { MapView } from './MapView';
@@ -32,9 +32,6 @@ export default function App() {
   const [tip] = useState(() => TIPS[Math.floor(Math.random() * TIPS.length)]);
   const [glLost, setGlLost] = useState(false);
   const [glSlow, setGlSlow] = useState(false);
-  // İlk oyunda bir kez gösterilen kısa kullanım kartı (bkz. Hud.Tutorial).
-  const [tut, setTut] = useState(() => { try { return !localStorage.getItem('neoncoast_tutorial_v1'); } catch { return true; } });
-  const doneTut = () => { try { localStorage.setItem('neoncoast_tutorial_v1', '1'); } catch { /* */ } setTut(false); };
 
   useEffect(() => {
     let game: Game | null = null;
@@ -96,7 +93,6 @@ export default function App() {
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       {hud && <Hud h={hud} miniRef={miniRef} />}
       {!loading && <FullscreenButton />}
-      {hud && mode === 'playing' && tut && <Tutorial touch={hud.touch} onDone={doneTut} />}
       {hud && mode === 'playing' && <Phone h={hud} game={gameRef.current} />}
       {hud && mode === 'playing' && <MapView h={hud} game={gameRef.current} />}
       {hud && mode === 'playing' && hud.housing && <Housing h={hud} game={gameRef.current} />}
