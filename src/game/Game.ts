@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
+import { LightBudget } from './lightbudget';
+import { MAX_DPR, GFX_VER } from './gfxpresets';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { AudioEngine } from './audio';
@@ -116,6 +119,9 @@ export class Game {
   private lastErrHud = 0;
   bloom: UnrealBloomPass;
   grade: ShaderPass;
+  fxaa: FXAAPass;
+  useComposer = true;
+  lightBudget!: LightBudget;
   col = new Colliders();
   world: World;
   audio = new AudioEngine();
@@ -171,7 +177,7 @@ export class Game {
     this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · ${fmtMoney(-40)}`, 'money');
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', scale: 1, shadows: 2, bloom: true, msaa: 4, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1 };
+  gfx: Gfx = { preset: 'high', gv: GFX_VER, scale: 1, shadows: 2, bloom: true, msaa: 2, fxaa: false, lights: 6, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -315,7 +321,7 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement, getMini: () => HTMLCanvasElement | null, onHud: (h: HudState) => void) {
     this.canvas = canvas; this.getMini = getMini; this.onHud = onHud;
-    const pr = isTouchDevice() ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    const pr = isTouchDevice() ? 1 : Math.min(window.devicePixelRatio || 1, MAX_DPR);
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(pr);
@@ -330,7 +336,7 @@ export class Game {
     this.scene.add(this.camera);
 
     // Telefonda MSAA'lı HalfFloat hedefi iOS'ta eksik framebuffer → siyah ekran olabiliyor; dokunmatikte MSAA yok.
-    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: this.isTouch ? 0 : 4 });
+    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: this.isTouch ? 0 : 2 });
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
@@ -340,11 +346,15 @@ export class Game {
     this.composer.addPass(new OutputPass());
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
+    this.fxaa = new FXAAPass();
+    this.fxaa.enabled = false;
+    this.composer.addPass(this.fxaa);
     // Post-process yalnız masaüstünde ve HalfFloat render hedefi destekleniyorsa açık.
     // Telefonda (iOS/touch) doğrudan çizim: hem siyah ekran riski yok hem kare daha ucuz.
     { const gl = this.renderer.getContext(); const halfFloat = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'); this.composerOk = !this.isTouch && !!halfFloat; }
 
     this.world = new World(this.scene, this.renderer, this.col);
+    this.lightBudget = new LightBudget(this.scene);
     this.incidents = new IncidentManager(this);
     this.cityEvents = new CityEvents(this);
     this.fires = new FireManager(this);
@@ -911,7 +921,8 @@ export class Game {
     }
     const tRender0 = probeOn ? performance.now() : 0;
     try {
-      if (this.composerOk) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      this.lightBudget.update(this.scene, this.camera.position, this.gfx.lights);
+      if (this.composerOk && this.useComposer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
     } catch (e) {
       if (this.composerOk) { this.composerOk = false; this.renderer.render(this.scene, this.camera); } else throw e;
     }
