@@ -2,6 +2,7 @@ import type { Game } from './Game';
 import type { Car, Ped } from './types';
 import { ROADS } from './roadgraph';
 import { WM } from './worldmap';
+import type { Zebra } from './roadnet';
 import { clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
 import { rayCar } from './vehicles';
 import { setShadow } from './glbmodels';
@@ -31,6 +32,14 @@ function onAsphalt(x: number, z: number) {
   if (!h) return false;
   const pr = WM.roads.edges[h.edge].prof;
   return !!pr && h.o <= pr.hw - 0.1;
+}
+function nearestZebra(x: number, z: number, r: number) {
+  let best: Zebra | null = null, bd = r * r;
+  for (const zb of WM.roads.zebras) {
+    const d = (zb.x - x) ** 2 + (zb.z - z) ** 2;
+    if (d < bd) { bd = d; best = zb; }
+  }
+  return best;
 }
 function carDanger(g: Game, p: Ped) {
   for (const c of g.cars) {
@@ -421,13 +430,29 @@ export function stepPed(g: Game, p: Ped, dt: number) {
           // bazı yayalar koşuya çıkar (hızlı yürüyüş), yağmurda herkes acele eder
           const jog = p.kind === 'civ' && p.state === 'walk' && p.speedMul > 1.17;
           mv.s = p.state === 'flee' ? 5.8 : jog ? 3.5 : 1.45 * (g.weather && g.weather.k > 0.5 ? 1.7 : 1) * p.speedMul;
-          if (p.state === 'walk') {
+          if (p.state === 'walk' && p.zb) {
+            const zb = p.zb, k = p.zs === 0 ? p.zk! : -p.zk!;
+            const tx2 = zb.x + zb.nx * (zb.h + 0.9) * k, tz2 = zb.z + zb.nz * (zb.h + 0.9) * k;
+            const ddx = tx2 - p.x, ddz = tz2 - p.z, dd = Math.hypot(ddx, ddz) || 1;
+            mv.x = ddx / dd; mv.z = ddz / dd; mv.s = 1.6 * p.speedMul;
+            if (dd < 0.9) { if (p.zs === 0) p.zs = 1; else { p.zb = undefined; pedPlace(p); } }
+            p.rdT = (p.rdT ?? 0) - dt;
+            if (p.rdT <= 0) { p.rdT = 0.2; p.rdHere = onAsphalt(p.x, p.z); p.rdDanger = carDanger(g, p); }
+            if (p.rdDanger) { if (p.rdHere) mv.s = Math.max(mv.s, 3.4); else if (p.zs === 1) mv.s = 0; }
+          } else if (p.state === 'walk') {
             p.rdT = (p.rdT ?? 0) - dt;
             if (p.rdT <= 0) {
               p.rdT = 0.2;
               p.rdHere = onAsphalt(p.x, p.z);
               p.rdAhead = onAsphalt(p.x + mv.x * 1.4, p.z + mv.z * 1.4);
               p.rdDanger = (p.rdHere || p.rdAhead) && carDanger(g, p);
+            }
+            if (p.rdAhead && !p.rdHere) {
+              const zb = nearestZebra(p.x, p.z, 30);
+              if (zb) {
+                const side = (p.x - zb.x) * zb.nx + (p.z - zb.z) * zb.nz;
+                p.zb = zb; p.zs = 0; p.zk = side >= 0 ? 1 : -1;
+              }
             }
             if (p.rdDanger) {
               if (p.rdHere) mv.s = Math.max(mv.s, 3.4);

@@ -69,6 +69,8 @@ export function liftAt(p: Profile, o: number) {
   return pts[pts.length - 1][1];
 }
 
+export interface Zebra { x: number; z: number; nx: number; nz: number; h: number }
+
 export interface SurfHit { y: number; o: number; s: number; edge: number; zone: number }
 
 export class RoadNet {
@@ -82,10 +84,31 @@ export class RoadNet {
   private ground: Float32Array | null = null;
   private flat: Float32Array | null = null;
   private cuts = new Float32Array(0);
+  private zebraList: Zebra[] | null = null;
   private gn = 0;
   readonly gres = 4;
   private map: MapData;
   constructor(map: MapData) { this.map = map; }
+
+  get zebras(): Zebra[] {
+    if (this.zebraList) return this.zebraList;
+    const out: Zebra[] = [];
+    for (const nd of this.nodes) {
+      if (nd.edges.length < 3) continue;
+      for (const ei of nd.edges) {
+        const e = this.edges[ei];
+        const u = e.a === nd.id ? 0 : e.xs.length - 1;
+        const v = e.a === nd.id ? Math.min(e.xs.length - 1, 2) : Math.max(0, e.xs.length - 3);
+        let dx = e.xs[v] - e.xs[u], dz = e.zs[v] - e.zs[u];
+        const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+        const hw = e.prof ? e.prof.hw : e.width / 2;
+        const c = hw + 1.0 + 1.3;
+        out.push({ x: nd.x + dx * c, z: nd.z + dz * c, nx: dz, nz: -dx, h: hw });
+      }
+    }
+    this.zebraList = out;
+    return out;
+  }
 
   private key(cx: number, cz: number) { return (cx + 1024) * 2048 + (cz + 1024); }
 
@@ -112,7 +135,30 @@ export class RoadNet {
       }
       let m = 0;
       for (const id of nd.edges) m = Math.max(m, this.edges[id].prof!.oc);
-      this.cuts[nd.id] = m + 0.6;
+      let cut = m + 0.6;
+      for (let ia = 0; ia < nd.edges.length; ia++) for (let ib = ia + 1; ib < nd.edges.length; ib++) {
+        const A = this.edges[nd.edges[ia]], B = this.edges[nd.edges[ib]];
+        const need = A.prof!.oc + B.prof!.oc - 0.3;
+        for (const [X, Y] of [[A, B], [B, A]] as [REdge, REdge][]) {
+          const fromA = X.a === nd.id, nx = X.xs.length, ny = Y.xs.length;
+          let clear = 0;
+          for (let k = 1; k < nx; k++) {
+            const i = fromA ? k : nx - 1 - k;
+            const sx = fromA ? X.cum![i] : X.cum![nx - 1] - X.cum![i];
+            if (sx > 75) break;
+            let md = 1e9;
+            for (let t = 0; t < ny; t++) {
+              const j = Y.a === nd.id ? t : ny - 1 - t;
+              const sy = Y.a === nd.id ? Y.cum![j] : Y.cum![ny - 1] - Y.cum![j];
+              if (sy > 70) break;
+              md = Math.min(md, Math.hypot(X.xs[i] - Y.xs[j], X.zs[i] - Y.zs[j]));
+            }
+            if (md < need) clear = sx;
+          }
+          if (clear > 0) cut = Math.max(cut, Math.min(A.prof!.hwy || B.prof!.hwy ? 70 : 30, clear + 1.2));
+        }
+      }
+      this.cuts[nd.id] = cut;
     }
     for (const e of this.edges) {
       const len = e.cum![e.cum!.length - 1];
@@ -276,7 +322,8 @@ export class RoadNet {
     for (let k = 0; k < nc; k++) {
       const e = this.edges[CE[k]];
       const len = e.cum![e.cum!.length - 1];
-      const top = CY[k] + (CS[k] < e.cutA! || CS[k] > len - e.cutB! ? LIFT.asphalt : liftAt(e.prof!, CO[k]));
+      const inCut = CS[k] < e.cutA! || CS[k] > len - e.cutB!;
+      const top = CY[k] + (inCut ? LIFT.asphalt : liftAt(e.prof!, CO[k]));
       if (top > bt) { bt = top; out.edge = CE[k]; out.o = CO[k]; out.s = CS[k]; out.y = top; }
     }
     const e = this.edges[out.edge];

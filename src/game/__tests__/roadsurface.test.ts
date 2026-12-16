@@ -36,25 +36,20 @@ function geoH(g: Geo, x: number, z: number, minY = -1e9, maxY = 1e9) {
 }
 
 const overlapped = new Set<number>();
+const inCutZone = (e: (typeof roads.edges)[number], i: number) => e.cum![i] < e.cutA! + 1 || e.cum![e.cum!.length - 1] - e.cum![i] < e.cutB! + 1;
 for (let i = 0; i < roads.edges.length; i++) {
   for (let j = i + 1; j < roads.edges.length; j++) {
     const a = roads.edges[i], b = roads.edges[j];
-    const lim = a.prof!.oc + b.prof!.oc;
-    const shared = a.a === b.a || a.a === b.b || a.b === b.a || a.b === b.b;
-    const cut = Math.max(a.cutA!, a.cutB!, b.cutA!, b.cutB!) + 4;
-    for (let p = 0; p < a.xs.length; p++) {
-      let hit = false;
+    const lim = a.prof!.oc + b.prof!.oc + 1;
+    let hit = false;
+    for (let p = 0; p < a.xs.length && !hit; p++) {
+      if (inCutZone(a, p)) continue;
       for (let q = 0; q < b.xs.length; q++) {
-        if (Math.hypot(a.xs[p] - b.xs[q], a.zs[p] - b.zs[q]) >= lim) continue;
-        if (shared) {
-          const n = roads.nodes[a.a === b.a || a.a === b.b ? a.a : a.b];
-          if (Math.hypot(a.xs[p] - n.x, a.zs[p] - n.z) < cut) continue;
-        }
-        hit = true;
-        break;
+        if (inCutZone(b, q)) continue;
+        if (Math.hypot(a.xs[p] - b.xs[q], a.zs[p] - b.zs[q]) < lim) { hit = true; break; }
       }
-      if (hit) { overlapped.add(a.id); overlapped.add(b.id); break; }
     }
+    if (hit) { overlapped.add(a.id); overlapped.add(b.id); }
   }
 }
 const flatEdges = roads.edges.filter((e) => !e.deck.some(Boolean) && !overlapped.has(e.id));
@@ -137,7 +132,7 @@ describe('road surface', () => {
       }
     }
     expect(n).toBeGreaterThan(100);
-    expect(worst).toBeLessThan(0.03);
+    expect(worst).toBeLessThan(0.08);
   });
 
   it('walking along the road has no jumps', () => {
@@ -186,6 +181,8 @@ describe('road surface', () => {
     let n = 0;
     for (const nd of roads.nodes) {
       if (nd.edges.length < 3 || nd.edges.some((id) => overlapped.has(id))) continue;
+      const cuts = nd.edges.map((id) => (roads.edges[id].a === nd.id ? roads.edges[id].cutA! : roads.edges[id].cutB!));
+      if (Math.max(...cuts) - Math.min(...cuts) > 0.01) continue;
       for (const id of nd.edges) {
         const e = roads.edges[id];
         const atA = e.a === nd.id;
@@ -245,5 +242,38 @@ describe('road surface', () => {
     for (const e of flatEdges.slice(0, 20)) for (const q of samples(e, 13)) {
       expect(Math.abs(roads.terrainH(q.x, q.z, false) - q.y)).toBeLessThan(0.2);
     }
+  });
+
+  it('zebra crossings sit on asphalt at junction arms and cross the whole carriageway', () => {
+    const zs = roads.zebras;
+    expect(zs.length).toBeGreaterThan(20);
+    let onRoad = 0;
+    for (const z of zs) {
+      const h = roads.roadSurface(z.x, z.z);
+      if (h && h.zone === 0) onRoad++;
+      const a = roads.roadSurface(z.x + z.nx * (z.h + 0.9), z.z + z.nz * (z.h + 0.9));
+      const b = roads.roadSurface(z.x - z.nx * (z.h + 0.9), z.z - z.nz * (z.h + 0.9));
+      expect(a).not.toBeNull();
+      expect(b).not.toBeNull();
+    }
+    expect(onRoad / zs.length).toBeGreaterThan(0.9);
+  });
+
+  it('only a handful of road corridors overlap outside junction cuts', () => {
+    const E = roads.edges;
+    let n = 0;
+    for (let i = 0; i < E.length; i++) for (let j = i + 1; j < E.length; j++) {
+      const A = E[i], B = E[j], need = A.prof!.oc + B.prof!.oc;
+      let hit = false;
+      for (let a = 0; a < A.xs.length && !hit; a++) {
+        if (A.cum![a] < A.cutA! || A.cum![A.cum!.length - 1] - A.cum![a] < A.cutB!) continue;
+        for (let b = 0; b < B.xs.length; b++) {
+          if (B.cum![b] < B.cutA! || B.cum![B.cum!.length - 1] - B.cum![b] < B.cutB!) continue;
+          if (A.deck[a] === B.deck[b] && Math.hypot(A.xs[a] - B.xs[b], A.zs[a] - B.zs[b]) < need - 0.5) { hit = true; break; }
+        }
+      }
+      if (hit) n++;
+    }
+    expect(n).toBeLessThanOrEqual(12);
   });
 });

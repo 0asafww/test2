@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { RoadNet } from './roadnet';
 import { signalPhase } from './roadnet';
 
-interface Head { node: number; group: number; x: number; y: number; z: number; yaw: number; phase: number }
+interface Head { dead?: boolean; node: number; group: number; x: number; y: number; z: number; yaw: number; phase: number }
 
 export class SignalSystem {
   private heads: Head[] = [];
@@ -69,6 +69,7 @@ export class SignalSystem {
     const ys = [5.45, 5.1, 4.75];
     for (let i = 0; i < this.heads.length; i++) {
       const h = this.heads[i];
+      if (h.dead) continue;
       const ph = signalPhase(this.net.signals.get(h.node)!, h.group, time);
       if (ph === h.phase) continue;
       h.phase = ph;
@@ -83,6 +84,23 @@ export class SignalSystem {
       }
       for (const l of this.lamps) l.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  breakNear(x: number, z: number, r: number): { x: number; y: number; z: number } | null {
+    let bi = -1, bd = r * r;
+    for (let i = 0; i < this.heads.length; i++) {
+      const h = this.heads[i];
+      if (h.dead) continue;
+      const d = (h.x - x) ** 2 + (h.z - z) ** 2;
+      if (d < bd) { bd = d; bi = i; }
+    }
+    if (bi < 0 || !this.poles) return null;
+    const h = this.heads[bi];
+    h.dead = true;
+    this.poles.setMatrixAt(bi, this.zero);
+    this.poles.instanceMatrix.needsUpdate = true;
+    for (const l of this.lamps) { l.setMatrixAt(bi, this.zero); l.instanceMatrix.needsUpdate = true; }
+    return { x: h.x, y: h.y, z: h.z };
   }
 
   dispose() {

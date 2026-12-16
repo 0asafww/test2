@@ -991,6 +991,8 @@ export class OpenWorld {
 
   updateSignals(dt: number, time: number) { this.sig.update(dt, time); }
 
+  breakSignalNear(x: number, z: number, r: number) { return this.sig.breakNear(x, z, r); }
+
   breakLampNear(x: number, z: number, r: number): { x: number; y: number; z: number } | null {
     const ci = Math.floor((x + HALF) / CH), cj = Math.floor((z + HALF) / CH);
     let best: { ch: Chunk; k: number } | null = null, bd = r * r;

@@ -379,14 +379,17 @@ export class World {
   /** Araç çarpması: yakındaki sağlam sokak lambasını/trafik ışığını devirir. */
   breakNear(x: number, z: number, r = 12, imp = 6): 'lamp' | 'signal' | null {
     if (imp < 5) return null;
-    const hit = this.open.breakLampNear(x, z, Math.min(r, 3.2));
+    const rr = Math.min(r, 3.2);
+    let kind: 'lamp' | 'signal' = 'lamp';
+    let hit = this.open.breakLampNear(x, z, rr);
+    if (!hit) { hit = this.open.breakSignalNear(x, z, rr); kind = 'signal'; }
     if (!hit) return null;
-    const g = this.takeDebris('lamp');
+    const g = this.takeDebris(kind);
     if (g) {
       g.position.set(hit.x, hit.y, hit.z);
       g.rotation.y = Math.random() * Math.PI * 2;
     }
-    return 'lamp';
+    return kind;
   }
 
   /** Havuzdan hazır devrik direk al; yenisi yoksa en eskiyi geri kullan. */
