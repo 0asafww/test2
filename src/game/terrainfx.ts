@@ -1,3 +1,4 @@
+import { FXU, INTERIOR_FRAG } from './shaderfx';
 import * as THREE from 'three';
 
 export function srgbToLinear(c: number) {
@@ -127,15 +128,17 @@ export function patchWall(mat: THREE.MeshStandardMaterial) {
   const noise = sharedNoise();
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNoise = { value: noise };
+    sh.uniforms.uFx = FXU.uFx;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WP_VERT);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nuniform sampler2D uNoise;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nuniform sampler2D uNoise;\nuniform float uFx;')
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + WALL)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + INTERIOR_FRAG)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * wRough, 0.04, 1.0);');
   };
-  mat.customProgramCacheKey = () => 'wallfx1';
+  mat.customProgramCacheKey = () => 'wallfx2';
 }
 
 export function patchTerrain(mat: THREE.MeshStandardMaterial, noise: THREE.Texture) {

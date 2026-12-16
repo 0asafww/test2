@@ -2,6 +2,7 @@
 // çalı, çiçek ve ot. Her chunk için TEK birleşik mesh üretilir (1 çizim çağrısı),
 // renkler vertex başına pişirilir → örnek (instance) rengi yok, soluk görünüm yok.
 import * as THREE from 'three';
+import { patchVeg } from './shaderfx';
 import { Surface } from './mapgen';
 
 type RGB = [number, number, number];
@@ -408,7 +409,7 @@ export function buildVegetation(ctx: VegCtx): VegResult {
 
 let sharedMat: THREE.MeshStandardMaterial | null = null;
 export function vegMaterial() {
-  if (!sharedMat) sharedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide });
+  if (!sharedMat) { sharedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02, side: THREE.DoubleSide }); patchVeg(sharedMat); }
   return sharedMat;
 }
 

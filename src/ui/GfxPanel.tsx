@@ -14,9 +14,9 @@ export function GfxPanel({ game, h }: { game: Game | null; h: HudState }) {
     <div className="space-y-2.5">
       <SectionTitle icon="frame">KALİTE ÖN AYARI</SectionTitle>
       <div className="flex flex-wrap gap-1.5">
-        {(['low', 'medium', 'high'] as const).map((p) => (
+        {(['lowest', 'low', 'medium', 'high'] as const).map((p) => (
           <Chip key={p} on={preset === p} onClick={() => game?.setPreset(p)}>
-            {p === 'low' ? 'Düşük' : p === 'medium' ? 'Orta' : 'Yüksek'}
+            {p === 'lowest' ? 'En düşük' : p === 'low' ? 'Düşük' : p === 'medium' ? 'Orta' : 'Yüksek'}
           </Chip>
         ))}
         {preset === 'custom' && <Chip on>Özel</Chip>}

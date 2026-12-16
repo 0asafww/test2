@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FXU } from './shaderfx';
 import { Colliders, clamp, WATER_Y } from './physics';
 import { softTexture } from './fx';
 import { WM, waterDistGrid } from './worldmap';
@@ -461,6 +462,9 @@ export class World {
     this.open.update(target.x, target.z, this.detailRadius);
     this.open.updateSignals(dt, this.signalT);
     this.waterMat.uniforms.uTime.value = time;
+    FXU.uFxT.value = time;
+    FXU.uFxSun.value.copy(this.sunDir);
+    FXU.uFxDay.value = 1 - this.waterMat.uniforms.uNight.value;
     this.focusX = target.x; this.focusZ = target.z;
     this.sun.target.position.copy(target);
     this.sun.position.copy(target).addScaledVector(this.sunTo, 220);

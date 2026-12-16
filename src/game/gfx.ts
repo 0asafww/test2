@@ -6,6 +6,7 @@ import { readSave } from './save';
 import { emitHud, OUTFITS } from './hudstate';
 import { SAVE_KEY, GFX_KEY } from './Game';
 import { TEX } from './glbmodels';
+import { FXU } from './shaderfx';
 
 import { GFX_PRESETS, GFX_VER, type Gfx } from './gfxpresets';
 export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
@@ -13,23 +14,23 @@ export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
 export function loadGfx(g: Game) {
   try {
     const raw = localStorage.getItem(GFX_KEY);
-    if (raw) { const s = JSON.parse(raw); if (s && s.preset) { delete s.auto; const base = s.preset in GFX_PRESETS ? GFX_PRESETS[s.preset as 'low' | 'medium' | 'high'] : GFX_PRESETS.high; g.gfx = { ...g.gfx, ...base, ...(s.gv === GFX_VER ? s : { preset: s.preset }), gv: GFX_VER }; if (!g.gfx.tex) g.gfx.tex = 512; } applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; }
+    if (raw) { const s = JSON.parse(raw); if (s && s.preset && s.gv === GFX_VER) { delete s.auto; g.gfx = { ...g.gfx, ...s }; applyGfx(g); g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length); return; } }
     g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length);
   } catch { /* */ }
   // ilk açılış: donanım tahmini
-  let preset: 'low' | 'medium' | 'high' = 'high';
+  let preset: 'lowest' | 'low' | 'medium' | 'high' = 'high';
   try {
     const nav = navigator as Navigator & { deviceMemory?: number };
     const mem = nav.deviceMemory ?? 8, cores = navigator.hardwareConcurrency || 4;
     const gl = g.renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
     const gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
     const weakGpu = /Intel|HD Graphics|UHD|Mali|Adreno|PowerVR|SwiftShader|llvmpipe|Basic Render/i.test(gpu);
-    if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu) || mem <= 4 || cores <= 2 || g.isTouch) preset = 'low';
-    else if (weakGpu || mem <= 8 || cores <= 4) preset = 'medium';
+    if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu) || mem <= 4 || cores <= 2 || g.isTouch) preset = 'lowest';
+    else if (weakGpu || mem <= 8 || cores <= 4) preset = 'low';
   } catch { /* */ }
   setPreset(g, preset);
 }
-export function setPreset(g: Game, p: 'low' | 'medium' | 'high') {
+export function setPreset(g: Game, p: 'lowest' | 'low' | 'medium' | 'high') {
   const pr = GFX_PRESETS[p];
   g.gfx = { ...g.gfx, ...pr, preset: p, gv: GFX_VER };
   applyGfx(g); saveGfx(g); emitHud(g, true);
@@ -41,7 +42,8 @@ export function setGfx(g: Game, part: Partial<Gfx>) {
 export function saveGfx(g: Game) { try { localStorage.setItem(GFX_KEY, JSON.stringify(g.gfx)); } catch { /* */ } }
 export function applyGfx(g: Game) {
   const gf = g.gfx, w = window.innerWidth, h = window.innerHeight;
-  g.fx.density = gf.preset === 'low' ? 0.45 : gf.preset === 'medium' ? 0.7 : 1;
+  g.fx.density = gf.preset === 'lowest' ? 0.45 : gf.preset === 'low' ? 0.7 : 1;
+  FXU.uFx.value = gf.fx;
   g.renderer.shadowMap.autoUpdate = false;
   g.renderer.shadowMap.needsUpdate = true;
   const pr = (g.isTouch ? 1 : Math.min(window.devicePixelRatio || 1, gf.dpr)) * gf.scale;
@@ -59,7 +61,7 @@ export function applyGfx(g: Game) {
   if (g.composerOk) for (const rt of [g.composer.renderTarget1, g.composer.renderTarget2]) if (rt.samples !== gf.msaa) { try { rt.samples = gf.msaa; rt.dispose(); } catch { g.composerOk = false; break; } }
   g.bloom.enabled = gf.bloom;
   g.smaa.enabled = gf.smaa;
-  g.grade.uniforms.lite.value = gf.preset === 'low' ? 1 : 0;
+  g.grade.uniforms.lite.value = gf.preset === 'lowest' ? 1 : 0;
   g.useComposer = true;
   const sun = g.world.sun;
   sun.castShadow = gf.shadows > 0;

@@ -181,7 +181,7 @@ export class Game {
     this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · ${fmtMoney(-40)}`, 'money');
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', gv: GFX_VER, scale: 1, shadows: 2, bloom: true, msaa: 0, smaa: true, dpr: 1.5, lights: 6, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1 };
+  gfx: Gfx = { preset: 'high', gv: GFX_VER, scale: 1, shadows: 2, bloom: true, msaa: 0, smaa: true, dpr: 1.5, lights: 6, dist: 1100, traffic: 28, fx: 2, peds: 42, tex: 512, detail: 520, trees: 1 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -1631,7 +1631,7 @@ export class Game {
 
   // ---------------------------------------------------------------- grafik ayarları
   private loadGfx() { gfxLoadGfx(this); }
-  setPreset(p: 'low' | 'medium' | 'high') { gfxSetPreset(this, p); }
+  setPreset(p: 'lowest' | 'low' | 'medium' | 'high') { gfxSetPreset(this, p); }
   setGfx(part: Partial<Gfx>) { gfxSetGfx(this, part); }
   private applyGfx() { gfxApplyGfx(this); }
   lastPr = -1; lastW = -1; lastH = -1;

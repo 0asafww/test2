@@ -45,12 +45,17 @@ describe('terrainfx', () => {
     expect(worst).toBeLessThan(60);
   });
 
-  it('presets keep post-processing cost ordered', () => {
-    const { low, medium, high } = GFX_PRESETS;
-    expect(low.smaa).toBe(false);
-    expect(medium.smaa && high.smaa).toBe(true);
+  it('presets keep cost ordered across the four tiers', () => {
+    const { lowest, low, medium, high } = GFX_PRESETS;
+    expect(lowest.smaa).toBe(false);
+    expect(low.smaa && medium.smaa && high.smaa).toBe(true);
+    expect(lowest.dpr).toBeLessThanOrEqual(low.dpr);
     expect(low.dpr).toBeLessThanOrEqual(medium.dpr);
     expect(medium.dpr).toBeLessThanOrEqual(high.dpr);
-    expect(low.scale).toBeGreaterThanOrEqual(0.75);
+    expect(lowest.scale).toBeGreaterThanOrEqual(0.75);
+    expect([lowest.fx, low.fx, medium.fx, high.fx]).toEqual([0, 0, 1, 2]);
+    expect(lowest.detail).toBeLessThan(low.detail);
+    expect(low.detail).toBeLessThan(medium.detail);
+    expect(medium.detail).toBeLessThan(high.detail);
   });
 });
