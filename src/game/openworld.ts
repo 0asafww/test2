@@ -739,7 +739,7 @@ export class OpenWorld {
       structs.push(cg.toNonIndexed());
       if (nd.edges.length < 3) continue;
       // Kavşağın her ağzında zebra: yol enine beyaz şeritler.
-      const zy = nd.y + 0.1;
+      const zy = nd.y + LIFT.asphalt + 0.03;
       for (const ei of nd.edges) {
         const e = roads.edges[ei];
         const u = e.a === nd.id ? 0 : e.xs.length - 1;
@@ -747,7 +747,7 @@ export class OpenWorld {
         let dx = e.xs[v] - e.xs[u], dz = e.zs[v] - e.zs[u];
         const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
         const nx = dz, nz = -dx;
-        const half = e.width / 2, len = 2.6, d0 = half + 1.0;
+        const half = e.prof ? e.prof.hw : e.width / 2, len = 2.6, d0 = half + 1.0;
         const ns = Math.max(3, Math.floor((half * 2) / 1.1));
         for (let s = 0; s < ns; s++) {
           const off = -half + (s + 0.5) * ((half * 2) / ns);

@@ -1,6 +1,7 @@
 import type { Game } from './Game';
 import type { Car, Ped } from './types';
 import { ROADS } from './roadgraph';
+import { WM } from './worldmap';
 import { clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
 import { rayCar } from './vehicles';
 import { setShadow } from './glbmodels';
@@ -20,6 +21,25 @@ function carBlocked(g: Game, ax: number, az: number, bx: number, bz: number, ski
     if (c === skip || c.type === 'boat') continue;
     if (Math.abs(c.x - (ax + bx) / 2) > len / 2 + 7 || Math.abs(c.z - (az + bz) / 2) > len / 2 + 7) continue;
     if (rayCar(c, ax, 1.3, az, ux, 0, uz) < len - 1) return true;
+  }
+  return false;
+}
+
+const surfHit = { y: 0, o: 0, s: 0, edge: 0, zone: 0 };
+function onAsphalt(x: number, z: number) {
+  const h = WM.roads.roadSurface(x, z, undefined, surfHit);
+  if (!h) return false;
+  const pr = WM.roads.edges[h.edge].prof;
+  return !!pr && h.o <= pr.hw - 0.1;
+}
+function carDanger(g: Game, p: Ped) {
+  for (const c of g.cars) {
+    if (c.driver === 'none' || c.type === 'boat' || c.dead) continue;
+    const sp = Math.hypot(c.vx, c.vz);
+    if (sp < 1.5) continue;
+    const dx = p.x - c.x, dz = p.z - c.z, dist = Math.hypot(dx, dz);
+    if (dist > 8 + sp * 2.2) continue;
+    if ((c.vx * dx + c.vz * dz) / (sp * (dist || 1)) > 0.55) return true;
   }
   return false;
 }
@@ -401,6 +421,19 @@ export function stepPed(g: Game, p: Ped, dt: number) {
           // bazı yayalar koşuya çıkar (hızlı yürüyüş), yağmurda herkes acele eder
           const jog = p.kind === 'civ' && p.state === 'walk' && p.speedMul > 1.17;
           mv.s = p.state === 'flee' ? 5.8 : jog ? 3.5 : 1.45 * (g.weather && g.weather.k > 0.5 ? 1.7 : 1) * p.speedMul;
+          if (p.state === 'walk') {
+            p.rdT = (p.rdT ?? 0) - dt;
+            if (p.rdT <= 0) {
+              p.rdT = 0.2;
+              p.rdHere = onAsphalt(p.x, p.z);
+              p.rdAhead = onAsphalt(p.x + mv.x * 1.4, p.z + mv.z * 1.4);
+              p.rdDanger = (p.rdHere || p.rdAhead) && carDanger(g, p);
+            }
+            if (p.rdDanger) {
+              if (p.rdHere) mv.s = Math.max(mv.s, 3.4);
+              else if (p.rdAhead) mv.s = 0;
+            }
+          }
           // yakın geçerken selamlaşma (seyrek, aynı kişi 3,5 sn arayla)
           if (p.kind === 'civ' && dp < 6.5 && p.barkT <= 0 && Math.random() < 0.005) bark(g, p, ['Selam!', 'İyi günler.', 'Merhaba.', 'Güzel gün, değil mi?'][Math.floor(Math.random() * 4)]);
         }
