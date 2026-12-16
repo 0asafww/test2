@@ -1,7 +1,8 @@
 // Harita: keşif sisi, tam harita, waypoint/GPS rotası ve minimap çizimi.
 // Game.ts'den çıkarıldı; Game metotları buradaki işlevlere ince sarmalayıcıyla devreder.
 import type { Game } from './Game';
-import { clamp, inBounds, VENUES, INT, CAFE } from './physics';
+import * as THREE from 'three';
+import { clamp, inBounds, groundHeight, VENUES, INT, CAFE } from './physics';
 import { WM, hubNameOf } from './worldmap';
 import { MAP_HALF, MAP_N, Surface, SEA_LEVEL } from './mapgen';
 import { RC, DECK } from './roadnet';
@@ -325,11 +326,18 @@ export function drawMinimap(gm: Game) {
 }
 // sahneye eklenen işaret ışınlarını güncelle (her kare)
 export function updateBeams(gm: Game) {
-  if (gm.waypoint) { gm.wpBeam.visible = true; gm.wpBeam.position.set(gm.waypoint[0], 45, gm.waypoint[1]); const w = 1 + Math.sin(gm.time * 3 + 1) * 0.08; gm.wpBeam.scale.set(w, 1, w); } else gm.wpBeam.visible = false;
+  // Işın yükseklikleri Game.ts'teki MARK_BEAM_H / WP_BEAM_H ile aynı: 18 m ve 26 m.
+  if (gm.waypoint) {
+    const [wx, wz] = gm.waypoint; gm.wpBeam.visible = true;
+    gm.wpBeam.position.set(wx, groundHeight(wx, wz) + 13, wz);
+    const w = 1 + Math.sin(gm.time * 3 + 1) * 0.07; gm.wpBeam.scale.set(w, 1, w);
+    const um = (gm.wpBeam.material as THREE.ShaderMaterial).uniforms; if (um?.uTime) um.uTime.value = gm.time;
+  } else gm.wpBeam.visible = false;
   gm.beams.forEach((b, i) => {
     const m = gm.markers[i];
-    if (!m) { b.visible = false; return; }
-    b.visible = true; b.position.set(m[0], 45, m[1]);
-    const s = 1 + Math.sin(gm.time * 3) * 0.08; b.scale.set(s, 1, s);
+    if (!m || Math.hypot(m[0] - gm.pl.x, m[1] - gm.pl.z) > 650) { b.visible = false; return; }
+    b.visible = true; b.position.set(m[0], groundHeight(m[0], m[1]) + 9, m[1]);
+    const s = 1 + Math.sin(gm.time * 3 + i) * 0.07; b.scale.set(s, 1, s);
+    const um = (b.material as THREE.ShaderMaterial).uniforms; if (um?.uTime) um.uTime.value = gm.time;
   });
 }

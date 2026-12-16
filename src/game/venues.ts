@@ -2,7 +2,8 @@
 import { WM } from './worldmap';
 import * as THREE from 'three';
 import type { Game } from './Game';
-import { VENUES, type VenueId } from './physics';
+import { VENUES, groundHeight, type VenueId } from './physics';
+import { buildCivicExterior, type CivicKind } from './architecture';
 import { ROOMS } from './venuedef';
 import { cloneProp, makeHumanQ } from './glbmodels';
 import type { HumanModel } from './models';
@@ -12,6 +13,7 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...rep); t.anisotropy = 4; return t;
 }
 const std = (color: number, rough = 0.7, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+const LOC = WM.locs;
 
 export class Venues {
   group = new THREE.Group();
@@ -23,7 +25,46 @@ export class Venues {
 
   constructor(private g: Game) {
     (Object.keys(VENUES) as VenueId[]).forEach((id) => this.build(id));
+    this.buildExteriors();
     g.scene.add(this.group);
+  }
+
+  /** Şehirdeki hizmet binalarının dış cephesi: polis, hastane, banka, dükkanlar.
+   *  Giriş halkasının hemen arkasında durur; içeri giriş kapıdaki halkadan olur. */
+  private buildExteriors() {
+    const specs: { kind: CivicKind; loc: keyof typeof LOC; title: string; w: number; d: number; floors: number; color: number }[] = [
+      { kind: 'police', loc: 'police', title: 'Neon Polis Merkezi', w: 19, d: 11, floors: 4, color: 0x2f6bbf },
+      { kind: 'hospital', loc: 'hospital', title: 'Neon Devlet Hastanesi', w: 23, d: 12, floors: 5, color: 0xd94a57 },
+      { kind: 'bank', loc: 'bank', title: 'Neon Bank', w: 18, d: 11, floors: 3, color: 0xb99a52 },
+      { kind: 'gun', loc: 'gunshop', title: 'Silah & Mühimmat', w: 14, d: 9, floors: 2, color: 0xb07a3a },
+      { kind: 'clothes', loc: 'clothes', title: 'Moda Butik', w: 15, d: 10, floors: 2, color: 0xa8557f },
+      { kind: 'club', loc: 'club', title: 'Neon Club', w: 18, d: 12, floors: 2, color: 0x7a3f8a },
+      { kind: 'garage', loc: 'garage', title: 'Neon Garaj', w: 18, d: 11, floors: 2, color: 0x7f8a94 },
+    ];
+    const mats = this.g.world.open.archMats;
+    for (const sp of specs) {
+      const pos = LOC[sp.loc] as [number, number];
+      if (!pos || typeof pos[0] !== 'number') continue;
+      const [sx, sz] = pos;
+      // Yoldan uzağa bakan yön: bina yolun karşı tarafına, halka önde kalacak şekilde kurulur.
+      let dx = 0, dz = -1;
+      const hit = WM.roads.nearest(sx, sz, 45);
+      if (hit) { const l = Math.hypot(sx - hit.x, sz - hit.z); if (l > 0.6) { dx = (sx - hit.x) / l; dz = (sz - hit.z) / l; } }
+      const cx = sx + dx * (sp.d / 2 + 5.4), cz = sz + dz * (sp.d / 2 + 5.4);
+      const y0 = groundHeight(cx, cz) - 0.35;
+      const ang = Math.atan2(-dx, -dz);
+      try {
+        const grp = buildCivicExterior({ kind: sp.kind, x: cx, z: cz, w: sp.w, d: sp.d, h: sp.floors * 3.4, ang, y0, title: sp.title, color: sp.color }, mats);
+        this.group.add(grp);
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const hx = Math.abs((sp.w / 2) * ca) + Math.abs((sp.d / 2) * sa);
+        const hz = Math.abs((sp.w / 2) * sa) + Math.abs((sp.d / 2) * ca);
+        this.g.col.addBox({
+          minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz, h: y0 + sp.floors * 3.4,
+          rotation: { x: cx, z: cz, c: ca, s: sa, w: sp.w / 2, d: sp.d / 2, base: y0 },
+        });
+      } catch { /* dış cephe hatası oyunu düşürmesin */ }
+    }
   }
   get inside() { return this.current !== null; }
   update(dt: number) {

@@ -136,6 +136,50 @@ function disposeTree(o: THREE.Object3D, geo = true) {
   });
 }
 
+// ---- Etkileşim halkası + işaret ışını: tek quad/tek silindir, shader animasyonu (ek çizim çağrısı yok).
+const SPOT_RING_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const MARK_BEAM_H = 18, WP_BEAM_H = 26;
+function spotRingMaterial(color: THREE.Color) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: color }, uTime: { value: 0 }, uPhase: { value: 0 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uTime, uPhase; varying vec2 vUv;
+      void main(){
+        vec2 p=(vUv-0.5)*2.0; float r=length(p); float a=atan(p.y,p.x);
+        float ang=a+uTime*0.55+uPhase;
+        // dönen kesikli dış halka
+        float dash=smoothstep(0.25,0.75,0.5+0.5*sin(ang*8.0));
+        float outer=smoothstep(0.86,0.90,r)*smoothstep(0.97,0.93,r);
+        float inner=smoothstep(0.68,0.72,r)*smoothstep(0.77,0.73,r);
+        // dışa doğru genişleyen nabız
+        float ph=fract(uTime*0.5+uPhase*0.37);
+        float pr=0.66+ph*0.30; float pulse=smoothstep(pr-0.035,pr,r)*smoothstep(pr+0.035,pr,r)*(1.0-ph);
+        float alpha=outer*(0.35+0.65*dash)*0.95 + inner*0.6 + pulse*0.55;
+        if(alpha<0.01) discard;
+        gl_FragColor=vec4(uColor*(1.0+alpha*0.7), alpha);
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+  });
+}
+function beamFxMaterial(hex: number) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(hex) } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; vec4 m=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*m; }`,
+    fragmentShader: `
+      uniform float uTime; uniform vec3 uColor; varying vec2 vUv;
+      void main(){
+        float ends=smoothstep(0.0,0.10,vUv.y)*(1.0-smoothstep(0.72,1.0,vUv.y));
+        float fade=1.0-0.55*vUv.y;
+        float flow=0.72+0.28*sin(vUv.y*26.0-uTime*4.0);
+        float a=ends*fade*flow*0.6;
+        if(a<0.005) discard;
+        gl_FragColor=vec4(uColor*(1.15+0.5*ends), a);
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+  });
+}
+
 export interface Dialog { active: boolean; lines: [string, string][]; i: number; t: number; blocking: boolean; focus?: () => [number, number]; blipT: number }
 
 export class Game {
@@ -462,14 +506,15 @@ export class Game {
     };
     this.hud = this.makeHud();
 
-    // görev işaretleri
-    const bg = new THREE.CylinderGeometry(1.1, 1.1, 90, 20, 1, true);
+    // görev işaretleri: kısa, yere oturan, yukarı doğru sönümlenen ışınlar
+    const bgMark = new THREE.CylinderGeometry(0.55, 0.85, MARK_BEAM_H, 12, 1, true);
+    const markMat = beamFxMaterial(0xffc040);
     for (let i = 0; i < 6; i++) {
-      const m = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.7, 0.2), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
-      m.visible = false; this.scene.add(m); this.beams.push(m);
+      const m = new THREE.Mesh(bgMark, markMat);
+      m.visible = false; m.frustumCulled = false; this.scene.add(m); this.beams.push(m);
     }
-    this.wpBeam = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.35, 0.3), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
-    this.wpBeam.visible = false; this.scene.add(this.wpBeam);
+    this.wpBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.95, WP_BEAM_H, 14, 1, true), beamFxMaterial(0xff4a40));
+    this.wpBeam.visible = false; this.wpBeam.frustumCulled = false; this.scene.add(this.wpBeam);
 
     // minimap harita
     this.mapCanvas = document.createElement('canvas');
@@ -885,14 +930,16 @@ export class Game {
     // Emlakçı: başlangıç evinin sokağında, kapı önünde duran danışman.
     this.spots.push({ id: 'realtor', x: LOC.safe[0] + 11, z: LOC.safe[1] + 4, r: 2.6, label: 'Neon Emlak · ev satın al', color: '#5ef2a5', icon: '⌂' });
     for (const sp of this.spots) {
-      const col = new THREE.Color(sp.color).multiplyScalar(2.2);
-      const g = new THREE.Group();
-      const ring = new THREE.Mesh(new THREE.RingGeometry(sp.r - 0.35, sp.r, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85, toneMapped: false, depthWrite: false, side: THREE.DoubleSide }));
-      ring.position.y = 0.35;
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(sp.r * 0.8, sp.r * 0.8, 14, 20, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
-      beam.position.y = 7;
-      if (['bowl', 'hoop', 'dart', 'exit'].includes(sp.id) || sp.id.includes('_')) beam.visible = false;
-      g.add(ring, beam); g.position.set(sp.x, 0.15, sp.z);
+      // İç mekân/etkinlik noktaları dışarıda halka çizmez; dünya noktaları tek shader'lı halkayla işaretlenir.
+      if (['bowl', 'hoop', 'dart', 'exit'].includes(sp.id) || sp.id.includes('_')) continue;
+      const col = new THREE.Color(sp.color).lerp(new THREE.Color(0xffffff), 0.25);
+      const mat = spotRingMaterial(col);
+      mat.uniforms.uPhase.value = (this.spotMeshes.length * 1.37) % 6.283;
+      const g = new THREE.Mesh(SPOT_RING_GEO, mat);
+      const R = sp.r * 0.86; // eski halkadan biraz daha küçük
+      g.scale.set(R * 2, 1, R * 2);
+      g.position.set(sp.x, groundHeight(sp.x, sp.z) + 0.06, sp.z);
+      g.renderOrder = 3;
       this.scene.add(g); this.spotMeshes.push(g);
     }
     for (let i = 0; i < Math.min(12, this.gfx.traffic); i++) this.spawnTraffic(90, 320);
@@ -1033,6 +1080,11 @@ export class Game {
     this.camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     this.updateLights(dt);
     this.updateBeams();
+    // Etkileşim halkaları: tek ortak zaman değeri (shader animasyonu, CPU'da ek iş yok).
+    for (const sm of this.spotMeshes) {
+      const m = (sm as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (m && m.uniforms?.uTime) m.uniforms.uTime.value = this.clockT;
+    }
     this.world.update(dt, this.clockT, this.camera, this.worldTarget.set(this.pl.x, 0, this.pl.z));
     if (this.csm) {
       this.csm.lightDirection.copy(this.world.sunDir).negate();
