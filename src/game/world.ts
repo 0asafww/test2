@@ -51,7 +51,7 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
 }
 const SKY_KEYS: { h: number; top: THREE.Color; mid: THREE.Color; bot: THREE.Color }[] = ([
   [0, 0x04061a, 0x0a1032, 0x151a45], [5, 0x0a1030, 0x2a2a6a, 0x7a4a7a], [6.2, 0x2a3a8a, 0xb06a9a, 0xffa060],
-  [8, 0x3a78d0, 0x7ab4ea, 0xd5e8f5], [12, 0x1c66cc, 0x5aa8ea, 0xbfe0f5], [16.5, 0x2a6ac4, 0x84b0e0, 0xffe0b0],
+  [8, 0x2f78e0, 0x6cb2f2, 0xcce6fa], [12, 0x1565d8, 0x48a2f2, 0xa6d8f8], [16.5, 0x2468d0, 0x78b0e8, 0xffe2b4],
   [18, 0x3a4aa0, 0xe0788a, 0xffa850], [19, 0x2a2468, 0xc04a7c, 0xff6a50], [20, 0x14123e, 0x5a2a74, 0xff5a70],
   [21, 0x080a28, 0x241a52, 0x6a2f6a], [22.5, 0x04061a, 0x0a1032, 0x151a45], [24, 0x04061a, 0x0a1032, 0x151a45],
 ] as [number, number, number, number][]).map(([h, a, b, c]) => ({ h, top: new THREE.Color(a), mid: new THREE.Color(b), bot: new THREE.Color(c) }));
@@ -186,7 +186,7 @@ export class World {
     this.waterMat = new THREE.ShaderMaterial({
       fog: false, transparent: true,
       uniforms: {
-        uTime: { value: 0 }, uDeep: { value: new THREE.Color(0x06324a) }, uShallow: { value: new THREE.Color(0x1aa8a8) },
+        uTime: { value: 0 }, uDeep: { value: new THREE.Color(0x0a4a78) }, uShallow: { value: new THREE.Color(0x2ec9be) },
         uSkyTop: { value: new THREE.Color() }, uSkyHor: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) },
         uSunCol: { value: new THREE.Color() }, uFog: { value: new THREE.Color() }, uNight: { value: 0 },
         uShore: { value: shoreTexture() },
@@ -216,12 +216,14 @@ export class World {
           vec3 col=mix(shallow,uDeep,smoothstep(10.0,120.0,dist));
           vec3 refl=mix(uSkyHor,uSkyTop,clamp(R.y,0.0,1.0));
           col=mix(col,refl,0.10+0.90*fres);
+          float sss=pow(max(dot(-V,uSunDir),0.0),3.0)*(0.5+0.5*g.x*8.0)*(1.0-uNight)*smoothstep(0.0,0.5,uSunDir.y);
+          col+=vec3(0.06,0.28,0.2)*sss*(1.0-fres);
           // Güneş: geniş parıltı + dar spesüler + su yüzeyi pırıltısı
           vec3 H=normalize(uSunDir+V);
           float ndh=max(dot(n,H),0.0);
           float wide=pow(ndh,40.0)*0.55;
           float tight=pow(ndh,600.0)*3.4;
-          float twinkle=pow(max(0.0,sin(p.x*7.0+p.y*5.0+uTime*2.3)+sin(p.x*13.0-p.y*11.0-uTime*1.7)),16.0)*0.05;
+          float twinkle=pow(max(0.0,0.5*(sin(p.x*7.0+p.y*5.0+uTime*2.3)+sin(p.x*13.0-p.y*11.0-uTime*1.7))),12.0)*0.35*(1.0-smoothstep(10.0,120.0,camd));
           col+=uSunCol*(wide+tight+twinkle*ndh)*step(0.0,uSunDir.y+0.05);
           // Kıyı köpüğü: iki hareketli bant + kum üzerindeki ince köpük
           float w1=0.5+0.5*sin(dist*1.1-uTime*1.5+sin(p.y*0.07)*3.0);
@@ -322,7 +324,7 @@ export class World {
     const A = SKY_KEYS[k], B = SKY_KEYS[k + 1], t = clamp((hh - A.h) / (B.h - A.h), 0, 1);
     const u = this.skyMat.uniforms;
     (u.top.value as THREE.Color).copy(A.top).lerp(B.top, t);
-    { const g = this.tmpA.copy(u.top.value as THREE.Color); const l = g.r * 0.3 + g.g * 0.59 + g.b * 0.11; (u.top.value as THREE.Color).lerp(g.setRGB(l, l, l * 1.05), 0.14); }
+    { const g = this.tmpA.copy(u.top.value as THREE.Color); const l = g.r * 0.3 + g.g * 0.59 + g.b * 0.11; (u.top.value as THREE.Color).lerp(g.setRGB(l, l, l * 1.05), 0.03); }
     (u.mid.value as THREE.Color).copy(A.mid).lerp(B.mid, t);
     (u.bot.value as THREE.Color).copy(A.bot).lerp(B.bot, t);
     const warm = clamp(y / 0.5, 0, 1);
@@ -346,7 +348,7 @@ export class World {
     else { this.sun.color.set(0x7f9cff); this.sun.intensity = moonI; this.sunTo = this.sunDir.clone().negate(); }
     this.hemi.color.copy(u.mid.value as THREE.Color).lerp(new THREE.Color(1, 1, 1), 0.3 * (1 - this.night));
     this.hemi.color.lerp(this.tmpA.setRGB(0.4, 0.5, 0.82), this.night * 0.75);
-    this.hemi.groundColor.copy(u.bot.value as THREE.Color).multiplyScalar(0.35).lerp(this.tmpA.setRGB(0.1, 0.12, 0.2), this.night * 0.6);
+    this.hemi.groundColor.copy(u.bot.value as THREE.Color).multiplyScalar(0.35).lerp(this.tmpA.setRGB(0.2, 0.27, 0.1), 0.5 * (1 - this.night)).lerp(this.tmpA.setRGB(0.1, 0.12, 0.2), this.night * 0.6);
     this.hemi.intensity = 0.98 + 0.34 * (1 - this.night);
     this.sunBase = this.sun.intensity; this.hemiBase = this.hemi.intensity;
     if (this.indoor) { this.sun.intensity = 0; this.hemi.intensity = 2.2; this.sunBase = 0; this.hemiBase = 2.2; }

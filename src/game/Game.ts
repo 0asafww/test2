@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { LightBudget } from './lightbudget';
-import { MAX_DPR, GFX_VER } from './gfxpresets';
+import { GFX_VER } from './gfxpresets';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { AudioEngine } from './audio';
@@ -42,27 +42,31 @@ import { DEFAULT_BINDS, setBind as inSetBind, resetBinds as inResetBinds, setOpt
 export { WEAPONS, GFX_PRESETS, type Gfx, type QualityPreset };
 
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, speed: { value: 0 }, hurt: { value: 0 }, dead: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, speed: { value: 0 }, hurt: { value: 0 }, dead: { value: 0 }, lite: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
   fragmentShader: `
-    varying vec2 vUv; uniform sampler2D tDiffuse; uniform float time,speed,hurt,dead;
+    varying vec2 vUv; uniform sampler2D tDiffuse; uniform float time,speed,hurt,dead,lite;
     float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
     void main(){
       vec2 uv=vUv; vec2 c=uv-0.5; float r2=dot(c,c);
       float ca=0.0012+speed*0.004*r2*4.0;
-      vec3 col; col.r=texture2D(tDiffuse,uv+c*ca).r; col.g=texture2D(tDiffuse,uv).g; col.b=texture2D(tDiffuse,uv-c*ca).b;
-      if(speed>0.05){ vec3 acc=col; for(int i=1;i<5;i++){ acc+=texture2D(tDiffuse,uv-c*float(i)*0.013*speed).rgb; } col=acc/5.0; }
+      vec3 col;
+      if(lite>0.5){ col=texture2D(tDiffuse,uv).rgb; }
+      else { col.r=texture2D(tDiffuse,uv+c*ca).r; col.g=texture2D(tDiffuse,uv).g; col.b=texture2D(tDiffuse,uv-c*ca).b; }
+      if(speed>0.05&&lite<0.5){ vec3 acc=col; for(int i=1;i<5;i++){ acc+=texture2D(tDiffuse,uv-c*float(i)*0.013*speed).rgb; } col=acc/5.0; }
       // keskinleştirme (CAS benzeri): komşu ortalamasından fark
       vec2 px=vec2(1.0)/vec2(textureSize(tDiffuse,0));
       vec3 nb=(texture2D(tDiffuse,uv+vec2(px.x,0.)).rgb+texture2D(tDiffuse,uv-vec2(px.x,0.)).rgb+texture2D(tDiffuse,uv+vec2(0.,px.y)).rgb+texture2D(tDiffuse,uv-vec2(0.,px.y)).rgb)*0.25;
       col+=clamp(col-nb,-0.12,0.12)*0.55;
       float l=dot(col,vec3(0.299,0.587,0.114));
-      col=mix(vec3(l),col,0.93);
+      float mxc=max(col.r,max(col.g,col.b)), mnc=min(col.r,min(col.g,col.b));
+      col=mix(vec3(l),col,1.1+0.28*(1.0-(mxc-mnc)));
+      col=clamp(col,0.0,1.0);
       col=col/(1.0+max(col-0.85,0.0)*0.25);
-      col=(col-0.5)*1.14+0.5;
+      col=(col-0.5)*1.08+0.5;
       col=mix(col,col*col*(3.0-2.0*col),0.3);
       col*=mix(vec3(0.99,0.97,1.05),vec3(1.05,1.0,0.94),smoothstep(0.2,0.8,l));
-      col*=1.0-smoothstep(0.08,0.62,r2)*0.58;
+      col*=1.0-smoothstep(0.1,0.7,r2)*0.3;
       col+=(h(uv*vec2(1000.0,700.0)+time)-0.5)*0.03;
       col=mix(col,col*vec3(1.25,0.55,0.55),hurt*0.55);
       col=mix(col,vec3(l)*vec3(1.0,0.82,0.8),dead*0.92);
@@ -119,7 +123,7 @@ export class Game {
   private lastErrHud = 0;
   bloom: UnrealBloomPass;
   grade: ShaderPass;
-  fxaa: FXAAPass;
+  smaa: SMAAPass;
   useComposer = true;
   lightBudget!: LightBudget;
   col = new Colliders();
@@ -177,7 +181,7 @@ export class Game {
     this.toast(`Berber Salih: yeni tarz — ${HAIRN[this.hairIdx]} · ${fmtMoney(-40)}`, 'money');
   }
   ms = { lale: null as Ped | null, car: null as Car | null, gang: [] as Ped[], caseGot: false, timer: -1, elapsed: 0, bags: 0, bagMoney: 0, boss: null as Ped | null, target: null as Car | null, boat: null as Car | null, hostage: null as Ped | null, wave: 0, flag: 0, cp: 0, extra: [] as Ped[] };
-  gfx: Gfx = { preset: 'high', gv: GFX_VER, scale: 1, shadows: 2, bloom: true, msaa: 2, fxaa: false, lights: 6, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1 };
+  gfx: Gfx = { preset: 'high', gv: GFX_VER, scale: 1, shadows: 2, bloom: true, msaa: 0, smaa: true, dpr: 1.5, lights: 6, dist: 1100, traffic: 28, peds: 42, tex: 512, detail: 520, trees: 1 };
   spots: Spot[] = [];
   private spotMeshes: THREE.Object3D[] = [];
   shop: { kind: string; state: ShopState } | null = null;
@@ -321,7 +325,7 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement, getMini: () => HTMLCanvasElement | null, onHud: (h: HudState) => void) {
     this.canvas = canvas; this.getMini = getMini; this.onHud = onHud;
-    const pr = isTouchDevice() ? 1 : Math.min(window.devicePixelRatio || 1, MAX_DPR);
+    const pr = isTouchDevice() ? 1 : Math.min(window.devicePixelRatio || 1, GFX_PRESETS.medium.dpr);
     const w = window.innerWidth, h = window.innerHeight;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(pr);
@@ -336,7 +340,7 @@ export class Game {
     this.scene.add(this.camera);
 
     // Telefonda MSAA'lı HalfFloat hedefi iOS'ta eksik framebuffer → siyah ekran olabiliyor; dokunmatikte MSAA yok.
-    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: this.isTouch ? 0 : 2 });
+    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: 0 });
     this.composer = new EffectComposer(this.renderer, rt);
     this.composer.setPixelRatio(pr);
     this.composer.setSize(w, h);
@@ -345,10 +349,10 @@ export class Game {
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.grade = new ShaderPass(GradeShader);
+    this.smaa = new SMAAPass();
+    this.smaa.enabled = false;
+    this.composer.addPass(this.smaa);
     this.composer.addPass(this.grade);
-    this.fxaa = new FXAAPass();
-    this.fxaa.enabled = false;
-    this.composer.addPass(this.fxaa);
     // Post-process yalnız masaüstünde ve HalfFloat render hedefi destekleniyorsa açık.
     // Telefonda (iOS/touch) doğrudan çizim: hem siyah ekran riski yok hem kare daha ucuz.
     { const gl = this.renderer.getContext(); const halfFloat = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'); this.composerOk = !this.isTouch && !!halfFloat; }
