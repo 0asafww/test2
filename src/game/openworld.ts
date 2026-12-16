@@ -368,12 +368,12 @@ export class OpenWorld {
     this.wallMat = new THREE.MeshStandardMaterial({ map: facade, vertexColors: true, roughness: 0.82, metalness: 0, emissive: 0xffffff, emissiveMap: lit, emissiveIntensity: 0 });
     this.windowMat = this.wallMat;
     this.roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
-    this.archMats = createArchMaterials();
+    this.buildings = buildingsList();
+    this.archMats = createArchMaterials(this.buildings);
     const pole = new THREE.BoxGeometry(0.22, 6.6, 0.22).translate(0, 3.3, 0);
     const arm = new THREE.BoxGeometry(1.7, 0.18, 0.22).translate(0.85, 6.5, 0);
     const head = new THREE.BoxGeometry(0.9, 0.22, 0.45).translate(1.55, 6.42, 0);
     this.lampGeo = mergeGeometries([pole, arm, head])!;
-    this.buildings = buildingsList();
     for (const b of this.buildings) {
       // Bina çarpışması görsel gövdeyle aynı döndürülmüş dikdörtgen: köşeden
       // ve cepheden içeri girilmez (eskiden daireler köşeleri boşta bırakıyordu).

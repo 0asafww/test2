@@ -10,6 +10,7 @@
 //    maliyeti getirir, çeşitlilik sabitlenir.
 //  - Bu motor aynı kaliteyi 0 ek varlıkla, mobilde LOD ile üretir.
 import * as THREE from 'three';
+import { drawUniqueFacadeCell } from './facadeart';
 
 export type ArchKind =
   | 'house' | 'duplex' | 'villa' | 'apartment' | 'tower'
@@ -20,6 +21,8 @@ export type RoofKind = 'flat' | 'gable' | 'hip' | 'saw' | 'terrace';
 export interface ArchBuilding {
   x: number; z: number; w: number; d: number; h: number; ang: number; y0: number; seed: number;
   kind?: ArchKind; floors?: number; face?: number; district?: string;
+  /** Bu binaya özel cephe atlası hücresi (yoksa tipin paylaşılan varyantı kullanılır). */
+  facadeCell?: number;
 }
 
 type V3 = [number, number, number];
@@ -280,11 +283,14 @@ function towerFacadeTex(): [THREE.CanvasTexture, THREE.CanvasTexture] {
 }
 
 // ---------------------------------------------------------------- cephe atlası
-// Her bina tipi için 12 ayrı cephe modülü (10 tip × 12 = 120 görsel). Tek atlas
-// dokusu + tek materyal: chunk başına tek ek çizim çağrısı, düşük bellek.
+// Paylaşılan tip hücreleri (10 tip × 12 = 120) + şehirdeki her bina için ayrı
+// bir özel hücre. Tek atlas dokusu + tek materyal: chunk başına tek ek çizim
+// çağrısı. Her gökdelen ve ev kendi rengi, düzeni ve pencereleriyle gelir.
 const ARCH_KINDS: ArchKind[] = ['house', 'duplex', 'villa', 'apartment', 'tower', 'shop', 'office', 'hotel', 'factory', 'warehouse'];
 const FACADE_VARIANTS = 12;
-const ATLAS_COLS = FACADE_VARIANTS, ATLAS_ROWS = ARCH_KINDS.length, CELL = 128;
+const BASE_FACADE_CELLS = ARCH_KINDS.length * FACADE_VARIANTS;
+const ATLAS_COLS = 16, CELL = 96;
+let atlasRows = 10;
 const FACADE_BAY: Record<ArchKind, number> = { house: 3.0, duplex: 3.2, villa: 3.8, apartment: 3.4, tower: 3.0, shop: 4.2, office: 3.6, hotel: 3.3, factory: 5.0, warehouse: 5.4 };
 
 interface FacadePal { h: number; s: number; l: number; glass: number; lit: number; trim: string }
@@ -303,7 +309,7 @@ const FACADE_PAL: Record<ArchKind, FacadePal> = {
 const FACADE_ACCENTS = ['#9a4f36', '#2f6f8a', '#c79a3a', '#3f7a55', '#7a3f8a', '#2c3e50'];
 
 function drawFacadeCell(g: CanvasRenderingContext2D, e: CanvasRenderingContext2D, kind: ArchKind, v: number, rnd: () => number) {
-  const R = CELL;
+  const R = 128;
   const pal = FACADE_PAL[kind];
   const hue = (pal.h + (v - 5.5) * (kind === 'tower' || kind === 'office' ? 4 : 3.2) + 360) % 360;
   const sat = clamp(pal.s + (v % 3 - 1) * 5, 4, 60);
@@ -493,16 +499,39 @@ function drawFacadeCell(g: CanvasRenderingContext2D, e: CanvasRenderingContext2D
   g.strokeStyle = 'rgba(0,0,0,0.28)'; g.lineWidth = 2; g.strokeRect(0, 0, R, R);
 }
 
-function facadeAtlasTex(): [THREE.CanvasTexture, THREE.CanvasTexture] {
-  const c = document.createElement('canvas'); c.width = ATLAS_COLS * CELL; c.height = ATLAS_ROWS * CELL;
+function facadeAtlasTex(blds: ArchBuilding[]): [THREE.CanvasTexture, THREE.CanvasTexture] {
+  // Her binaya özel hücre: facadeCell verilmemişse sırayla ata.
+  const uniq = new Map<number, ArchBuilding>();
+  let maxCell = BASE_FACADE_CELLS - 1;
+  let next = BASE_FACADE_CELLS;
+  for (const b of blds) {
+    if (b.facadeCell == null) b.facadeCell = next++;
+    else next = Math.max(next, b.facadeCell + 1);
+    uniq.set(b.facadeCell, b);
+    maxCell = Math.max(maxCell, b.facadeCell);
+  }
+  const total = Math.max(BASE_FACADE_CELLS, maxCell + 1);
+  atlasRows = Math.ceil(total / ATLAS_COLS);
+  const c = document.createElement('canvas'); c.width = ATLAS_COLS * CELL; c.height = atlasRows * CELL;
   const ce = document.createElement('canvas'); ce.width = c.width; ce.height = c.height;
   const g = c.getContext('2d')!, e = ce.getContext('2d')!;
   e.fillStyle = '#000'; e.fillRect(0, 0, ce.width, ce.height);
-  for (let row = 0; row < ATLAS_ROWS; row++) for (let col = 0; col < ATLAS_COLS; col++) {
+  const k = CELL / 128;
+  for (let row = 0; row < atlasRows; row++) for (let col = 0; col < ATLAS_COLS; col++) {
+    const idx = row * ATLAS_COLS + col;
     const ox = col * CELL, oy = row * CELL;
-    g.save(); g.translate(ox, oy); g.beginPath(); g.rect(0, 0, CELL, CELL); g.clip();
-    e.save(); e.translate(ox, oy); e.beginPath(); e.rect(0, 0, CELL, CELL); e.clip();
-    drawFacadeCell(g, e, ARCH_KINDS[row], col, rngOf(90210 + row * 131 + col * 977));
+    g.save(); e.save();
+    g.beginPath(); g.rect(ox, oy, CELL, CELL); g.clip();
+    e.beginPath(); e.rect(ox, oy, CELL, CELL); e.clip();
+    g.translate(ox, oy); g.scale(k, k); e.translate(ox, oy); e.scale(k, k);
+    if (idx < BASE_FACADE_CELLS) {
+      const kr = Math.floor(idx / FACADE_VARIANTS), kv = idx % FACADE_VARIANTS;
+      drawFacadeCell(g, e, ARCH_KINDS[kr], kv, rngOf(90210 + kr * 131 + kv * 977));
+    } else {
+      const b = uniq.get(idx);
+      if (b) drawUniqueFacadeCell(g, e, b.kind ?? 'house', rngOf(((b.seed ^ 0x9e3779b1) + idx * 7919) | 0));
+      else drawFacadeCell(g, e, 'house', idx % FACADE_VARIANTS, rngOf(7000 + idx * 31));
+    }
     g.restore(); e.restore();
   }
   const mk = (cv: HTMLCanvasElement) => {
@@ -518,9 +547,12 @@ function facadeAtlasTex(): [THREE.CanvasTexture, THREE.CanvasTexture] {
 function atlasUV(row: number, col: number, lu: number, lv: number): [number, number] {
   const eps = 0.35 / CELL;
   const u = (col + clamp(lu, eps, 1 - eps)) / ATLAS_COLS;
-  const v = (ATLAS_ROWS - 1 - row + clamp(lv, eps, 1 - eps)) / ATLAS_ROWS;
+  const v = (atlasRows - 1 - row + clamp(lv, eps, 1 - eps)) / atlasRows;
   return [u, v];
 }
+
+/** Hücre numarasını atlas ızgarasındaki (satır, sütun) çiftine çevirir. */
+function cellAt(cell: number): [number, number] { return [Math.floor(cell / ATLAS_COLS), cell % ATLAS_COLS]; }
 
 interface SkinAcc { p: number[]; n: number[]; uv: number[]; i: number[] }
 
@@ -532,8 +564,11 @@ function addFacadeSkin(b: ArchBuilding, acc: SkinAcc, rowOverride?: number, colO
   const rnd = rngOf(b.seed);
   paletteFor(b, rnd);
   const wings = planWings(b, kind, floors, floorH, rnd);
-  const row = rowOverride ?? Math.max(0, ARCH_KINDS.indexOf(kind));
-  const col = colOverride ?? Math.floor(rngOf((b.seed ^ 0x51ed) + 17)() * FACADE_VARIANTS) % FACADE_VARIANTS;
+  let cell: number;
+  if (rowOverride != null) cell = rowOverride * FACADE_VARIANTS + (colOverride ?? 0);
+  else if (b.facadeCell != null) cell = b.facadeCell;
+  else cell = Math.max(0, ARCH_KINDS.indexOf(kind)) * FACADE_VARIANTS + Math.floor(rngOf((b.seed ^ 0x51ed) + 17)() * FACADE_VARIANTS) % FACADE_VARIANTS;
+  const [row, col] = cellAt(cell);
   const F = new Frame(b);
   const off = 0.07;
   for (const wg of wings) {
@@ -578,7 +613,7 @@ export interface ArchMaterials {
   facadeAtlas: THREE.MeshStandardMaterial;
 }
 
-export function createArchMaterials(): ArchMaterials {
+export function createArchMaterials(blds: ArchBuilding[] = []): ArchMaterials {
   const mk = (map: THREE.Texture, rough: number, metal = 0) =>
     new THREE.MeshStandardMaterial({ map, vertexColors: true, roughness: rough, metalness: metal });
   const plaster = mk(plasterTex(), 0.86);
@@ -591,7 +626,7 @@ export function createArchMaterials(): ArchMaterials {
   const [towerMap, towerEm] = towerFacadeTex();
   const towerFacade = new THREE.MeshStandardMaterial({ map: towerMap, emissiveMap: towerEm, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.52, metalness: 0.16, envMapIntensity: 0.9 });
   const towerRoof = new THREE.MeshStandardMaterial({ color: 0x565b62, roughness: 0.9, metalness: 0.08, side: THREE.DoubleSide });
-  const [atlasMap, atlasEm] = facadeAtlasTex();
+  const [atlasMap, atlasEm] = facadeAtlasTex(blds);
   const facadeAtlas = new THREE.MeshStandardMaterial({ map: atlasMap, emissiveMap: atlasEm, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.64, metalness: 0.1, envMapIntensity: 0.75 });
   return { plaster, brick, stone, trim, glass, lit, shop, towerFacade, towerRoof, facadeAtlas };
 }
@@ -728,8 +763,8 @@ export function buildBuildingsGeometry(blds: ArchBuilding[], lod: number, mats: 
     try {
       if (b.kind === 'tower' && b.seed === FEATURE_TOWER_SEED) { special.push(b); continue; }
       emitBuilding(b, lod, put);
-      // Yakın LOD: cephe atlasından tipe özel doku kaplaması (pencere, balkon, kepenk, tenteyi de çizer).
-      if (lod === 0) addFacadeSkin(b, skin);
+      // Yakın ve orta LOD: her binanın kendi özel cephe dokusu (pencere, balkon, kepenk, tenteyi de çizer).
+      if (lod <= 1) addFacadeSkin(b, skin);
     } catch { /* tek bina hatası şehri düşürmesin */ }
   }
   const out: THREE.Mesh[] = [];
