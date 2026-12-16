@@ -446,6 +446,15 @@ export function stepPed(g: Game, p: Ped, dt: number) {
               p.rdHere = onAsphalt(p.x, p.z);
               p.rdAhead = onAsphalt(p.x + mv.x * 1.4, p.z + mv.z * 1.4);
               p.rdDanger = (p.rdHere || p.rdAhead) && carDanger(g, p);
+              p.roadT = p.rdHere ? (p.roadT ?? 0) + 0.2 : 0;
+              if (p.roadT > 10) {
+                p.roadT = 0;
+                const zb = nearestZebra(p.x, p.z, 45);
+                if (zb) {
+                  const side = (p.x - zb.x) * zb.nx + (p.z - zb.z) * zb.nz;
+                  p.zb = zb; p.zs = 0; p.zk = side >= 0 ? 1 : -1;
+                } else { pedPlace(p); pickPedNext(p); }
+              }
             }
             if (p.rdAhead && !p.rdHere) {
               const zb = nearestZebra(p.x, p.z, 30);
