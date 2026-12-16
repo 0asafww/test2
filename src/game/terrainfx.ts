@@ -78,19 +78,36 @@ const DETAIL = `
 {
   vec2 q = vWP.xz;
   float dv = length(vViewPosition);
-  vec4 na = texture2D(uNoise, q * 0.0105);
-  vec4 nb = texture2D(uNoise, q * 0.071 + 0.37);
-  vec4 nc = texture2D(uNoise, q * 0.43 + 0.71);
-  vec4 nd = texture2D(uNoise, q * 2.3 + 0.13);
-  float nearK = 1.0 - smoothstep(14.0, 85.0, dv);
-  float midK = 1.0 - smoothstep(60.0, 260.0, dv);
-  float lum = 1.0 + (na.r - 0.5) * 0.30 + (nb.g - 0.5) * 0.30 * midK + ((nc.b - 0.5) * 0.34 + (nd.a - 0.5) * 0.30) * nearK;
-  float green = smoothstep(0.0, 0.06, diffuseColor.g - diffuseColor.r);
-  float dry = smoothstep(0.58, 0.82, na.g) * green;
+  vec4 na = texture2D(uNoise, q * 0.0095);
+  vec4 nb = texture2D(uNoise, q * 0.061 + 0.37);
+  vec4 nc = texture2D(uNoise, q * 0.37 + 0.71);
+  vec4 nd = texture2D(uNoise, q * 1.9 + 0.13);
+  vec4 ne = texture2D(uNoise, q * 5.6 + 0.43);
+  float nearK = 1.0 - smoothstep(18.0, 100.0, dv);
+  float midK = 1.0 - smoothstep(70.0, 300.0, dv);
+  float green = smoothstep(0.0, 0.08, diffuseColor.g - diffuseColor.r);
+  // Gerçek çimen: geniş renk yamaları (toprak/çim geçişi) + orta ölçekli çayır damarı.
+  float lum = 1.0 + (na.r - 0.5) * 0.20 + (nb.g - 0.5) * 0.30 * midK
+    + ((nc.b - 0.5) * 0.30 + (nd.a - 0.5) * 0.24) * nearK
+    + (ne.g - 0.5) * 0.30 * nearK * green;
   diffuseColor.rgb *= lum;
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.05, 0.55), dry * 0.5 * midK);
-  float clover = smoothstep(0.72, 0.9, nb.r) * green * nearK;
-  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 1.12, 0.7), clover * 0.5);
+  // Çim yaprağı damarları: ince, uzun, rüzgâr yönünde hafif çizgiler.
+  float blade = smoothstep(0.58, 0.86, ne.b) * green * nearK;
+  diffuseColor.rgb *= 1.0 + (blade - 0.3) * 0.32;
+  // Koyu kök gölgeleri: çim dibinde hafif koyulaşma (ambient occlusion hissi).
+  float root = smoothstep(0.55, 0.82, nd.r) * green * nearK;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.88, 0.74), root * 0.32);
+  // Taze çim adacıkları (yonca): doygun yeşil parlamalar.
+  float clover = smoothstep(0.68, 0.90, nb.r) * green * nearK;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 1.18, 0.68), clover * 0.60);
+  // Kurak/sarı alanlar: yumuşak, doğal geçiş (aşırı sarı değil, hafif altın).
+  float dry = smoothstep(0.60, 0.84, na.g) * green;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.06, 0.70), dry * 0.38 * midK);
+  // Uzakta çim soluk ve hafif kahverengiye kayar (atmosferik perspektif).
+  float farFade = smoothstep(60.0, 320.0, dv);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.85, 0.88, 0.78), farFade * 0.45);
+  // Hafif nem/ıslaklık: yakın planda çim parlaklığı.
+  diffuseColor.rgb *= 1.0 + (1.0 - farFade) * 0.05;
 }
 `;
 
@@ -151,5 +168,5 @@ export function patchTerrain(mat: THREE.MeshStandardMaterial, noise: THREE.Textu
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nuniform sampler2D uNoise;')
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DETAIL);
   };
-  mat.customProgramCacheKey = () => 'terrainfx1';
+  mat.customProgramCacheKey = () => 'terrainfx2';
 }

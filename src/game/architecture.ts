@@ -810,7 +810,9 @@ export function buildBuildingsGeometry(blds: ArchBuilding[], lod: number, mats: 
 }
 
 // ---------------------------------------------------------------- hizmet binaları
-export type CivicKind = 'police' | 'hospital' | 'bank' | 'gun' | 'clothes' | 'garage' | 'club';
+export type CivicKind = 'police' | 'hospital' | 'bank' | 'gun' | 'clothes' | 'garage' | 'club'
+  | 'firestation' | 'restaurant' | 'market' | 'barber' | 'gym' | 'pizzeria'
+  | 'cityhall' | 'school' | 'mall' | 'busstation' | 'tow';
 export interface CivicExteriorSpec {
   kind: CivicKind; x: number; z: number; w: number; d: number; h: number; ang: number; y0: number;
   title: string; sub?: string; color: number;
@@ -823,6 +825,17 @@ const CIVIC_STYLE: Record<CivicKind, { row: number; col: number; sign: string; a
   clothes: { row: 5, col: 7, sign: 'MODA BUTİK', accent: '#ff5fa8', glow: 0xff5fa8 },
   garage: { row: 9, col: 5, sign: 'NEON GARAJ', accent: '#ffd23f', glow: 0xffd040 },
   club: { row: 5, col: 6, sign: 'NEON CLUB', accent: '#ff3fa4', glow: 0xff3fa4 },
+  firestation: { row: 6, col: 8, sign: 'NEON İTFAİYE', accent: '#ff5a3a', glow: 0xff5a30 },
+  restaurant: { row: 5, col: 5, sign: 'RISTORANTE COSTA', accent: '#ffb070', glow: 0xffa050 },
+  market: { row: 5, col: 4, sign: 'NEON MARKET', accent: '#5ef2a5', glow: 0x50ffb0 },
+  barber: { row: 5, col: 3, sign: 'BERBER SALİH', accent: '#9ec7ff', glow: 0x8ec0ff },
+  gym: { row: 5, col: 2, sign: 'IRON COAST GYM', accent: '#ffcf6a', glow: 0xffc050 },
+  pizzeria: { row: 5, col: 1, sign: 'PIZZA NAPOLI', accent: '#ffb347', glow: 0xffa030 },
+  cityhall: { row: 6, col: 7, sign: 'NEON BELEDİYESİ', accent: '#ffd88a', glow: 0xffd070 },
+  school: { row: 6, col: 6, sign: 'NEON İLKÖĞRETİM OKULU', accent: '#ffd23f', glow: 0xffc840 },
+  mall: { row: 6, col: 5, sign: 'COAST PLAZA', accent: '#7dd3fc', glow: 0x70c8ff },
+  busstation: { row: 6, col: 4, sign: 'NEON OTOGAR', accent: '#38e8ff', glow: 0x30d8ff },
+  tow: { row: 9, col: 4, sign: 'KIYI ÇEKİCİ', accent: '#ffd23f', glow: 0xffc030 },
 };
 
 /** Hizmet binası dış cephesi: cephe atlası + tabela + giriş sundurması + çatı.
@@ -896,6 +909,102 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
   }
   // çatı kliması / su deposu
   const box2 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.3, 2.0), mats.towerRoof.clone()); box2.position.set(w * 0.24, top + 0.95, -d * 0.16); G.add(box2);
+
+  // ---- yapı tipine özgü mimari: her bina aynı kutunun farklı adı değil.
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, ry = 0) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; G.add(m); return m;
+  };
+  const paint = (c: number, rough = 0.65, metal = 0.15) => new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal });
+  const glassM = new THREE.MeshStandardMaterial({ color: 0x8fc4e8, roughness: 0.12, metalness: 0.55, emissive: 0x1a3048, emissiveIntensity: 0.35 });
+  const white = paint(0xe8ecef, 0.7, 0.05), steel = paint(0x9aa3ac, 0.4, 0.6), darkM = paint(0x1c232c, 0.5, 0.3);
+  const frontZ = d / 2;
+  if (spec.kind === 'firestation') {
+    // Üç büyük kepenkli araç çıkışı, hortum kulesi ve kırmızı şerit.
+    const red = paint(0xb3261e, 0.55, 0.2);
+    for (let i = -1; i <= 1; i++) {
+      const bx = i * (w * 0.27);
+      add(new THREE.BoxGeometry(w * 0.22, floorH * 0.82, 0.18), paint(0xd8dde2, 0.5, 0.35), bx, y0 + floorH * 0.42, frontZ + 0.16);
+      for (let k = 0; k < 5; k++) add(new THREE.BoxGeometry(w * 0.22, 0.05, 0.2), paint(0x9aa3ac, 0.5, 0.4), bx, y0 + 0.5 + k * 0.55, frontZ + 0.2);
+      add(new THREE.BoxGeometry(w * 0.24, 0.22, 0.3), red, bx, y0 + floorH * 0.86, frontZ + 0.2);
+    }
+    add(new THREE.BoxGeometry(3.2, floorH * 1.9, 3.2), paint(0xc9c2b6, 0.8, 0.05), w * 0.36, y0 + floorH * 0.95, -d * 0.18);
+    add(new THREE.BoxGeometry(3.6, 0.3, 3.6), red, w * 0.36, y0 + floorH * 1.92, -d * 0.18);
+    add(new THREE.BoxGeometry(w + 0.3, 0.35, 0.3), red, 0, y0 + floorH * 2 + 0.1, frontZ + 0.12);
+  } else if (spec.kind === 'hospital') {
+    // Acil servis sundurması, kırmızı haç ve ambulans girişi.
+    const redM = new THREE.MeshBasicMaterial({ color: 0xff3048, toneMapped: false });
+    add(new THREE.BoxGeometry(1.1, 0.34, 0.24), redM, -w * 0.28, y0 + floorH + 1.9, frontZ + 0.22);
+    add(new THREE.BoxGeometry(0.34, 1.1, 0.24), redM, -w * 0.28, y0 + floorH + 1.9, frontZ + 0.22);
+    add(new THREE.BoxGeometry(7.5, 0.28, 4.2), white, w * 0.26, y0 + 3.35, frontZ + 2.0);
+    for (const sx of [-1, 1]) add(new THREE.BoxGeometry(0.22, 3.3, 0.22), steel, w * 0.26 + sx * 3.4, y0 + 1.65, frontZ + 3.8);
+    add(new THREE.BoxGeometry(5.4, 2.5, 0.16), glassM, w * 0.26, y0 + 1.35, frontZ + 0.16);
+    add(new THREE.BoxGeometry(7.8, 0.3, 0.3), paint(0xd94a57, 0.5, 0.2), w * 0.26, y0 + 3.62, frontZ + 4.0);
+  } else if (spec.kind === 'police') {
+    // Güvenlik bariyerleri, mavi şerit, bayrak direği ve ışıklı tepe.
+    const blue = paint(0x1f4f9a, 0.5, 0.25);
+    add(new THREE.BoxGeometry(w + 0.2, 0.42, 0.24), blue, 0, y0 + floorH * 2 - 0.2, frontZ + 0.14);
+    for (const sx of [-1, 1]) {
+      add(new THREE.BoxGeometry(0.28, 1.1, 0.28), steel, sx * (doorW / 2 + 1.4), y0 + 0.55, frontZ + 1.8);
+      add(new THREE.BoxGeometry(0.28, 1.1, 0.28), steel, sx * (doorW / 2 + 3.2), y0 + 0.55, frontZ + 1.8);
+      add(new THREE.BoxGeometry(2.2, 0.12, 0.12), paint(0xd8b23a, 0.5, 0.3), sx * (doorW / 2 + 2.3), y0 + 0.95, frontZ + 1.8);
+    }
+    add(new THREE.CylinderGeometry(0.06, 0.08, 7.5, 8), steel, -w * 0.42, y0 + 3.75, frontZ + 2.2);
+    add(new THREE.BoxGeometry(1.8, 1.1, 0.06), paint(0x2f6bbf, 0.7, 0.05), -w * 0.42 + 0.95, y0 + 6.9, frontZ + 2.2);
+  } else if (spec.kind === 'cityhall') {
+    // Sütunlu portik, alınlık ve saat kulesi.
+    const stone = paint(0xd8cdb8, 0.85, 0.05);
+    for (let i = -3; i <= 3; i++) add(new THREE.CylinderGeometry(0.32, 0.38, floorH * 1.25, 10), stone, i * 1.55, y0 + floorH * 0.62, frontZ + 1.5);
+    add(new THREE.BoxGeometry(w * 0.62, 0.55, 3.4), stone, 0, y0 + floorH * 1.28, frontZ + 1.5);
+    add(new THREE.CylinderGeometry(0.05, 0.05, 2.2, 6).rotateZ(Math.PI / 2), stone, 0, y0 + floorH * 1.28 + 0.35, frontZ + 1.5);
+    add(new THREE.BoxGeometry(4.2, 5.0, 4.2), stone, 0, top + 2.5, -d * 0.1);
+    add(new THREE.CylinderGeometry(1.25, 1.25, 0.2, 20).rotateX(Math.PI / 2), paint(0xf4f1e6, 0.5, 0.1), 0, top + 4.2, -d * 0.1 + 2.15);
+    add(new THREE.BoxGeometry(4.8, 0.4, 4.8), paint(0x8a7a5a, 0.7, 0.1), 0, top + 5.15, -d * 0.1);
+  } else if (spec.kind === 'school') {
+    // Alçak geniş okul, bayrak direği, büyük saat ve giriş merdiveni.
+    add(new THREE.BoxGeometry(w * 0.36, floorH * 0.95, 2.2), paint(0xe0c08a, 0.8, 0.05), 0, y0 + floorH * 0.48, frontZ + 1.0);
+    add(new THREE.CylinderGeometry(1.0, 1.0, 0.18, 20).rotateX(Math.PI / 2), white, 0, y0 + floorH + 0.75, frontZ + 2.15);
+    add(new THREE.CylinderGeometry(0.07, 0.09, 8.5, 8), steel, -w * 0.36, y0 + 4.25, frontZ + 2.6);
+    add(new THREE.BoxGeometry(1.7, 1.05, 0.06), paint(0xd94a57, 0.7, 0.05), -w * 0.36 + 0.9, y0 + 7.7, frontZ + 2.6);
+    for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(2.4, 1.5, 0.14), glassM, i * 3.1, y0 + 1.55, frontZ + 0.16);
+  } else if (spec.kind === 'mall') {
+    // Cam giriş atriyumu, çatı ışıklığı ve büyük totem tabela.
+    add(new THREE.BoxGeometry(w * 0.34, floorH * 2.2, 2.6), glassM, 0, y0 + floorH * 1.1, frontZ + 0.9);
+    add(new THREE.BoxGeometry(w * 0.38, 0.4, 3.0), paint(0x3a4a5a, 0.5, 0.4), 0, y0 + floorH * 2.24, frontZ + 0.9);
+    for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(0.22, floorH * 2.2, 0.22), steel, i * w * 0.075, y0 + floorH * 1.1, frontZ + 2.25);
+    add(new THREE.BoxGeometry(w * 0.5, 0.35, d * 0.42), paint(0x9fb8c8, 0.3, 0.4), 0, top + 0.35, -d * 0.1);
+    add(new THREE.BoxGeometry(1.4, 6.5, 0.5), paint(0x2a3440, 0.5, 0.3), -w * 0.42, y0 + 3.25, frontZ + 4.2);
+    add(new THREE.BoxGeometry(1.1, 2.4, 0.1), new THREE.MeshBasicMaterial({ color: 0x7dd3fc, toneMapped: false }), -w * 0.42, y0 + 5.2, frontZ + 4.47);
+  } else if (spec.kind === 'busstation') {
+    // Uzun peron kanopisi, otobüs körüklü kapılar ve sefer panosu.
+    add(new THREE.BoxGeometry(w * 0.92, 0.3, 5.2), paint(0x2f6a8a, 0.5, 0.3), 0, y0 + 4.1, frontZ + 2.4);
+    for (let i = -3; i <= 3; i++) add(new THREE.BoxGeometry(0.26, 4.1, 0.26), steel, i * w * 0.13, y0 + 2.05, frontZ + 4.6);
+    for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(2.6, 2.5, 0.16), glassM, i * w * 0.17, y0 + 1.3, frontZ + 0.16);
+    add(new THREE.BoxGeometry(3.6, 2.2, 0.16), darkM, w * 0.34, y0 + 2.0, frontZ + 0.2);
+    add(new THREE.BoxGeometry(3.2, 1.8, 0.06), new THREE.MeshBasicMaterial({ color: 0x38e8ff, toneMapped: false }), w * 0.34, y0 + 2.0, frontZ + 0.3);
+  } else if (spec.kind === 'garage' || spec.kind === 'tow') {
+    // İki kepenkli tamir körüğü, lastik yığını ve çekici vinci.
+    for (const sx of [-1, 1]) {
+      add(new THREE.BoxGeometry(w * 0.3, floorH * 0.86, 0.18), paint(0x4a5560, 0.55, 0.35), sx * w * 0.24, y0 + floorH * 0.43, frontZ + 0.16);
+      for (let k = 0; k < 4; k++) add(new THREE.BoxGeometry(w * 0.3, 0.05, 0.2), paint(0x2a3038, 0.6, 0.3), sx * w * 0.24, y0 + 0.6 + k * 0.6, frontZ + 0.2);
+    }
+    for (let k = 0; k < 3; k++) add(new THREE.TorusGeometry(0.42, 0.16, 8, 14), paint(0x1a1c20, 0.9, 0.05), w * 0.42, y0 + 0.42 + k * 0.3, frontZ + 1.6);
+    if (spec.kind === 'tow') {
+      add(new THREE.BoxGeometry(0.26, 5.2, 0.26), paint(0xd8a020, 0.5, 0.35), -w * 0.36, y0 + 2.6, frontZ + 2.2);
+      add(new THREE.BoxGeometry(3.4, 0.24, 0.24), paint(0xd8a020, 0.5, 0.35), -w * 0.36 + 1.5, y0 + 5.1, frontZ + 2.2);
+      add(new THREE.CylinderGeometry(0.04, 0.04, 2.4, 6), steel, -w * 0.36 + 3.0, y0 + 3.9, frontZ + 2.2);
+    }
+  } else if (spec.kind === 'restaurant' || spec.kind === 'market' || spec.kind === 'barber' || spec.kind === 'gym' || spec.kind === 'pizzeria') {
+    // Dükkân cephesi: tente, vitrin bandı ve tipin kendi rengi.
+    const awn = paint(spec.color, 0.75, 0.05);
+    add(new THREE.BoxGeometry(w * 0.82, 0.22, 2.4), awn, 0, y0 + 3.05, frontZ + 1.05).rotation.x = 0.16;
+    add(new THREE.BoxGeometry(w * 0.72, 1.9, 0.14), glassM, 0, y0 + 1.55, frontZ + 0.16);
+    for (let i = -3; i <= 3; i++) add(new THREE.BoxGeometry(0.12, 1.9, 0.18), white, i * w * 0.1, y0 + 1.55, frontZ + 0.2);
+    if (spec.kind === 'barber') {
+      add(new THREE.CylinderGeometry(0.16, 0.16, 1.1, 10), new THREE.MeshBasicMaterial({ color: 0x4a8cff, toneMapped: false }), -w * 0.42, y0 + 2.2, frontZ + 0.3);
+      add(new THREE.CylinderGeometry(0.16, 0.16, 1.1, 10), new THREE.MeshBasicMaterial({ color: 0xff4a5a, toneMapped: false }), -w * 0.42, y0 + 2.2, frontZ + 0.3).position.y = y0 + 2.2;
+    }
+    if (spec.kind === 'pizzeria') add(new THREE.BoxGeometry(2.2, 0.9, 0.5), paint(0x8a3a28, 0.6, 0.1), w * 0.32, y0 + 2.6, frontZ + 0.5);
+  }
   return G;
 }
 

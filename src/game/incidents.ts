@@ -3,6 +3,7 @@ import type { Game } from './Game';
 import type { Car, Ped } from './types';
 import { ROADS } from './roadgraph';
 import { groundHeight } from './physics';
+import { nearestSite } from './sitemap';
 
 export type IncidentKind = 'police' | 'ambulance' | 'taxi' | 'fire' | 'fuel';
 export interface Incident {
@@ -42,13 +43,15 @@ export class IncidentManager {
       if ((g.inCar.fuel ?? 1) > 0.95) return 'Depo zaten dolu.';
     }
     if (this.list.some((q) => q.kind === kind && (q.status === 'yolda' || q.status === 'olay yerinde') && Math.hypot(q.x - pl.x, q.z - pl.z) < 40)) return 'Ekip zaten yolda.';
-    const spot = g.world.spots.find((s) => s.id === (kind === 'ambulance' ? 'hospital' : 'police'));
-    let sx = spot ? spot.x + 12 : pl.x + 120, sz = spot ? spot.z - 3 : pl.z;
+    const site = nearestSite(kind === 'ambulance' ? 'hospital' : 'police', pl.x, pl.z);
+    const bay = site?.bays[0];
+    let sx = bay ? bay.x : pl.x + 120, sz = bay ? bay.z : pl.z;
+    let syaw = bay ? bay.yaw : 0;
     let type: Car['type'] = kind === 'police' ? 'police' : kind === 'ambulance' ? 'ambulance' : kind === 'fuel' ? 'van' : 'taxi';
     let car: Car | null = null;
     if (kind === 'ambulance') car = g.cars.find((c) => c.type === 'ambulance' && c.mode === 'idle' && c.driver === 'none' && !c.dead) ?? null;
     if (kind === 'taxi') { sx = pl.x + (Math.random() < 0.5 ? -1 : 1) * 130; sz = pl.z + 40; }
-    if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : kind === 'fuel' ? 0xe8e8ec : 0xf4f6f8, sx, sz, 0, 'ai', 'dispatch');
+    if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : kind === 'fuel' ? 0xe8e8ec : 0xf4f6f8, sx, sz, kind === 'taxi' ? 0 : syaw, 'ai', 'dispatch');
     const inc: Incident = { id: this.nid++, kind, label: kind === 'police' ? 'Polis' : kind === 'ambulance' ? 'Ambulans' : kind === 'fuel' ? 'Yol Yardımı' : 'Taksi', status: 'yolda', x: pl.x, z: pl.z, car, t: 0, stage: 0, crew: [] };
     car.driver = 'ai'; car.mode = 'dispatch'; car.dest = { x: pl.x, z: pl.z };
     ROADS.place(car);
@@ -57,9 +60,10 @@ export class IncidentManager {
   }
 
   private dispatchFire(x: number, z: number, fireId: number): string {
-    const g = this.g, spot = g.world.spots.find((s) => s.id === 'firestation') ?? g.world.spots.find((s) => s.id === 'hospital');
-    const sx = spot ? spot.x - 14 : x + 160, sz = spot ? spot.z - 3 : z;
-    const car = g.spawnCar('firetruck', 0xd8262c, sx, sz, 0, 'ai', 'dispatch');
+    const g = this.g, site = nearestSite('firestation', x, z) ?? nearestSite('hospital', x, z);
+    const bay = site?.bays[0];
+    const sx = bay ? bay.x : x + 160, sz = bay ? bay.z : z;
+    const car = g.spawnCar('firetruck', 0xd8262c, sx, sz, bay ? bay.yaw : 0, 'ai', 'dispatch');
     car.dest = { x, z }; car.driver = 'ai'; car.mode = 'dispatch';
     ROADS.place(car);
     this.list.push({ id: this.nid++, kind: 'fire', label: 'İtfaiye', status: 'yolda', x, z, car, t: 0, stage: 0, crew: [], fireId });

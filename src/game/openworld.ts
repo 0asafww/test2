@@ -11,6 +11,7 @@ import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
 import { JOB_PARCEL_USES, parcelDist } from './urbanparcels';
 import { SignalSystem } from './signals';
+import { siteBlocks } from './sitemap';
 
 type ParkSite = { x: number; z: number; hw: number; hd: number; y: number; seed: number };
 export type Seat = { x: number; z: number; y: number; yaw: number; park: boolean };
@@ -37,7 +38,7 @@ interface Chunk {
   lamps?: { im: THREE.InstancedMesh; pts: [number, number, number, number][] };
 }
 
-const C_GRASS = srgbHex(0x50783a), C_MEADOW = srgbHex(0x6b8a4a), C_DRY = srgbHex(0x9a9460), C_FOREST = srgbHex(0x3b5a38);
+const C_GRASS = srgbHex(0x48753a), C_MEADOW = srgbHex(0x5f8a42), C_DRY = srgbHex(0x8a8a55), C_FOREST = srgbHex(0x35563a);
 const C_SAND = srgbHex(0xeedaa8), C_SAND_DK = srgbHex(0xd9c08a), C_WET = srgbHex(0xb89f72), C_ROCK = srgbHex(0x8d867b), C_ROCK_DK = srgbHex(0x6f6a62);
 const C_ALPINE = srgbHex(0xf2f5f9), C_BED = srgbHex(0x4f8f86);
 
@@ -140,6 +141,7 @@ function buildingsList(): Building[] {
         if (!free(cx, cz, r)) continue;
         if (jobParcels.some((p) => parcelDist(p.polygon, { x: cx, z: cz }) < r + 4)) continue;
         if (spots.some(([sx, sz]) => Math.hypot(sx - cx, sz - cz) < 13 + r)) continue;
+        if (siteBlocks(cx, cz, r)) continue;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         let hmin = 1e9, hmax = -1e9, ok = true;
         const pts: [number, number][] = [[0, 0], [w / 2, d / 2], [-w / 2, d / 2], [w / 2, -d / 2], [-w / 2, -d / 2]];
@@ -291,10 +293,29 @@ export class OpenWorld {
     this.scene.add(this.group);
     this.sig = new SignalSystem(scene);
     this.sig.build(WM.roads);
-    const grain = canvasTexture(128, 128, (g) => {
-      g.fillStyle = '#c8c8c8'; g.fillRect(0, 0, 128, 128);
-      for (let i = 0; i < 3500; i++) { const v = 150 + Math.floor(Math.random() * 90); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.5); }
+    // Arazi detay dokusu: düz gri gren yerine ince çim yaprağı/çayır dokusu.
+    // Renk vertex renginden gelir; bu doku yalnız ışık-gölge ve doku hissi verir.
+    const grain = canvasTexture(256, 256, (g) => {
+      g.fillStyle = '#c4c4c4'; g.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 140; i++) {
+        const x = Math.random() * 256, y = Math.random() * 256, r = 8 + Math.random() * 26;
+        const gr = g.createRadialGradient(x, y, 0, x, y, r);
+        const v = Math.random() < 0.5 ? 168 : 214;
+        gr.addColorStop(0, `rgba(${v},${v},${v},0.22)`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+        g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      for (let i = 0; i < 9000; i++) {
+        const x = Math.random() * 256, y = Math.random() * 256, len = 2 + Math.random() * 5;
+        const v = 140 + Math.floor(Math.random() * 112);
+        g.strokeStyle = `rgba(${v},${v},${v},0.5)`; g.lineWidth = 0.7 + Math.random() * 0.7;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 3, y - len); g.stroke();
+      }
+      for (let i = 0; i < 1800; i++) {
+        const x = Math.random() * 256, y = Math.random() * 256, v = 105 + Math.floor(Math.random() * 70);
+        g.fillStyle = `rgba(${v},${v},${v},0.45)`; g.fillRect(x, y, 1 + Math.random() * 2.2, 1 + Math.random() * 1.4);
+      }
     });
+    grain.anisotropy = 8;
     this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.96, metalness: 0 });
     this.noiseTex = createNoiseTexture(256);
     patchTerrain(this.terrainMat, this.noiseTex);
@@ -614,7 +635,7 @@ export class OpenWorld {
       const gz = (map.heightAt(x, z + e) - map.heightAt(x, z - e)) * ramp;
       const gl = Math.hypot(gx, 2 * e, gz) || 1;
       nor.push(-gx / gl, (2 * e) / gl, -gz / gl);
-      uv.push(x / 9, z / 9);
+      uv.push(x / 7, z / 7);
       this.vertexColor(x, z, y, tmp, 0);
       col.push(tmp[0], tmp[1], tmp[2]);
       seen.set(k, id);
@@ -691,7 +712,7 @@ export class OpenWorld {
       case Surface.Forest: c = mixRgb(C_FOREST, C_GRASS, m2 * 0.55); break;
       case Surface.Alpine: c = C_ALPINE; break;
       case Surface.Water: c = C_BED; break;
-      default: c = mixRgb(mixRgb(C_GRASS, C_MEADOW, m2), C_DRY, (m1 - 0.5) * 2.2 + 0.1); break;
+      default: c = mixRgb(mixRgb(C_GRASS, C_MEADOW, m2), C_DRY, (m1 - 0.5) * 1.3 + 0.06); break;
     }
     if (s === Surface.Grass || s === Surface.Forest) {
       const rock = Math.min(1, Math.max(0, (slope - 0.38) / 0.35));

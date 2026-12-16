@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { FXU } from './shaderfx';
 import { Colliders, clamp, WATER_Y } from './physics';
 import { softTexture } from './fx';
-import { WM, waterDistGrid, hubRoadside } from './worldmap';
+import { WM, waterDistGrid } from './worldmap';
 import { MAP_N } from './mapgen';
 import { OpenWorld } from './openworld';
 import { setVegWind, updateVegWind } from './vegetation';
+import { SITES } from './sitemap';
 
 export const LOC = WM.locs;
 
@@ -21,33 +22,9 @@ function shoreTexture() {
 }
 
 function buildSpots(): Spot[] {
-  const L = WM.locs;
-  const mk = (id: string, p: [number, number], label: string, color: string, icon: string): Spot => ({ id, x: p[0], z: p[1], r: 3.4, label, color, icon });
-  const out: Spot[] = [
-    mk('hospital', L.hospital, 'Hastane', '#ff4d6d', '✚'),
-    mk('police', L.police, 'Polis Merkezi', '#4da3ff', '★'),
-    mk('gun', L.gunshop, 'Silah Dükkanı', '#ff9f43', '⌖'),
-    mk('clothes', L.clothes, 'Giyim Mağazası', '#c77dff', '♦'),
-    mk('garage', L.garage, 'Garaj', '#ffd23f', '⚙'),
-    mk('bank', L.bank, 'Banka', '#5ef2a5', '$'),
-    mk('club', L.club, 'Gece Kulübü', '#ff3fa4', '♪'),
-  ];
-  // ---- diğer mahalle/kasabaların kendi sağlık ocağı, karakolu, itfaiyesi,
-  // tamircisi: A kasabasında A'nın karakoluna gidilir (şehirdekine değil).
-  WM.roads.hubs.forEach((hb, i) => {
-    if (i === 0) return;
-    const d = Math.hypot(hb.x - WM.roads.hubs[0].x, hb.z - WM.roads.hubs[0].z);
-    if (d < 220) return;
-    const mk2 = (id: string, label: string, color: string, icon: string, along: number, side: number) => {
-      const [x, z] = hubRoadside(i, along, side);
-      out.push({ id, x, z, r: 3.4, label, color, icon });
-    };
-    mk2('hospital', 'Sağlık Ocağı', '#ff4d6d', '✚', 12, 1);
-    mk2('police', 'Karakol', '#4da3ff', '★', 15, -1);
-    mk2('firestation', 'İtfaiye', '#ff7a3a', '▲', 19, 1);
-    mk2('garage', 'Tamirci', '#ffd23f', '⚙', 22, -1);
-  });
-  return out;
+  // Her işaret gerçek bir yapının kapı önüne denk gelir; bina, kapı, iç mekân ve
+  // araç alanı aynı Site kaydından üretildiği için haritada kopukluk kalmaz.
+  return SITES.map((s) => ({ id: s.id, x: s.x, z: s.z, r: 3.4, label: s.label, color: s.accent, icon: s.icon }));
 }
 
 export interface Spot { id: string; x: number; z: number; r: number; label: string; color: string; icon: string }
@@ -68,10 +45,10 @@ function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => 
   return t;
 }
 const SKY_KEYS: { h: number; top: THREE.Color; mid: THREE.Color; bot: THREE.Color }[] = ([
-  [0, 0x04061a, 0x0a1032, 0x151a45], [5, 0x0a1030, 0x2a2a6a, 0x7a4a7a], [6.2, 0x2a3a8a, 0xb06a9a, 0xffa060],
-  [8, 0x2e62ad, 0x6e99cd, 0xd2dde5], [12, 0x2258a6, 0x5f90c8, 0xc6d6e2], [16.5, 0x2c5fa4, 0x7a9bc4, 0xe8dcc4],
-  [18, 0x3a4aa0, 0xe0788a, 0xffa850], [19, 0x2a2468, 0xc04a7c, 0xff6a50], [20, 0x14123e, 0x5a2a74, 0xff5a70],
-  [21, 0x080a28, 0x241a52, 0x6a2f6a], [22.5, 0x04061a, 0x0a1032, 0x151a45], [24, 0x04061a, 0x0a1032, 0x151a45],
+  [0, 0x030616, 0x09122e, 0x1a2148], [5, 0x0a1434, 0x2e3172, 0x8a5478], [6.2, 0x263f96, 0xb9709c, 0xffa668],
+  [8, 0x2f6fc4, 0x74a6dc, 0xe4e2dc], [12, 0x1d63bd, 0x5d9ad8, 0xd6e3ec], [16.5, 0x2667b8, 0x7fa8d2, 0xf2e2c4],
+  [18, 0x324aa8, 0xe08088, 0xffac58], [19, 0x26286e, 0xc4527e, 0xff7858], [20, 0x131642, 0x5c2e78, 0xff6468],
+  [21, 0x080c2c, 0x241e58, 0x723272], [22.5, 0x030616, 0x09122e, 0x1a2148], [24, 0x030616, 0x09122e, 0x1a2148],
 ] as [number, number, number, number][]).map(([h, a, b, c]) => ({ h, top: new THREE.Color(a), mid: new THREE.Color(b), bot: new THREE.Color(c) }));
 
 
@@ -151,31 +128,40 @@ export class World {
         float fbm(vec2 p){ float a=0.5, s=0.0; for(int i=0;i<5;i++){ s+=a*vn(p); p=p*2.03+vec2(17.3,9.1); a*=0.5; } return s; }
         void main(){
           vec3 d=normalize(vDir); float t=clamp(d.y,0.0,1.0);
-          vec3 col=mix(bot,mid,smoothstep(0.0,0.22,t)); col=mix(col,top,smoothstep(0.18,0.85,t));
-          // ufuk pusu: gündüz gökyüzü ufukta süt beyazına yumuşar
-          col=mix(col,bot,smoothstep(0.16,0.0,t)*0.35);
-          if(d.y<0.0) col=mix(bot,bot*0.5,clamp(-d.y*4.0,0.0,1.0));
+          // GTA tarzı derin gökyüzü: zenit koyu mavi, ufukta sıcak hafif pus, güneş çevresinde
+          // Rayleigh saçılması ve güneşe bakan tarafta altın hale.
+          vec3 col=mix(bot,mid,smoothstep(0.0,0.20,t)); col=mix(col,top,smoothstep(0.14,0.8,t));
+          float horiz=1.0-smoothstep(0.0,0.26,t);
+          col=mix(col,bot*1.06,horiz*0.28);
           float sd=max(dot(d,sunDir),0.0);
+          col+=sunCol*pow(sd,2.2)*horiz*0.32*(1.0-uOver*0.5);
+          if(d.y<0.0) col=mix(bot,bot*0.5,clamp(-d.y*4.0,0.0,1.0));
           // güneş: sert disk + yumuşak hale + ufukta saçılma
           col+=sunCol*(smoothstep(0.9995,0.9998,sd)*5.0+pow(sd,200.0)*1.2+pow(sd,24.0)*0.35+pow(sd,6.0)*0.14);
-          col+=sunCol*pow(sd,3.0)*0.2*(1.0-t)*(1.0-uOver*0.6);
           vec3 md=-sunDir; float mm=max(dot(d,md),0.0);
           col+=vec3(0.85,0.92,1.0)*smoothstep(0.9993,0.9996,mm)*night*3.0+vec3(0.3,0.4,0.7)*pow(mm,60.0)*night*0.25;
           vec3 sp=floor(d*260.0); float s=hash(sp);
           float tw=0.65+0.35*sin(uTime*2.0+s*40.0);
           float star=step(0.9965,s)*smoothstep(0.02,0.25,d.y)*night*(1.0-uOver); col+=vec3(1.0)*star*(0.6+0.4*hash(sp+7.0))*1.4*tw;
-          // bulutlar: ufka yansıtılmış düzlemde fbm, güneş yönüne göre kenar aydınlatması
+          // Bulutlar: üç katmanlı fbm, hacimli gölge taban + güneş alan kenar + gümüş hale.
           if(d.y>0.0){
-            vec2 uv=d.xz/(d.y+0.18)*0.9+vec2(uTime*0.006,uTime*0.002);
-            float n=fbm(uv*1.3);
-            float n2=n+(vn(uv*9.0+sunDir.xz*3.0)-0.5)*0.35;
-            float dens=smoothstep(0.66-uCover*0.28,1.02-uCover*0.3,n);
-            // gölgeli taban + güneş alan üst: düz beyaz blob yerine hacimli bulut
-            float lit=clamp(0.35+(n-n2)*2.6+(fbm(uv*3.1+3.7)-0.5)*0.5,0.0,1.0);
-            vec3 base=mix(vec3(0.36,0.39,0.46),vec3(0.98,0.97,0.95),lit)*(1.0-night*0.92);
-            vec3 cc=mix(base,vec3(0.5,0.52,0.57)*(1.0-night*0.85),uOver*0.8);
-            cc=mix(cc,sunCol*1.05,pow(sd,5.0)*0.3*(1.0-uOver)*lit)+mid*0.10;
-            col=mix(col,cc,dens*smoothstep(0.0,0.16,d.y)*0.86);
+            vec2 uv=d.xz/(d.y+0.15)*0.82+vec2(uTime*0.0045,uTime*0.0018);
+            float n=fbm(uv*1.15);
+            float n2=fbm(uv*2.6+vec2(4.7,1.3));
+            float n3=fbm(uv*6.4+sunDir.xz*3.2);
+            float n4=fbm(uv*12.0+vec2(9.1,3.7));
+            float dens=smoothstep(0.58-uCover*0.26,0.98-uCover*0.3,n+n2*0.22+n3*0.08);
+            // Hacimli gölge: alt taban koyu, üst kenar güneş alır.
+            float lit=clamp(0.22+(n2-0.42)*2.0+(n3-0.5)*1.0+sd*0.45+n4*0.15,0.0,1.0);
+            vec3 base=mix(vec3(0.22,0.26,0.38),vec3(1.0,0.99,0.96),lit)*(1.0-night*0.94);
+            vec3 cc=mix(base,vec3(0.42,0.46,0.55)*(1.0-night*0.85),uOver*0.75);
+            // Güneş tarafında altın/gümüş saçılma (GTA tarzı).
+            cc=mix(cc,sunCol*1.25,pow(sd,3.6)*0.42*(1.0-uOver)*lit)+mid*0.10;
+            // Gümüş hale: güneş çevresinde ince parlak kenar.
+            float silver=smoothstep(0.72,0.92,n)*smoothstep(0.55,0.15,t)*0.35*(1.0-night);
+            cc+=vec3(1.0,0.96,0.88)*silver*pow(sd,2.0);
+            float rim=smoothstep(0.55,0.78,n)*smoothstep(0.62,0.22,t)*0.30;
+            col=mix(col,cc+sunCol*rim*(1.0-night),dens*smoothstep(0.0,0.16,d.y)*0.92);
           }
           col=mix(col,vec3(dot(col,vec3(0.33)))*vec3(0.78,0.82,0.9),uOver*0.55);
           gl_FragColor=vec4(col,1.0);

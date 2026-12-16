@@ -123,7 +123,8 @@ import { BeachCrowd } from './beachcrowd';
 import { Cafe } from './cafe';
 import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, slotKey, type SaveData, type SlotInfo } from './save';
-import { HOUSES, houseDoor } from './housing';
+import { HOUSES, houseDoor, houseDoorFrom } from './housing';
+import { SITES, nearestSite, siteByVenue } from './sitemap';
 import { Ledger } from './economy';
 import { money as fmtMoney } from '../ui/format';
 export const SAVE_KEY = 'neoncoast_save_v3', GFX_KEY = 'neoncoast_gfx_v1';
@@ -650,9 +651,25 @@ export class Game {
 
   /** Yeni oyun kendi evinde başlar; ilk görev kapının hemen dışında bekler.
    *  Satın alınmış ev varsa oyun her açılışta o evin kapısında başlar. */
+  private houseDoors: { x: number; z: number; yaw: number }[] | null = null;
+  /** Satın alınan (ya da başlangıç) evin gerçek şehir binasındaki kapısı. */
+  currentHouseDoor(): { x: number; z: number; yaw: number } {
+    return this.houseDoorFor(this.ownedHouse >= 0 ? this.ownedHouse : 0);
+  }
+  houseDoorFor(i: number): { x: number; z: number; yaw: number } {
+    if (!this.houseDoors) {
+      const out: { x: number; z: number; yaw: number }[] = [];
+      for (let k = 0; k < HOUSES.length; k++) {
+        const d = houseDoorFrom(this.world.open.buildings, WM.roads, k);
+        out.push(d ?? houseDoor(k));
+      }
+      this.houseDoors = out;
+    }
+    return this.houseDoors[Math.max(0, i) % this.houseDoors.length] ?? houseDoor(i);
+  }
   startAtHome() {
     if (this.ownedHouse >= 0) {
-      const d = houseDoor(this.ownedHouse);
+      const d = this.houseDoorFor(this.ownedHouse);
       const [x, z] = this.snapFree(d.x, d.z, 1.4);
       this.teleportPlayer(x, z, d.yaw);
       this.toast(`${HOUSES[this.ownedHouse].name} — kendi evinin önünde uyandın`);
@@ -675,8 +692,15 @@ export class Game {
     this.ownedHouse = i;
     this.housingOpen = false;
     this.saveGame(true);
-    const d = houseDoor(i);
+    const d = this.houseDoorFor(i);
     const [x, z] = this.snapFree(d.x, d.z, 1.4);
+    // Haritadaki ev işareti ve halkası da yeni evin kapısına taşınır.
+    const hsp = this.spots.find((s) => s.id === 'home');
+    if (hsp) {
+      const ox = hsp.x, oz = hsp.z;
+      hsp.x = d.x; hsp.z = d.z; hsp.label = `${h.name} · kapı`;
+      for (const m of this.spotMeshes) if (Math.hypot(m.position.x - ox, m.position.z - oz) < 0.5) m.position.set(d.x, groundHeight(d.x, d.z) + 0.06, d.z);
+    }
     this.camSnap = true;
     this.teleportPlayer(x, z, d.yaw);
     this.setBanner('EV SATIN ALINDI', `${h.name} · ${h.city}/${h.district}`, 'pass', 4);
@@ -927,7 +951,8 @@ export class Game {
       ...this.gasStations.map((s, i) => ({ id: 'fuel', x: s.spotX, z: s.spotZ, r: 3.6, label: i ? 'Yakıt doldur ($30)' : 'Yakıt doldur ($30)', color: '#5ef2a5', icon: '⛽' })),
     ];
     this.interior = new Interior(this); this.cafe = new Cafe(this); this.venues = new Venues(this);
-    this.spots.push({ id: 'home', x: LOC.safe[0] + 6, z: LOC.safe[1], r: 2.6, label: 'Evin · içeri gir', color: '#ffd9a0', icon: '⌂' });
+    const hd = this.houseDoorFor(this.ownedHouse >= 0 ? this.ownedHouse : 0);
+    this.spots.push({ id: 'home', x: hd.x, z: hd.z, r: 3.0, label: HOUSES[this.ownedHouse >= 0 ? this.ownedHouse : 0].name + ' · kapı', color: '#ffd9a0', icon: '⌂' });
     // Emlakçı: başlangıç evinin sokağında, kapı önünde duran danışman.
     this.spots.push({ id: 'realtor', x: LOC.safe[0] + 11, z: LOC.safe[1] + 4, r: 2.6, label: 'Neon Emlak · ev satın al', color: '#5ef2a5', icon: '⌂' });
     for (const sp of this.spots) {
@@ -960,19 +985,25 @@ export class Game {
     for (let i = 0; i < 16; i++) { const e = WM.roads.edges[Math.floor(rnd() * WM.roads.edges.length)]; const k = Math.floor(rnd() * e.xs.length); this.pkgPos.push([e.xs[k] + 5, e.zs[k] + 5]); }
     this.pkgPos.forEach(([x, z], i) => { if (!this.packagesFound.has(i)) this.spawnPickup('package', x, z, i, true); });
     // hizmet binaları çevresi
-    const hs = this.spotById('hospital'), ps = this.spotById('police');
+    // Hizmet araçları ve görevliler gerçek yapıların otopark/kapı noktalarında bekler.
+    const hs = siteByVenue('hospital'), ps = siteByVenue('police'), fs = siteByVenue('firestation');
     if (hs) {
-      this.spawnPed('doc', hs.x + 4.8, hs.z - 1.5, { keep: true, yaw: 0, name: 'Doktor' });
-      this.spawnCar('ambulance', 0xf4f6f8, hs.x - 15, hs.z - 3, 0, 'none', 'idle', true);
-      this.spawnCar('ambulance', 0xf4f6f8, hs.x + 15, hs.z - 3, 0, 'none', 'idle', true);
+      this.spawnPed('doc', hs.x + 2.6, hs.z + 2.2, { keep: true, yaw: hs.doorYaw, name: 'Doktor' });
+      hs.bays.slice(0, 2).forEach((b) => this.spawnCar('ambulance', 0xf4f6f8, b.x, b.z, b.yaw, 'none', 'idle', true));
     }
-    if (ps) { this.spawnCar('police', 0x15151a, ps.x - 15, ps.z - 3, 0, 'none', 'idle', true); this.spawnCar('police', 0x15151a, ps.x + 15, ps.z - 3, 0, 'none', 'idle', true); }
-    const fs = this.spotById('firestation');
+    if (ps) ps.bays.slice(0, 2).forEach((b) => this.spawnCar('police', 0x15151a, b.x, b.z, b.yaw, 'none', 'idle', true));
     if (fs) {
-      this.spawnCar('firetruck', 0xd8262c, fs.x - 13, fs.z - 3, 0, 'none', 'idle', true);
-      this.spawnCar('firetruck', 0xd8262c, fs.x + 13, fs.z - 3, 0, 'none', 'idle', true);
-      this.spawnPed('doc', fs.x + 4.8, fs.z - 1.5, { keep: true, yaw: 0, name: 'İtfaiyeci' });
+      fs.bays.slice(0, 2).forEach((b) => this.spawnCar('firetruck', 0xd8262c, b.x, b.z, b.yaw, 'none', 'idle', true));
+      this.spawnPed('doc', fs.x + 2.6, fs.z + 2.2, { keep: true, yaw: fs.doorYaw, name: 'İtfaiyeci' });
     }
+    // Mahalle karakol / sağlık ocağı / itfaiye noktaları da gerçek birer yapıya sahip.
+    for (const s of SITES) {
+      if (s.hub === 0) continue;
+      if (s.id === 'police') this.spawnCar('police', 0x15151a, s.bays[0].x, s.bays[0].z, s.bays[0].yaw, 'none', 'idle', true);
+      if (s.id === 'firestation') this.spawnCar('firetruck', 0xd8262c, s.bays[0].x, s.bays[0].z, s.bays[0].yaw, 'none', 'idle', true);
+      if (s.id === 'hospital') this.spawnCar('ambulance', 0xf4f6f8, s.bays[0].x, s.bays[0].z, s.bays[0].yaw, 'none', 'idle', true);
+    }
+    void nearestSite;
     // iskele tekneleri
     this.spawnCar('boat', 0xf4f6fa, LOC.boats[1][0], LOC.boats[1][1], LOC.boatYaw, 'none', 'idle', true);
     this.spawnCar('boat', 0xd22030, LOC.boats[2][0], LOC.boats[2][1], LOC.boatYaw, 'none', 'idle', true);
