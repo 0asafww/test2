@@ -152,6 +152,133 @@ function stoneTex() {
   });
 }
 
+// ---------------------------------------------------------------- özel gökdelen cephesi
+/** Spawn'a (WM.locs.start) en yakın kule: cephesi özel dokuyla kaplanır. */
+export const FEATURE_TOWER_SEED = 656059;
+
+/** Kule cephesi dokusu (1024×1024 = 4 aks × 8 kat): beton balkon kafesi,
+ *  cam korkuluk + saksı bitkileri, çelik çaprazlar, sıcak ışıklı cam perde.
+ *  Dikeyde kat sınırında tekrar ettiği için yükseklik boyunca kusursuz döşenir. */
+function towerFacadeTex(): [THREE.CanvasTexture, THREE.CanvasTexture] {
+  const c = document.createElement('canvas'); c.width = c.height = 1024;
+  const ce = document.createElement('canvas'); ce.width = ce.height = 1024;
+  const g = c.getContext('2d')!;
+  const e = ce.getContext('2d')!;
+  e.fillStyle = '#000'; e.fillRect(0, 0, 1024, 1024);
+  {
+    const rnd = rngOf(656059);
+    const FH = 128; // kat yüksekliği (px)
+    const yOf = (f: number) => f * FH;
+    // ---- zemin cam (dış şeritler + orta perde + çapraz paneller)
+    g.fillStyle = '#2b4159'; g.fillRect(0, 0, 1024, 1024);
+    const glassPanel = (x: number, y: number, w: number, h: number, warm: boolean) => {
+      const gr = g.createLinearGradient(0, y, 0, y + h);
+      if (warm) {
+        gr.addColorStop(0, '#f4dba6'); gr.addColorStop(0.55, '#d9b273'); gr.addColorStop(1, '#8e6436');
+        g.fillStyle = gr; g.fillRect(x, y, w, h);
+        e.fillStyle = '#ffcf8a'; e.fillRect(x, y, w, h);
+        // iç mekân silueti (perde/koltuk) + sıcak ışık lekesi
+        g.fillStyle = 'rgba(70,45,25,0.32)'; g.fillRect(x, y + h - 12, w, 12);
+        e.fillStyle = 'rgba(90,45,10,0.5)'; e.fillRect(x, y + h - 12, w, 12);
+        if (rnd() < 0.6) {
+          const sx = x + 4 + rnd() * (w - 16), sw = 8 + rnd() * 10;
+          g.fillStyle = 'rgba(70,45,25,0.32)'; g.fillRect(sx, y + h * 0.45, sw, h * 0.55 - 5);
+          e.fillStyle = 'rgba(120,60,15,0.55)'; e.fillRect(sx, y + h * 0.45, sw, h * 0.55 - 5);
+        }
+        g.fillStyle = 'rgba(255,246,214,0.5)'; g.fillRect(x + 4, y + 4, w * 0.3, h * 0.3);
+        e.fillStyle = 'rgba(255,240,200,0.6)'; e.fillRect(x + 4, y + 4, w * 0.3, h * 0.3);
+      } else {
+        gr.addColorStop(0, '#6d90b2'); gr.addColorStop(0.5, '#3f6183'); gr.addColorStop(1, '#243c55');
+        g.fillStyle = gr; g.fillRect(x, y, w, h);
+        g.fillStyle = 'rgba(190,220,240,0.16)';
+        g.beginPath(); g.moveTo(x, y); g.lineTo(x + w * 0.55, y); g.lineTo(x + w * 0.2, y + h); g.lineTo(x, y + h); g.closePath(); g.fill();
+      }
+    };
+    for (let f = 0; f < 8; f++) {
+      const fy = yOf(f);
+      // ---- dış mavi cam şeritleri (sol/sağ)
+      for (const [x0, x1] of [[0, 78], [946, 1024]]) {
+        g.fillStyle = '#22384c'; g.fillRect(x0, fy, x1 - x0, 4);
+        glassPanel(x0 + 2, fy + 4, x1 - x0 - 4, FH - 6, false);
+        g.fillStyle = '#1f3346'; g.fillRect(x0 + 36, fy, 4, FH);
+        g.fillStyle = 'rgba(200,226,244,0.20)'; g.fillRect(x0 + 6, fy + 8, 10, FH - 18);
+      }
+      // ---- orta cam perde duvarı: 4 dikey panel + spandrel
+      g.fillStyle = '#213548'; g.fillRect(404, fy, 216, 15);
+      g.fillStyle = '#3a5570'; g.fillRect(404, fy + 12, 216, 3);
+      for (let s = 0; s < 4; s++) {
+        const px = 404 + s * 54;
+        glassPanel(px + 5, fy + 16, 45, FH - 20, rnd() < 0.34);
+        g.fillStyle = '#1d2f40'; g.fillRect(px, fy, 5, FH);
+      }
+      g.fillStyle = '#1d2f40'; g.fillRect(404, fy, 3, FH); g.fillRect(617, fy, 3, FH);
+      // ---- çelik çapraz paneller (X kuşak)
+      for (const [x0, x1] of [[306, 386], [638, 718]]) {
+        glassPanel(x0 + 3, fy + 4, x1 - x0 - 6, FH - 8, false);
+        g.fillStyle = 'rgba(10,18,26,0.35)'; g.fillRect(x0 + 3, fy + 4, x1 - x0 - 6, FH - 8);
+        const inset = 6;
+        const beam = (ax: number, ay: number, bx: number, by: number) => {
+          g.strokeStyle = '#6f685c'; g.lineWidth = 11; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+          g.strokeStyle = '#b3a996'; g.lineWidth = 6; g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+          g.strokeStyle = 'rgba(240,234,220,0.45)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(ax - 2, ay - 2); g.lineTo(bx - 2, by - 2); g.stroke();
+        };
+        beam(x0 + inset, fy + inset, x1 - inset, fy + FH - inset);
+        beam(x0 + inset, fy + FH - inset, x1 - inset, fy + inset);
+        g.fillStyle = '#8d8474';
+        g.fillRect(x0 + 1, fy + 2, 11, 11); g.fillRect(x1 - 12, fy + 2, 11, 11);
+        g.fillRect(x0 + 1, fy + FH - 13, 11, 11); g.fillRect(x1 - 12, fy + FH - 13, 11, 11);
+      }
+      // ---- balkon aksları
+      for (const [x0, x1] of [[112, 282], [742, 912]]) {
+        const w = x1 - x0;
+        g.fillStyle = '#1b242e'; g.fillRect(x0, fy + 16, w, 72);
+        // geri çekilmiş balkon kapısı / camı
+        glassPanel(x0 + 12, fy + 24, w - 24, 56, rnd() < 0.4);
+        g.fillStyle = '#18202a'; g.fillRect(x0 + w / 2 - 2, fy + 24, 4, 56);
+        g.fillStyle = 'rgba(10,14,18,0.55)'; g.fillRect(x0, fy + 18, 12, 66); g.fillRect(x1 - 12, fy + 18, 12, 66);
+        // cam korkuluk
+        g.fillStyle = 'rgba(170,192,210,0.82)'; g.fillRect(x0 + 2, fy + 80, w - 4, 32);
+        g.fillStyle = 'rgba(220,235,245,0.35)'; g.fillRect(x0 + 8, fy + 84, w * 0.3, 22);
+        g.fillStyle = '#dcdcd6'; g.fillRect(x0, fy + 80, w, 4);
+        g.fillStyle = 'rgba(40,55,70,0.35)';
+        for (let px = x0 + 22; px < x1 - 8; px += 34) g.fillRect(px, fy + 84, 2, 28);
+        // balkon döşemesi (beton slab)
+        const slab = g.createLinearGradient(0, fy, 0, fy + 16);
+        slab.addColorStop(0, '#e6dbc6'); slab.addColorStop(0.55, '#c9bda7'); slab.addColorStop(1, '#a89c87');
+        g.fillStyle = slab; g.fillRect(x0, fy, w, 16);
+        g.fillStyle = 'rgba(30,22,14,0.5)'; g.fillRect(x0, fy + 16, w, 4);
+        // saksı bitkileri
+        if (rnd() < 0.78) {
+          const bx = rnd() < 0.5 ? x0 + 26 + rnd() * 18 : x1 - 26 - rnd() * 18;
+          g.fillStyle = '#4a3a2e'; g.fillRect(bx - 7, fy + 70, 14, 11);
+          for (let k = 0; k < 9; k++) {
+            const lx = bx + (rnd() - 0.5) * 26, ly = fy + 70 - rnd() * 22;
+            g.fillStyle = ['#3f6b3a', '#4f7d45', '#2f5530', '#5b8a4c'][Math.floor(rnd() * 4)];
+            g.beginPath(); g.arc(lx, ly, 5 + rnd() * 6, 0, 6.2832); g.fill();
+          }
+        }
+      }
+    }
+    // ---- beton düşey kolonlar (katlar boyunca) + derz izleri
+    const concrete = (x0: number, x1: number) => {
+      const gr = g.createLinearGradient(x0, 0, x1, 0);
+      gr.addColorStop(0, '#d6cab5'); gr.addColorStop(0.2, '#bfb39d'); gr.addColorStop(0.78, '#a99d88'); gr.addColorStop(1, '#8b8070');
+      g.fillStyle = gr; g.fillRect(x0, 0, x1 - x0, 1024);
+      g.fillStyle = 'rgba(255,250,240,0.28)'; g.fillRect(x0 + 2, 0, 2, 1024);
+      g.fillStyle = 'rgba(40,32,24,0.3)'; g.fillRect(x1 - 4, 0, 2, 1024);
+      g.fillStyle = 'rgba(60,50,40,0.35)';
+      for (let f = 0; f < 8; f++) { g.fillRect(x0, f * FH, x1 - x0, 2); g.fillRect(x0, f * FH + 62, x1 - x0, 1); }
+    };
+    for (const [x0, x1] of [[78, 112], [282, 306], [386, 404], [620, 638], [718, 742], [912, 946]]) concrete(x0, x1);
+  }
+  const mk = (cv: HTMLCanvasElement) => {
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+    return t;
+  };
+  return [mk(c), mk(ce)];
+}
+
 export interface ArchMaterials {
   plaster: THREE.MeshStandardMaterial;
   brick: THREE.MeshStandardMaterial;
@@ -161,6 +288,9 @@ export interface ArchMaterials {
   lit: THREE.MeshStandardMaterial;
   /** Vitrin camı: gündüz de sıcak iç mekân ışığı verir. */
   shop: THREE.MeshStandardMaterial;
+  /** Özel gökdelenin dokulu cephesi ve çatısı. */
+  towerFacade: THREE.MeshStandardMaterial;
+  towerRoof: THREE.MeshStandardMaterial;
 }
 
 export function createArchMaterials(): ArchMaterials {
@@ -173,7 +303,10 @@ export function createArchMaterials(): ArchMaterials {
   const glass = new THREE.MeshStandardMaterial({ color: 0x1d2a33, roughness: 0.12, metalness: 0.62, envMapIntensity: 1.3 });
   const lit = new THREE.MeshStandardMaterial({ color: 0x121417, emissive: 0xffcf92, emissiveIntensity: 0, roughness: 0.5 });
   const shop = new THREE.MeshStandardMaterial({ color: 0x2b2320, emissive: 0xffc47a, emissiveIntensity: 0.5, roughness: 0.38, metalness: 0.1 });
-  return { plaster, brick, stone, trim, glass, lit, shop };
+  const [towerMap, towerEm] = towerFacadeTex();
+  const towerFacade = new THREE.MeshStandardMaterial({ map: towerMap, emissiveMap: towerEm, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.52, metalness: 0.16, envMapIntensity: 0.9 });
+  const towerRoof = new THREE.MeshStandardMaterial({ color: 0x565b62, roughness: 0.9, metalness: 0.08, side: THREE.DoubleSide });
+  return { plaster, brick, stone, trim, glass, lit, shop, towerFacade, towerRoof };
 }
 
 export function disposeGroup(g: THREE.Group) {
@@ -184,8 +317,8 @@ export function disposeGroup(g: THREE.Group) {
 }
 
 export function disposeArchMaterials(m: ArchMaterials) {
-  for (const x of [m.plaster, m.brick, m.stone, m.trim, m.glass, m.lit, m.shop]) {
-    x.map?.dispose(); x.dispose();
+  for (const x of [m.plaster, m.brick, m.stone, m.trim, m.glass, m.lit, m.shop, m.towerFacade, m.towerRoof]) {
+    x.map?.dispose(); x.emissiveMap?.dispose(); x.dispose();
   }
 }
 
@@ -302,8 +435,12 @@ export function buildBuildingsGeometry(blds: ArchBuilding[], lod: number, mats: 
     if (!b) bufs.set(k, (b = new Buf()));
     return b;
   };
+  const special: ArchBuilding[] = [];
   for (const b of blds) {
-    try { emitBuilding(b, lod, put); } catch { /* tek bina hatası şehri düşürmesin */ }
+    try {
+      if (b.kind === 'tower' && b.seed === FEATURE_TOWER_SEED) { special.push(b); continue; }
+      emitBuilding(b, lod, put);
+    } catch { /* tek bina hatası şehri düşürmesin */ }
   }
   const out: THREE.Mesh[] = [];
   for (const [k, buf] of bufs) {
@@ -314,6 +451,83 @@ export function buildBuildingsGeometry(blds: ArchBuilding[], lod: number, mats: 
     m.matrixAutoUpdate = false;
     out.push(m);
   }
+  for (const b of special) {
+    try { for (const m of buildFeatureTower(b, lod, mats)) out.push(m); } catch { /* tek bina hatası şehri düşürmesin */ }
+  }
+  return out;
+}
+
+/** Özel kule: podyum + daralan gövde + taç kütlesi, dört yüzü cephe dokusuyla.
+ *  Çarpışma ve LOD openworld'deki genel kutu mantığıyla aynı kalır. */
+function buildFeatureTower(b: ArchBuilding, lod: number, mats: ArchMaterials): THREE.Mesh[] {
+  const floorH = 3.7;
+  const floors = b.floors ?? Math.max(1, Math.round(b.h / floorH));
+  const podium = Math.min(3, Math.max(1, Math.round(floors * 0.16)));
+  const F = new Frame(b);
+  const tileH = 8 * floorH;
+  const pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [];
+  const rp: number[] = [], rn: number[] = [], ri: number[] = [];
+  const wall = (a: V3, bb: V3, c: V3, d: V3, nL: V3, u0: number, u1: number, v0: number, v1: number) => {
+    const base = pos.length / 3;
+    const n = F.N(nL[0], nL[1], nL[2]);
+    const q: [V3, number, number][] = [[a, u0, v0], [bb, u1, v0], [c, u1, v1], [d, u0, v1]];
+    for (const [pt, uu, vv] of q) { pos.push(pt[0], pt[1], pt[2]); nor.push(n[0], n[1], n[2]); uv.push(uu, vv); }
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const walls = (w: number, d: number, y0: number, y1: number) => {
+    const hw = w / 2, hd = d / 2;
+    const P = (lx: number, y: number, lz: number) => F.W(lx, y, lz);
+    const v0 = y0 / tileH, v1 = y1 / tileH;
+    const un = Math.max(1, Math.round(w / 12)), ux = Math.max(1, Math.round(d / 12));
+    wall(P(-hw, y0, hd), P(hw, y0, hd), P(hw, y1, hd), P(-hw, y1, hd), [0, 0, 1], 0, un, v0, v1);
+    wall(P(hw, y0, -hd), P(-hw, y0, -hd), P(-hw, y1, -hd), P(hw, y1, -hd), [0, 0, -1], 0, un, v0, v1);
+    wall(P(hw, y0, hd), P(hw, y0, -hd), P(hw, y1, -hd), P(hw, y1, hd), [1, 0, 0], 0, ux, v0, v1);
+    wall(P(-hw, y0, -hd), P(-hw, y0, hd), P(-hw, y1, hd), P(-hw, y1, -hd), [-1, 0, 0], 0, ux, v0, v1);
+  };
+  const roof = (w: number, d: number, y: number) => {
+    const hw = w / 2, hd = d / 2;
+    const base = rp.length / 3;
+    const n = F.N(0, 1, 0);
+    for (const pt of [F.W(-hw, y, -hd), F.W(hw, y, -hd), F.W(hw, y, hd), F.W(-hw, y, hd)]) { rp.push(pt[0], pt[1], pt[2]); rn.push(n[0], n[1], n[2]); }
+    ri.push(base, base + 2, base + 1, base, base + 3, base + 2);
+  };
+  const podH = podium * floorH;
+  const crownFloors = floors > 16 ? Math.min(2, floors - podium - 1) : 0;
+  const bodyFloors = Math.max(1, floors - podium - crownFloors);
+  const shrink = 0.72, shrink2 = 0.58;
+  const y0 = b.y0;
+  const bodyY0 = y0 + podH;
+  const bodyTop = bodyY0 + bodyFloors * floorH;
+  const topY = bodyTop + crownFloors * floorH;
+  // podyum (zemin eğimini kapatmak için 2.4 m aşağı taşar)
+  walls(b.w * 1.06, b.d * 1.06, y0 - 2.4, bodyY0);
+  roof(b.w * 1.06 + 0.24, b.d * 1.06 + 0.24, bodyY0 + 0.14);
+  walls(b.w * shrink, b.d * shrink, bodyY0, bodyTop);
+  if (crownFloors > 0) {
+    roof(b.w * shrink + 0.24, b.d * shrink + 0.24, bodyTop + 0.14);
+    walls(b.w * shrink2, b.d * shrink2, bodyTop, topY);
+    roof(b.w * shrink2 + 0.24, b.d * shrink2 + 0.24, topY + 0.14);
+  } else {
+    roof(b.w * shrink + 0.24, b.d * shrink + 0.24, topY + 0.14);
+  }
+  const out: THREE.Mesh[] = [];
+  const wg = new THREE.BufferGeometry();
+  wg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  wg.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  wg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  wg.setIndex(idx);
+  wg.computeBoundingSphere();
+  const wm = new THREE.Mesh(wg, mats.towerFacade);
+  wm.castShadow = lod === 0; wm.receiveShadow = true; wm.matrixAutoUpdate = false;
+  out.push(wm);
+  const rg = new THREE.BufferGeometry();
+  rg.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
+  rg.setAttribute('normal', new THREE.Float32BufferAttribute(rn, 3));
+  rg.setIndex(ri);
+  rg.computeBoundingSphere();
+  const rm = new THREE.Mesh(rg, mats.towerRoof);
+  rm.castShadow = lod === 0; rm.receiveShadow = true; rm.matrixAutoUpdate = false;
+  out.push(rm);
   return out;
 }
 

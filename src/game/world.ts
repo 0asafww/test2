@@ -272,6 +272,7 @@ export class World {
     this.winMats.push(this.open.windowMat);
     // Prosedürel binaların gece yanan pencere camları da saat döngüsüne bağlanır.
     this.winMats.push(this.open.archMats.lit);
+    this.winMats.push(this.open.archMats.towerFacade);
     for (const m of this.open.wetMaterials()) this.wetMats.push({ m, rough: m.roughness, metal: m.metalness, col: m.color.clone() });
     this.spots = buildSpots();
     this.buildDebrisPool();
