@@ -6,6 +6,7 @@ import { readSave } from './save';
 import { emitHud, OUTFITS } from './hudstate';
 import { SAVE_KEY, GFX_KEY } from './Game';
 import { TEX } from './glbmodels';
+import { FXU } from './shaderfx';
 
 import { GFX_PRESETS, GFX_VER, type Gfx } from './gfxpresets';
 export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
@@ -17,15 +18,15 @@ export function loadGfx(g: Game) {
     g.saveExists = !!readSave(SAVE_KEY, OUTFITS.length);
   } catch { /* */ }
   // ilk açılış: donanım tahmini
-  let preset: 'low' | 'medium' | 'high' = 'high';
+  let preset: 'lowest' | 'low' | 'medium' | 'high' = 'high';
   try {
     const nav = navigator as Navigator & { deviceMemory?: number };
     const mem = nav.deviceMemory ?? 8, cores = navigator.hardwareConcurrency || 4;
     const gl = g.renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
     const gpu = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
     const weakGpu = /Intel|HD Graphics|UHD|Mali|Adreno|PowerVR|SwiftShader|llvmpipe|Basic Render/i.test(gpu);
-    if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu) || mem <= 4 || cores <= 2 || g.isTouch) preset = 'low';
-    else if (weakGpu || mem <= 8 || cores <= 4) preset = 'medium';
+    if (/SwiftShader|llvmpipe|Basic Render/i.test(gpu) || mem <= 4 || cores <= 2 || g.isTouch) preset = 'lowest';
+    else if (weakGpu || mem <= 8 || cores <= 4) preset = 'low';
   } catch { /* */ }
   setPreset(g, preset);
 }
@@ -41,6 +42,8 @@ export function setGfx(g: Game, part: Partial<Gfx>) {
 export function saveGfx(g: Game) { try { localStorage.setItem(GFX_KEY, JSON.stringify(g.gfx)); } catch { /* */ } }
 export function applyGfx(g: Game) {
   const gf = g.gfx, w = window.innerWidth, h = window.innerHeight;
+  g.fx.density = gf.preset === 'lowest' ? 0.45 : gf.preset === 'low' ? 0.7 : 1;
+  FXU.uFx.value = gf.preset === 'high' ? 2 : gf.preset === 'medium' ? 1 : 0;
   g.renderer.shadowMap.autoUpdate = false;
   g.renderer.shadowMap.needsUpdate = true;
   const pr = (g.isTouch ? 1 : Math.min(window.devicePixelRatio || 1, gf.dpr)) * gf.scale;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Colliders, type Circ, clamp, WATER_Y, groundHeight } from './physics';
+import { FXU } from './shaderfx';
+import { Colliders, clamp, WATER_Y } from './physics';
 import { softTexture } from './fx';
 import { WM, waterDistGrid, hubRoadside } from './worldmap';
 import { MAP_N } from './mapgen';
@@ -119,9 +120,6 @@ export class World {
   viewNear = 150; viewFar = 300;
   detailRadius = 520;
   /** Çarpınca devrilen sokak lambaları ve trafik ışıkları (örnek indeksi + çarpışma dairesi). */
-  private breakables: { kind: 'lamp' | 'signal'; i: number; x: number; z: number; c: Circ; dead: boolean }[] = [];
-  private lampMeshes: THREE.InstancedMesh[] = [];
-  private signalMeshes: THREE.InstancedMesh[] = [];
   /** Devrilen direkler hazır havuzdan gelir: oyun sırasında geometri/materyal üretilmez. */
   private debrisFree: Record<'lamp' | 'signal', THREE.Group[]> = { lamp: [], signal: [] };
   private debrisActive: { g: THREE.Group; kind: 'lamp' | 'signal'; t: number }[] = [];
@@ -212,10 +210,11 @@ export class World {
         uSunCol: { value: new THREE.Color() }, uFog: { value: new THREE.Color() }, uNight: { value: 0 },
         uShore: { value: shoreTexture() },
         uWQ: { value: 2 },
+        uFx: FXU.uFx,
       },
       vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
       fragmentShader: `
-        varying vec3 vW; uniform float uTime,uNight; uniform vec3 uDeep,uShallow,uSkyTop,uSkyHor,uSunDir,uSunCol,uFog; uniform sampler2D uShore;
+        varying vec3 vW; uniform float uTime,uNight; uniform vec3 uDeep,uShallow,uSkyTop,uSkyHor,uSunDir,uSunCol,uFog; uniform sampler2D uShore; uniform float uFx;
         float wave(vec2 p, vec2 d, float k, float sp){ return dot(p,d)*k+uTime*sp; }
         void main(){
           vec2 p=vW.xz;
@@ -228,6 +227,8 @@ export class World {
           if(uWQ>0.5){ g+=vec2(0.28,-0.96)*cos(wave(p,vec2(0.28,-0.96),0.83,2.1))*0.03*(1.0-smoothstep(25.0,140.0,camd)); g+=vec2(-0.72,-0.69)*cos(wave(p,vec2(-0.72,-0.69),1.45,2.6))*0.018*(1.0-smoothstep(12.0,70.0,camd)); }
           if(uWQ>1.5){ g+=vec2(0.83,0.55)*cos(wave(p,vec2(0.83,0.55),2.7,3.4))*0.009*(1.0-smoothstep(6.0,36.0,camd)); }
           g*=mix(1.0,0.08,smoothstep(40.0,260.0,camd));
+          float fxk = clamp(uFx,0.0,2.0)*0.5;
+          g+=(vec2(cos(p.x*5.3+uTime*1.9+p.y*2.1),cos(p.y*6.1-uTime*1.6+p.x*1.7))*0.006+vec2(cos(p.x*11.0-uTime*2.7),cos(p.y*12.5+uTime*2.3))*0.003)*fxk*(1.0-smoothstep(8.0,60.0,camd));
           vec3 n=normalize(vec3(-g.x,1.0,-g.y));
           vec3 V=normalize(cameraPosition-vW);
           vec3 R=reflect(-V,n);
@@ -235,6 +236,8 @@ export class World {
           vec2 suv=clamp((vW.xz+1200.0)/2400.0,0.0,1.0); vec2 outv=max(abs(vW.xz)-1200.0,0.0); float dist=texture2D(uShore,suv).r+max(outv.x,outv.y);
           vec3 shallow=mix(uShallow*(0.4+0.6*(1.0-uNight)),uDeep,smoothstep(0.0,70.0,dist));
           vec3 col=mix(shallow,uDeep,smoothstep(10.0,120.0,dist));
+          float cau=pow(0.5+0.5*sin(p.x*1.7+sin(p.y*1.3+uTime)*2.0+uTime*0.8)*sin(p.y*1.9+sin(p.x*1.1-uTime*0.7)*2.0),6.0);
+          col+=vec3(0.08,0.18,0.16)*cau*(1.0-smoothstep(0.0,14.0,dist))*(1.0-uNight)*step(1.5,uFx);
           vec3 refl=mix(uSkyHor,uSkyTop,clamp(R.y,0.0,1.0));
           col=mix(col,refl,0.10+0.90*fres);
           float sss=pow(max(dot(-V,uSunDir),0.0),3.0)*(0.5+0.5*g.x*8.0)*(1.0-uNight)*smoothstep(0.0,0.5,uSunDir.y);
@@ -452,26 +455,17 @@ export class World {
   /** Araç çarpması: yakındaki sağlam sokak lambasını/trafik ışığını devirir. */
   breakNear(x: number, z: number, r = 12, imp = 6): 'lamp' | 'signal' | null {
     if (imp < 5) return null;
-    let best: { kind: 'lamp' | 'signal'; i: number; x: number; z: number; c: Circ; dead: boolean } | null = null, bd = r;
-    for (const b of this.breakables) {
-      if (b.dead) continue;
-      const d = Math.hypot(b.x - x, b.z - z);
-      if (d < bd) { bd = d; best = b; }
-    }
-    if (!best) return null;
-    best.dead = true;
-    best.c.r = 0; best.c.h = 0; best.c.x = 1e6; best.c.z = 1e6;   // çarpışma kutusundan çıkar
-    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    zero.setPosition(best.x, -80, best.z);
-    for (const im of best.kind === 'lamp' ? this.lampMeshes : this.signalMeshes) {
-      im.setMatrixAt(best.i, zero); im.instanceMatrix.needsUpdate = true;
-    }
-    const g = this.takeDebris(best.kind);
+    const rr = Math.min(r, 3.2);
+    let kind: 'lamp' | 'signal' = 'lamp';
+    let hit = this.open.breakLampNear(x, z, rr);
+    if (!hit) { hit = this.open.breakSignalNear(x, z, rr); kind = 'signal'; }
+    if (!hit) return null;
+    const g = this.takeDebris(kind);
     if (g) {
-      g.position.set(best.x, groundHeight(best.x, best.z), best.z);
+      g.position.set(hit.x, hit.y, hit.z);
       g.rotation.y = Math.random() * Math.PI * 2;
     }
-    return best.kind;
+    return kind;
   }
 
   /** Havuzdan hazır devrik direk al; yenisi yoksa en eskiyi geri kullan. */
@@ -550,10 +544,13 @@ export class World {
     if (!this.indoor) { this.sun.intensity = this.sunBase * (1 - 0.55 * this.wet); this.hemi.intensity = this.hemiBase * (1 - 0.25 * this.wet); }
     this.sky.position.copy(cam.position);
     this.open.update(target.x, target.z, this.detailRadius);
-    this.open.updateSignals(time);
+    this.open.updateSignals(dt, this.signalT);
     this.waterMat.uniforms.uTime.value = time;
     if (this.volClouds) (this.volClouds.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
     updateVegWind(time);
+    FXU.uFxT.value = time;
+    FXU.uFxSun.value.copy(this.sunDir);
+    FXU.uFxDay.value = 1 - this.waterMat.uniforms.uNight.value;
     this.focusX = target.x; this.focusZ = target.z;
     this.sun.target.position.copy(target);
     this.sun.position.copy(target).addScaledVector(this.sunTo, 220);

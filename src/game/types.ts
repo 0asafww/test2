@@ -8,7 +8,7 @@ export interface Car {
   hp: number; maxHp: number; driver: 'none' | 'ai' | 'cop' | 'player';
   mode: 'traffic' | 'chase' | 'idle' | 'dispatch' | 'bus';
   throttle: number; steer: number; brake: number; hand: boolean; steerCur: number;
-  pitch: number; roll: number; rollV: number; lastVF: number; lastGh?: number;
+  pitch: number; roll: number; rollV: number; lastVF: number; lampT?: number; jam?: number; lastGh?: number;
   tp?: number; tr?: number;
   nodeA: number; prevA: number; edge: number; edgeDir: number; pi: number;
   burn: number; dead: boolean; exploded: boolean; halfLen: number; halfW: number; keep: boolean;
@@ -39,7 +39,7 @@ export interface Ped {
   x: number; y: number; z: number; yaw: number; vx: number; vz: number; vy: number;
   hp: number; maxHp: number; state: PedState;
   edge: number; edgeDir: number; pi: number; prevA: number; nodeA: number; side: number; fear: number; thx: number; thz: number;
-  shootCd: number; keep: boolean; phase: number; deadT: number; hostile: boolean; speedMul: number;
+  zb?: import('./roadnet').Zebra; zs?: number; roadT?: number; zk?: number; rdT?: number; rdHere?: boolean; rdAhead?: boolean; rdDanger?: boolean; shootCd: number; keep: boolean; phase: number; deadT: number; hostile: boolean; speedMul: number;
   weapon: number; dmg: number; strafe: number; strafeT: number; fallT: number; losT: number; los: boolean;
   tough: boolean; dropped: boolean; aimPitch: number;
   /** Civilian police responding to an armed attacker without making the player wanted. */

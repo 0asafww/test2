@@ -10,6 +10,7 @@ import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
 import { JOB_PARCEL_USES, parcelDist } from './urbanparcels';
+import { SignalSystem } from './signals';
 
 type ParkSite = { x: number; z: number; hw: number; hd: number; y: number; seed: number };
 export type Seat = { x: number; z: number; y: number; yaw: number; park: boolean };
@@ -33,6 +34,7 @@ interface Chunk {
   detail: THREE.Group | null;
   bg: THREE.Group | null; blod: number;
   nb: number; nt: number;
+  lamps?: { im: THREE.InstancedMesh; pts: [number, number, number, number][] };
 }
 
 const C_GRASS = srgbHex(0x50783a), C_MEADOW = srgbHex(0x6b8a4a), C_DRY = srgbHex(0x9a9460), C_FOREST = srgbHex(0x3b5a38);
@@ -258,6 +260,8 @@ export class OpenWorld {
   readonly group = new THREE.Group();
   readonly buildings: Building[];
   private chunks: Chunk[] = [];
+  private sig: SignalSystem;
+  private brokenLamps = new Set<number>();
   private terrainMat: THREE.MeshStandardMaterial;
   private noiseTex: THREE.DataTexture;
   private roadMat: THREE.MeshStandardMaterial;
@@ -285,6 +289,8 @@ export class OpenWorld {
     this.waterMat = waterMat;
     this.lampMat = lampMat;
     this.scene.add(this.group);
+    this.sig = new SignalSystem(scene);
+    this.sig.build(WM.roads);
     const grain = canvasTexture(128, 128, (g) => {
       g.fillStyle = '#c8c8c8'; g.fillRect(0, 0, 128, 128);
       for (let i = 0; i < 3500; i++) { const v = 150 + Math.floor(Math.random() * 90); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.5); }
@@ -850,6 +856,10 @@ export class OpenWorld {
       const im = new THREE.InstancedMesh(this.lampGeo, this.lampMat, lampPts.length);
       const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc2 = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
       lampPts.forEach((l, k) => { q.setFromAxisAngle(up, -l[3]); p.set(l[0], l[1], l[2]); mat.compose(p, q, sc2); im.setMatrixAt(k, mat); });
+      const lk = ch.ci * 64 + ch.cj;
+      const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+      for (let k = 0; k < lampPts.length; k++) if (this.brokenLamps.has(lk * 8192 + k)) im.setMatrixAt(k, zero);
+      ch.lamps = { im, pts: lampPts };
       im.matrixAutoUpdate = false; im.frustumCulled = true;
       g.add(im);
     }
@@ -1049,7 +1059,27 @@ export class OpenWorld {
     for (const c of this.chunks) this.disposeDetail(c);
   }
 
-  updateSignals(_time: number) { /* traffic signals live in the remote's chunk system; no-op here */ }
+  updateSignals(dt: number, time: number) { this.sig.update(dt, time); }
+
+  breakSignalNear(x: number, z: number, r: number) { return this.sig.breakNear(x, z, r); }
+
+  breakLampNear(x: number, z: number, r: number): { x: number; y: number; z: number } | null {
+    for (const c of this.chunks) {
+      if (!c.lamps) continue;
+      const lk = c.ci * 64 + c.cj;
+      const pts = c.lamps.pts;
+      for (let k = 0; k < pts.length; k++) {
+        if (this.brokenLamps.has(lk * 8192 + k)) continue;
+        const l = pts[k];
+        if ((l[0] - x) ** 2 + (l[2] - z) ** 2 > r * r) continue;
+        this.brokenLamps.add(lk * 8192 + k);
+        c.lamps.im.setMatrixAt(k, new THREE.Matrix4().makeScale(0, 0, 0));
+        c.lamps.im.instanceMatrix.needsUpdate = true;
+        return { x: l[0], y: l[1], z: l[2] };
+      }
+    }
+    return null;
+  }
 
   wetMaterials() { return [this.roadMat]; }
 
@@ -1058,6 +1088,7 @@ export class OpenWorld {
   }
 
   dispose() {
+    this.sig.dispose();
     for (const c of this.chunks) {
       if (c.terrain) { this.group.remove(c.terrain); c.terrain.geometry.dispose(); c.terrain = null; }
       this.disposeDetail(c);
