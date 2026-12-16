@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ROADS } from './roadgraph';
 import type { Game } from './Game';
-import type { Car } from './types';
+import type { Car, Ped } from './types';
 import { clamp, angleDiff, damp, resolveCircle, groundHeight, inBounds, lineBlocked, rayBox, waterDepth, WATER_Y, boatBounds } from './physics';
 import { setShadow } from './glbmodels';
 
@@ -82,19 +82,36 @@ function aiDrive(g: Game, c: Car, dt: number) {
   else vt *= 1 - Math.min(0.5, Math.abs(diff) * 0.45);
 
   // Engel algılama
-  let block = false, playerBlock = false;
+  let block = false, playerBlock = false, swerve = 0, blocker: Ped | null = null;
   const look = 7 + Math.max(0, vF) * 0.9;
   const rx = -fz, rz = fx;
-  const chk = (x: number, z: number, wid: number, isPlayer = false) => {
+  const chk = (x: number, z: number, wid: number, isPlayer = false, ped?: Ped) => {
     const dx = x - c.x, dz = z - c.z;
     const lf = dx * fx + dz * fz, lr = dx * rx + dz * rz;
-    if (lf > 1 && lf < look && Math.abs(lr) < wid) { block = true; if (isPlayer) playerBlock = true; }
+    if (lf > 1 && lf < look && Math.abs(lr) < wid) { block = true; if (isPlayer) playerBlock = true; if (ped) blocker = ped; }
   };
-  for (const o of g.cars) if (o !== c && !(chasing && c.clear && o.driver === 'player' && !g.inCar)) chk(o.x, o.z, 2.4, o.driver === 'player');
-  if (!chasing || !c.clear || disp) {
-    for (const p of g.peds) if (p.state !== 'dead') chk(p.x, p.z, 2.1);
-    if (!g.inCar) chk(g.player.x, g.player.z, 1.9);
+  for (const o of g.cars) {
+    if (o === c || (chasing && c.clear && o.driver === 'player' && !g.inCar)) continue;
+    if (o.driver === 'none' && o.type !== 'boat' && Math.abs(o.vx) + Math.abs(o.vz) < 0.6) {
+      const dx = o.x - c.x, dz = o.z - c.z, lf = dx * fx + dz * fz, lr = dx * rx + dz * rz;
+      if (lf > 1 && lf < look) {
+        const wid = c.halfW + o.halfW + 0.35;
+        if (Math.abs(lr) < wid) { block = true; if (Math.abs(lr) > 0.25) swerve = Math.max(swerve, 1) * (lr > 0 ? -1 : 1); }
+        else if (Math.abs(lr) < wid + 1.2) swerve = lr > 0 ? -0.35 : 0.35;
+      }
+      continue;
+    }
+    chk(o.x, o.z, 2.4, o.driver === 'player');
   }
+  if (!chasing || !c.clear || disp) {
+    for (const p of g.peds) if (p.state !== 'dead') chk(p.x, p.z, 2.1, false, p);
+    if (!g.inCar) chk(g.player.x, g.player.z, 1.9, true);
+  }
+  if (blocker && c.blocked > 2.2) {
+    const bp = blocker as Ped;
+    bp.state = 'flee'; bp.fear = 5; bp.thx = c.x; bp.thz = c.z;
+  }
+  if (swerve !== 0 && c.blocked > 1.5) steer = clamp(steer + swerve * 0.9, -1, 1);
   let thr = clamp((vt - vF) * 0.5, -1, 1), brake = 0;
   if (block && (playerBlock || !(chasing && c.clear && g.stars >= 2 && look > 12))) { thr = 0; brake = 1; c.blocked += dt; } else c.blocked = Math.max(0, c.blocked - dt);
   if (vF > vt + 4) brake = 0.5;
@@ -105,6 +122,12 @@ function aiDrive(g: Game, c: Car, dt: number) {
   if (Math.abs(vF) < 1 && thr > 0.2 && !block) c.stuck += dt; else c.stuck = Math.max(0, c.stuck - dt);
   if (c.blocked > 4.5 && !chasing) { c.blocked = 0; c.reverse = 1.2; c.revSteer = Math.random() < 0.5 ? -1 : 1; }
   if (c.stuck > 1.6) { c.stuck = 0; c.reverse = 1.3; c.revSteer = Math.random() < 0.5 ? -1 : 1; }
+  c.jam = block && Math.abs(vF) < 0.5 ? (c.jam ?? 0) + dt : Math.max(0, (c.jam ?? 0) - dt * 2);
+  if (c.jam > 9 && c.reverse <= 0) { c.jam = 5; c.reverse = 2; c.revSteer = Math.random() < 0.5 ? -1 : 1; }
+  if (c.jam > 6 && !c.keep && !disp) {
+    const cd = Math.hypot(c.x - g.camera.position.x, c.z - g.camera.position.z);
+    if (cd > 70) { g.removeCar(c); return; }
+  }
   if (c.reverse > 0) { c.reverse -= dt; thr = -0.8; brake = 0; steer = c.revSteer; }
   c.throttle = thr; c.steer = steer; c.brake = brake; c.hand = false;
 }
@@ -284,6 +307,18 @@ export function stepCar(g: Game, c: Car, dt: number) {
         const nr = hit.nx * rx2 + hit.nz * rz2;
         c.yawRate -= Math.sign(o || 1) * nr * imp * 0.1;
         if (imp > 2.5) g.carImpact(c, imp, pt.x, pt.z);
+      }
+    }
+  }
+  const sp2 = c.vx * c.vx + c.vz * c.vz;
+  if (sp2 > 25 && !c.dead) {
+    c.lampT = (c.lampT ?? 0) - dt;
+    if (c.lampT <= 0) {
+      c.lampT = 0.08;
+      const spd = Math.sqrt(sp2), bx = c.x + fx2 * c.halfLen * 0.85, bz = c.z + fz2 * c.halfLen * 0.85;
+      if (g.world.breakNear(bx, bz, 1.9, spd)) {
+        c.vx *= 0.82; c.vz *= 0.82;
+        g.carImpact(c, Math.min(spd * 0.45, 12), bx, bz);
       }
     }
   }

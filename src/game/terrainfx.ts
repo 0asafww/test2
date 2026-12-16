@@ -1,3 +1,4 @@
+import { FXU, INTERIOR_FRAG } from './shaderfx';
 import * as THREE from 'three';
 
 export function srgbToLinear(c: number) {
@@ -92,6 +93,53 @@ const DETAIL = `
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 1.12, 0.7), clover * 0.5);
 }
 `;
+
+let shared: THREE.DataTexture | null = null;
+export function sharedNoise() {
+  if (!shared) shared = createNoiseTexture(256);
+  return shared;
+}
+
+const WALL = `
+float wRough = 1.0;
+{
+  float dv = length(vViewPosition);
+  float nearK = 1.0 - smoothstep(10.0, 60.0, dv);
+  float midK = 1.0 - smoothstep(40.0, 220.0, dv);
+  vec4 na = texture2D(uNoise, vWP.xz * 0.021 + vec2(vWP.y * 0.013, 0.17));
+  vec4 nb = texture2D(uNoise, vec2((vWP.x + vWP.z) * 0.9, vWP.y * 0.07) + 0.31);
+  vec4 nc = texture2D(uNoise, vec2(vWP.x + vWP.z, vWP.y) * 1.7 + 0.57);
+  float streak = smoothstep(0.55, 0.9, nb.g) * smoothstep(0.35, 0.75, na.r);
+  float lum = 1.0 + (na.b - 0.5) * 0.24 * midK + (nc.a - 0.5) * 0.2 * nearK;
+  diffuseColor.rgb *= lum * (1.0 - streak * 0.2 * midK);
+  wRough = 0.85 + 0.3 * nc.r;
+}
+`;
+
+const WP_VERT = `
+#ifdef USE_INSTANCING
+vWP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+#else
+vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;
+#endif
+`;
+
+export function patchWall(mat: THREE.MeshStandardMaterial) {
+  const noise = sharedNoise();
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uNoise = { value: noise };
+    sh.uniforms.uFx = FXU.uFx;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WP_VERT);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nuniform sampler2D uNoise;\nuniform float uFx;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + WALL)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + INTERIOR_FRAG)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * wRough, 0.04, 1.0);');
+  };
+  mat.customProgramCacheKey = () => 'wallfx2';
+}
 
 export function patchTerrain(mat: THREE.MeshStandardMaterial, noise: THREE.Texture) {
   mat.onBeforeCompile = (sh) => {

@@ -395,7 +395,7 @@ export class Game {
   fogCanvas: HTMLCanvasElement | null = null;
   fogCount = -1;
   mapCtx: CanvasRenderingContext2D | null = null;
-  mapS = 0.6; mapR = 0.6;
+  mapS = 0.6; mapR = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 1.1 : 1.6;
   pointerLocked = false;
   private disposed = false;
   private raycasterDir = new THREE.Vector3();
@@ -521,6 +521,7 @@ export class Game {
     this.mapCanvas.width = Math.ceil((MAP_HALF * 2 + 120) * this.mapS * this.mapR);
     this.mapCanvas.height = Math.ceil(MAP_HALF * 2 * this.mapS * this.mapR);
     this.buildMapCanvas(); this.loadDisc(); this.loadOpts(); this.audio.loadVol();
+    this.fx.prewarm(this.renderer, this.scene, this.camera);
 
     this.missions = buildMissions(this);
     this.loadGfx();
@@ -1028,7 +1029,11 @@ export class Game {
     const roll = Math.random();
     const type: CarType = roll < 0.4 ? 'sedan' : roll < 0.6 ? 'suv' : roll < 0.72 ? 'taxi' : roll < 0.8 ? 'van' : roll < 0.9 ? 'sport' : 'police';
     const color = type === 'taxi' ? 0xf0b020 : type === 'police' ? 0x15151a : pick(CAR_COLORS);
-    if (Math.random() < 0.2 && type !== 'police') return this.spawnCar(type, color, r.x, r.z, r.yaw, 'none', 'idle');
+    if (Math.random() < 0.2 && type !== 'police') {
+      const e = WM.roads.edges[r.edge];
+      const q = ROADS.spotOff(r.edge, r.i, r.dir, Math.max(2.2, e.width * 0.5 - 1.3));
+      return this.spawnCar(type, color, q.x, q.z, q.yaw, 'none', 'idle');
+    }
     const c = this.spawnCar(type, color, r.x, r.z, r.yaw, 'ai', 'traffic');
     ROADS.adopt(c, r);
     const sp = rand(5, 10); c.vx = Math.sin(r.yaw) * sp; c.vz = Math.cos(r.yaw) * sp;
@@ -1124,7 +1129,7 @@ export class Game {
     if (this.hudT > 0.12) { this.hudT = 0; this.emitHud(); }
     this.updateGps(dt);
     this.mmT += dt;
-    if (this.mode === 'playing' && this.mmT > 0.15) { this.mmT = 0; this.drawMinimap(); }
+    if (this.mode === 'playing' && this.mmT > 0.05) { this.mmT = 0; this.drawMinimap(); }
   }
   private mmT = 0;
   private wasInside = false;
@@ -2727,7 +2732,7 @@ export class Game {
       else if (p.kind === 'cop' && !p.hostile && p.state !== 'dead') idleCops++;
     }
     if (this.spawnT <= 0 && normal < this.gfx.traffic) { this.spawnT = 0.7; this.spawnTraffic(110, 260); }
-    if (this.stars === 0 && this.spawnT <= 0 && Math.random() < 0.02) this.spawnTraffic(120, 260);
+    if (this.stars === 0 && this.spawnT <= 0 && normal < this.gfx.traffic && Math.random() < 0.02) { this.spawnT = 0.7; this.spawnTraffic(120, 260); }
     if (this.pedSpawnT <= 0 && civs < Math.round(this.gfx.peds * ((this.hour >= 23 || this.hour < 5) ? 0.4 : (this.hour >= 21.5 || this.hour < 6.5) ? 0.65 : 1))) { this.pedSpawnT = 0.5; this.spawnAmbientPed(55, 160); }
     if (this.stars === 0 && Math.random() < 0.004 && idleCops < 2) this.spawnAmbientCop(90, 170);
     for (let i = this.cars.length - 1; i >= 0; i--) {
