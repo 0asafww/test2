@@ -65,3 +65,34 @@ export const INTERIOR_FRAG = `
   totalEmissiveRadiance *= mix(vec3(1.0), tint * lvl * shade * 1.15, mixK);
 }
 `;
+
+const BODY_COLOR = `
+{
+  float nearK = 1.0 - smoothstep(4.0, 18.0, length(vViewPosition));
+  float weave = 0.5 + 0.5 * sin(vWPb.y * 220.0) * sin((vWPb.x + vWPb.z) * 220.0);
+  diffuseColor.rgb *= 1.0 + (weave - 0.5) * 0.09 * min(uFx, 1.0) * nearK;
+}
+`;
+
+const BODY_EMIT = `
+{
+  vec3 Nb = normalize(vNormal);
+  float fr = pow(1.0 - max(dot(Nb, normalize(vViewPosition)), 0.0), 3.0);
+  totalEmissiveRadiance += diffuseColor.rgb * fr * 0.22 * min(uFx, 2.0) * uFxDay;
+}
+`;
+
+export function patchBody(mat: THREE.MeshStandardMaterial) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uFx = FXU.uFx;
+    sh.uniforms.uFxDay = FXU.uFxDay;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPb;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPb = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uFx;\nuniform float uFxDay;\nvarying vec3 vWPb;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + BODY_COLOR)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + BODY_EMIT);
+  };
+  mat.customProgramCacheKey = () => 'bodyfx1';
+}
