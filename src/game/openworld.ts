@@ -418,6 +418,28 @@ export function buildTerrainData(o: TerrainBuildOptions): TerrainMeshData {
       else idx.push(a, b, sa, b, sb, sa);
     }
   }
+  // Kavşaklarda iki yolun profili farklı yüksekte olabilir; iki profilin arasındaki
+  // dikişi geçen üçgen asfaltın üstüne taşabilir. Yalnız bu üçgenin köşeleri
+  // çoğaltılıp en alçak asfaltın altına (1 cm payla) indirilir; yol şeridinin
+  // altında kaldığı için görünmez, komşu arazi üçgenleri değişmez.
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2];
+    const gx = (pos[a * 3] + pos[b * 3] + pos[c * 3]) / 3;
+    const gz = (pos[a * 3 + 2] + pos[b * 3 + 2] + pos[c * 3 + 2]) / 3;
+    const p = roads.profileAt(gx, gz);
+    if (!p || p.d > p.lane - 0.2) continue;
+    const surf = p.y + ROAD_LIFT;
+    const ty = (pos[a * 3 + 1] + pos[b * 3 + 1] + pos[c * 3 + 1]) / 3;
+    if (ty < surf - 0.002) continue;
+    const drop = ty - surf + 0.003, base = pos.length / 3;
+    for (const k of [a, b, c]) {
+      pos.push(pos[k * 3], pos[k * 3 + 1] - drop, pos[k * 3 + 2]);
+      nor.push(nor[k * 3], nor[k * 3 + 1], nor[k * 3 + 2]);
+      col.push(col[k * 3], col[k * 3 + 1], col[k * 3 + 2]);
+      uv.push(uv[k * 2], uv[k * 2 + 1]);
+    }
+    idx[t] = base; idx[t + 1] = base + 1; idx[t + 2] = base + 2;
+  }
   return { pos, nor, col, uv, idx };
 }
 
