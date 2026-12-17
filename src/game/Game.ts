@@ -57,11 +57,11 @@ const GradeShader = {
     float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
     void main(){
       vec2 uv=vUv; vec2 c=uv-0.5; float r2=dot(c,c);
-      float ca=0.0012+speed*0.004*r2*4.0;
+      // Hız efekti: renk kayması çok hafif; kopya örnekleme (hayalet iz) kaldırıldı.
+      float ca=0.0012+speed*0.0016*r2*4.0;
       vec3 col;
       if(lite>0.5){ col=texture2D(tDiffuse,uv).rgb; }
       else { col.r=texture2D(tDiffuse,uv+c*ca).r; col.g=texture2D(tDiffuse,uv).g; col.b=texture2D(tDiffuse,uv-c*ca).b; }
-      if(speed>0.05&&lite<0.5){ vec3 acc=col; for(int i=1;i<5;i++){ acc+=texture2D(tDiffuse,uv-c*float(i)*0.013*speed).rgb; } col=acc/5.0; }
       // keskinleştirme (CAS benzeri): komşu ortalamasından fark
       vec2 px=vec2(1.0)/vec2(textureSize(tDiffuse,0));
       vec3 nb=(texture2D(tDiffuse,uv+vec2(px.x,0.)).rgb+texture2D(tDiffuse,uv-vec2(px.x,0.)).rgb+texture2D(tDiffuse,uv+vec2(0.,px.y)).rgb+texture2D(tDiffuse,uv-vec2(0.,px.y)).rgb)*0.25;
@@ -74,7 +74,7 @@ const GradeShader = {
       col=(col-0.5)*1.05+0.5;
       col=mix(col,col*col*(3.0-2.0*col),0.1);
       col*=mix(vec3(0.99,0.98,1.03),vec3(1.03,1.0,0.96),smoothstep(0.2,0.8,l));
-      col*=1.0-smoothstep(0.12,0.75,r2)*0.24;
+      col*=1.0-smoothstep(0.12,0.75,r2)*(0.24+speed*0.12);
       col+=(h(uv*vec2(1000.0,700.0)+time)-0.5)*0.014;
       col=mix(col,col*vec3(1.25,0.55,0.55),hurt*0.55);
       col=mix(col,vec3(l)*vec3(1.0,0.82,0.8),dead*0.92);
