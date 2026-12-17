@@ -387,6 +387,7 @@ export interface HumanModel {
   elbowL?: THREE.Group; elbowR?: THREE.Group;
   guns: THREE.Group[];
   anim?: import('./glbmodels').GlbAnim;
+  skinned?: boolean;
 }
 function part(geo: THREE.BufferGeometry, m: THREE.Material, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0, shadow = true) {
   const me = new THREE.Mesh(geo, m);
