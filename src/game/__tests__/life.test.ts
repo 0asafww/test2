@@ -2,7 +2,7 @@
 // program (sabah evden çıkış → iş, akşam işten çıkış → uğrak → ev), bina içi
 // kalma, görev merkezleri (polis/sağlık/itfaiye) ve meslek park noktaları.
 import { describe, expect, it } from 'vitest';
-import { VENUES, type VenueId } from '../physics';
+import { CAFE, VENUES, type VenueId } from '../physics';
 import { ROOMS } from '../venuedef';
 import { WM } from '../worldmap';
 import { houseDoor, houseSites } from '../housing';
@@ -83,9 +83,10 @@ describe('NPC günlük yaşamı', () => {
     // Ev/iş/uğrak kapıları bir mekânın iç mekânıyla uyumludur (mekânlar tanımlı).
     for (const d of sets.works) {
       if ((bizIds as readonly string[]).includes(d.id)) {
-        const venue = BIZ_SPECS[d.id as keyof typeof BIZ_SPECS].venue as VenueId;
-        expect(VENUES[venue], d.id).toBeTruthy();
-        if (d.id !== 'cafe') expect(ROOMS[venue], d.id).toBeTruthy();
+        const venue = BIZ_SPECS[d.id as keyof typeof BIZ_SPECS].venue;
+        if (venue === 'cafe') { expect(CAFE, d.id).toBeTruthy(); continue; }
+        expect(VENUES[venue as VenueId], d.id).toBeTruthy();
+        expect(ROOMS[venue as VenueId], d.id).toBeTruthy();
       }
     }
   });

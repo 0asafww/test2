@@ -43,16 +43,10 @@ function triY(d: TerrainMeshData, a: number, b: number, c: number, x: number, z:
   return ay * l1 + by * l2 + cy * l3;
 }
 
-/** Asfalt yüzeyi: en yakın parça üzerinde yükseklik ve yanal uzaklık. */
-function surfaceOf(e: (typeof net.edges)[number], x: number, z: number) {
-  let bd = Infinity, y = 0;
-  for (let i = 0; i + 1 < e.xs.length; i++) {
-    const ax = e.xs[i], az = e.zs[i], dx = e.xs[i + 1] - ax, dz = e.zs[i + 1] - az;
-    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
-    const dd = Math.hypot(ax + dx * t - x, az + dz * t - z);
-    if (dd < bd) { bd = dd; y = e.ys[i] + (e.ys[i + 1] - e.ys[i]) * t; }
-  }
-  return { d: bd, y: y + ROAD_LIFT };
+/** Asfalt yüzeyi: profilden (segment projeksiyonu) asfaltın üst kotu. */
+function surfaceOf(x: number, z: number) {
+  const p = net.profileAt(x, z);
+  return p ? p.y + ROAD_LIFT : 0;
 }
 
 /** Üçgenin tamamı bir yolun asfalt şeridinin içinde mi? */
@@ -108,9 +102,9 @@ describe('arazi örgüsü (gerçek üçgenler)', () => {
           const gz = (d.pos[a * 3 + 2] + d.pos[b * 3 + 2] + d.pos[cc * 3 + 2]) / 3;
           if (!insideAsphalt(gx, gz)) continue;
           const y = triY(d, a, b, cc, gx, gz);
-          const surf = surfaceOf(edgeNearest(gx, gz), gx, gz);
+          const surf = surfaceOf(gx, gz);
           // Asfalt üst yüzeyinin altında kalmalı (üstüne çıkmak = çimen duvarı).
-          expect(y).toBeLessThan(surf.y);
+          expect(y).toBeLessThan(surf);
           checked++;
         }
       }
@@ -139,9 +133,3 @@ describe('arazi örgüsü (gerçek üçgenler)', () => {
     expect(found).toBeGreaterThan(0);
   });
 });
-
-/** (x,z) noktasına en yakın kenar (asfalt yüksekliğini ölçmek için). */
-function edgeNearest(x: number, z: number) {
-  const hit = net.nearest(x, z, 40, true);
-  return net.edges[hit ? hit.edge : 0];
-}

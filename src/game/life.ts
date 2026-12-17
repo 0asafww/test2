@@ -108,10 +108,10 @@ const nh = (h: number) => ((h % 24) + 24) % 24;
 export function routineGoal(sc: { home: PedDoor; work: PedDoor; visit: PedDoor }, h: number, cur?: RoutineName | null): RoutineGoal | null {
   const hh = nh(h);
   if (hh >= 6.5 && hh < 9.5) return { name: 'iş', door: sc.work };
-  if (hh >= 17.5 && hh < 20.5) return { name: 'ziyaret', door: sc.visit };
+  if (hh >= 17.5 && hh < 20) return { name: 'ziyaret', door: sc.visit };
   if (hh >= 21.5 || hh < 5.5) return { name: 'ev', door: sc.home };
   if (cur === 'iş' && hh >= 9.5 && hh < 17.5) return { name: 'iş', door: sc.work };
-  if (cur === 'ziyaret' && hh >= 20.5 && hh < 21.3) return { name: 'ziyaret', door: sc.visit };
+  if (cur === 'ziyaret' && hh >= 20 && hh < 21.3) return { name: 'ziyaret', door: sc.visit };
   if (cur === 'ev' && hh >= 5.5 && hh < 6.5) return { name: 'ev', door: sc.home };
   return null;
 }
