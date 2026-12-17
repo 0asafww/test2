@@ -4,10 +4,17 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { HumanModel } from './models';
 import type { GlbAnim } from './glbmodels';
 
-type Entry = { scene: THREE.Group; clips: Map<string, THREE.AnimationClip>; female: boolean; height: number };
+export type AraRole = 'civ' | 'cop' | 'swat' | 'gang' | 'boss';
+type Entry = { scene: THREE.Group; clips: Map<string, THREE.AnimationClip>; female: boolean; height: number; role: AraRole };
 
 const URLS = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, () => Promise<string>> }).glob('../assets/models/ara/*.glb', { query: '?url', import: 'default' });
 const FEMALE = new Set(['athletic_woman', 'businesswoman', 'female_executive', 'beach_girl', 'party_girl', 'garden_party_guest', 'power_lawyer']);
+const ROLES: Record<string, AraRole> = {
+  detective: 'cop', american_sheriff: 'cop', police_officer_usa: 'cop', security_guard: 'cop',
+  soldier: 'swat', bodyguard: 'swat',
+  gangster: 'gang', miami_dealer: 'gang', prison_escapee: 'gang', masked_robber: 'gang',
+  mob_boss: 'boss',
+};
 const LOADED: Entry[] = [];
 let started = false;
 
@@ -15,10 +22,11 @@ export const araCount = () => LOADED.length;
 
 function interleave(keys: string[]) {
   const f = keys.filter((k) => FEMALE.has(k.split('/').pop()!.replace('.glb', '')));
-  const m = keys.filter((k) => !f.includes(k));
+  const armed = keys.filter((k) => ROLES[k.split('/').pop()!.replace('.glb', '')]);
+  const m = keys.filter((k) => !f.includes(k) && !armed.includes(k));
   const out: string[] = [];
   for (let i = 0; i < Math.max(f.length, m.length); i++) { if (m[i]) out.push(m[i]); if (f[i]) out.push(f[i]); }
-  return out;
+  return [...out.slice(0, 6), ...armed, ...out.slice(6)];
 }
 
 export async function loadAraAssets() {
@@ -31,22 +39,29 @@ export async function loadAraAssets() {
       const gltf = await loader.loadAsync(url);
       const name = key.split('/').pop()!.replace('.glb', '');
       const clips = new Map<string, THREE.AnimationClip>();
-      for (const c of gltf.animations) clips.set(c.name.toLowerCase(), c);
+      for (const c of gltf.animations) {
+        const n = c.name.toLowerCase();
+        const armedKey = /^(pistol|rifle) idle/.test(n) ? 'a_idle' : /^(pistol|rifle) aim/.test(n) ? 'a_aim' : /^(pistol|rifle) walk/.test(n) ? 'a_walk' : /^(pistol|rifle) run/.test(n) ? 'a_run' : null;
+        clips.set(armedKey ?? n, c);
+      }
       const box = new THREE.Box3().setFromObject(gltf.scene);
       const height = Math.max(0.5, box.max.y - box.min.y);
-      LOADED.push({ scene: gltf.scene, clips, female: FEMALE.has(name), height });
+      LOADED.push({ scene: gltf.scene, clips, female: FEMALE.has(name), height, role: ROLES[name] ?? 'civ' });
     } catch (e) {
       console.warn('[ara] model yuklenemedi', key, e);
     }
   }
 }
 
-export function makeHumanA(female: boolean): HumanModel | null {
-  const pool = LOADED.filter((e) => e.female === female);
-  const e = pool.length ? pool[Math.floor(Math.random() * pool.length)] : LOADED.length ? LOADED[Math.floor(Math.random() * LOADED.length)] : null;
-  if (!e) return null;
+export function makeHumanA(female: boolean, role: AraRole = 'civ'): HumanModel | null {
+  const byRole = LOADED.filter((e) => e.role === role);
+  const pool = role === 'civ' ? byRole.filter((e) => e.female === female) : byRole;
+  const list = pool.length ? pool : role === 'civ' ? byRole : [];
+  if (!list.length) return null;
+  const e = list[Math.floor(Math.random() * list.length)];
+  const armed = role !== 'civ';
   const root = SkeletonUtils.clone(e.scene) as THREE.Group;
-  const target = (female ? 1.66 : 1.78) * (0.95 + Math.random() * 0.1);
+  const target = (armed ? (role === 'boss' ? 1.84 : 1.8) : female ? 1.66 : 1.78) * (0.96 + Math.random() * 0.08);
   const holder = new THREE.Group();
   holder.scale.setScalar(target / e.height);
   holder.add(root);
@@ -64,15 +79,16 @@ export function makeHumanA(female: boolean): HumanModel | null {
     pose: 'none', pitch: 0, air: false,
     play(c, s) { want = c === 'dance' ? 'idle' : c; ts = s; },
     update(dt) {
-      const name = anim.pose === 'cower' || anim.pose === 'sit' ? 'crouch idle' : anim.pose === 'phone' ? 'phone call' : want;
-      const next = act.get(name) ?? act.get('idle');
+      let name = anim.pose === 'cower' || anim.pose === 'sit' ? 'crouch idle' : anim.pose === 'phone' && !armed ? 'phone call' : want;
+      if (armed && name === want) name = anim.pose === 'aim' ? 'a_aim' : anim.pose === 'up' ? 'idle' : 'a_' + want;
+      const next = act.get(name) ?? act.get(want) ?? act.get('idle');
       if (!next) return;
       if (next !== cur) {
         next.reset().fadeIn(0.2).play();
         if (cur) cur.fadeOut(0.2);
         cur = next;
       }
-      cur.timeScale = name === 'walk' || name === 'run' ? Math.max(0.5, ts) : 1;
+      cur.timeScale = name.endsWith('walk') || name.endsWith('run') ? Math.max(0.5, ts) : 1;
       mixer.update(dt);
     },
   };
