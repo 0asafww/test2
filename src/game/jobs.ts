@@ -14,7 +14,6 @@ import type { Parcel } from './urbanparcels';
 import { groundHeight, rand, clamp } from './physics';
 import { propGeo, propMaterial } from './streetprops';
 import type { Car, Ped } from './types';
-import type { CarType } from './models';
 import { ROADS } from './roadgraph';
 import { jobPark, type JobPark } from './life';
 

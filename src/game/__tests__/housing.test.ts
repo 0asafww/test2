@@ -73,7 +73,7 @@ describe('satılık evler', () => {
       const hit = WM.roads.nearest(s.doorX, s.doorZ, 70, true);
       expect(hit, `ev ${s.i} yol`).not.toBeNull();
       for (let j = i + 1; j < sites.length; j++) {
-        expect(Math.hypot(s.cx - sites[j].cx, s.cz - sites[j].cz), `ev ${s.i}/${s.j}`).toBeGreaterThan(20);
+        expect(Math.hypot(s.cx - sites[j].cx, s.cz - sites[j].cz), `ev ${s.i}/${sites[j].i}`).toBeGreaterThan(20);
       }
     }
   });
