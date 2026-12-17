@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Game } from './Game';
 import { INT } from './physics';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { makeExitDoor } from './exitdoor';
 
 type GameId = 'bowl' | 'hoop' | 'dart';
 export interface MiniView { title: string; text: string; meter: number; lo: number; hi: number; score: number; shots: number }
@@ -16,6 +17,8 @@ const lathe = (pts: [number, number][], seg = 12) => new THREE.LatheGeometry(pts
 export class Interior {
   group = new THREE.Group();
   inside = false;
+  /** Çıkış karartması sürerken ikinci çıkış başlamasın. */
+  private leaving = false;
   private ret = { x: 0, z: 0 };
   private cur: { id: GameId; shots: number; score: number; meter: number; dir: number; phase: 'aim' | 'fly'; t: number; total: number } | null = null;
   private anim: ((dt: number) => boolean) | null = null;
@@ -43,6 +46,7 @@ export class Interior {
   // ------------------------------------------------------------ giriş / çıkış
   enter() {
     const g = this.g;
+    this.leaving = false;
     this.ret = { x: g.player.x, z: g.player.z };
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
@@ -63,6 +67,8 @@ export class Interior {
     this.inside = false; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true); this.light1.intensity = 0; this.light2.intensity = 0;
   }
   exit() {
+    if (this.leaving) return;
+    this.leaving = true;
     this.cancel();
     const g = this.g;
     // Çıkışta kısa kararma/açılma efekti (diğer mekanlarla aynı).
@@ -71,11 +77,24 @@ export class Interior {
     document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
-      const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3);
-      g.teleportPlayer(sx, sz, 0);
-      this.inside = false; g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true); this.light1.intensity = 0; this.light2.intensity = 0;
-      requestAnimationFrame(() => { overlay.style.opacity = '0'; });
-      setTimeout(() => overlay.remove(), 260);
+      try {
+        const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3, 1.0);
+        g.teleportPlayer(sx, sz, 0);
+        this.inside = false; g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true); this.light1.intensity = 0; this.light2.intensity = 0;
+        g.snapCamera();
+      } catch {
+        try {
+          this.forceExit();
+          const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3, 1.0);
+          g.teleportPlayer(sx, sz, 0);
+          g.snapCamera();
+        } catch { /* */ }
+      } finally {
+        this.leaving = false;
+        requestAnimationFrame(() => { overlay.style.opacity = '0'; });
+        setTimeout(() => overlay.remove(), 260);
+        setTimeout(() => overlay.remove(), 900);
+      }
     }, 220);
   }
   cancel() { this.cur = null; this.anim = null; this.resetPins(); this.ball.visible = false; this.hoopBall.visible = false; this.dart.visible = false; }
@@ -188,6 +207,8 @@ export class Interior {
     const wm = new THREE.MeshStandardMaterial({ map: wallT, roughness: 0.8, side: THREE.DoubleSide });
     const wall = (w: number, x: number, z: number, ry: number) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, H), wm); m.position.set(x, H / 2, z); m.rotation.y = ry; G.add(m); };
     wall(hx * 2, X, Z - hz, 0); wall(hx * 2, X, Z + hz, Math.PI); wall(hz * 2, X - hx, Z, Math.PI / 2); wall(hz * 2, X + hx, Z, -Math.PI / 2);
+    // Güney duvarında görünür çıkış kapısı (çıkış noktasının arkasında).
+    G.add(makeExitDoor(X, Z + hz - 0.04));
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(hx * 2, hz * 2).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x3a2d66, roughness: 1 }));
     ceil.position.set(X, H, Z); G.add(ceil);
     // neon çizgiler (tavan)

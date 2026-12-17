@@ -1275,9 +1275,9 @@ export class Game {
     // sınırlarının 3 m dışına çıkıldıysa bayrak zorla kapatılır.
     {
       const V = this.venues?.inside && this.venues.current ? VENUES[this.venues.current] : null;
-      if (V && (Math.abs(pl.x - V.x) > V.hx + 3 || Math.abs(pl.z - V.z) > V.hz + 3)) { this.venues.forceExit(); this.toast('Mekândan çıktın'); }
-      if (this.cafe?.inside && (Math.abs(pl.x - CAFE.x) > CAFE.hx + 3 || Math.abs(pl.z - CAFE.z) > CAFE.hz + 3)) { this.cafe.forceExit(); this.toast('Kafeden çıktın'); }
-      if (this.interior?.inside && (Math.abs(pl.x - INT.x) > INT.hx + 3 || Math.abs(pl.z - INT.z) > INT.hz + 3)) { this.interior.forceExit(); this.toast('Eğlence merkezinden çıktın'); }
+      if (V && (Math.abs(pl.x - V.x) > V.hx + 3 || Math.abs(pl.z - V.z) > V.hz + 3)) this.venues.exit();
+      if (this.cafe?.inside && (Math.abs(pl.x - CAFE.x) > CAFE.hx + 3 || Math.abs(pl.z - CAFE.z) > CAFE.hz + 3)) this.cafe.exit();
+      if (this.interior?.inside && (Math.abs(pl.x - INT.x) > INT.hx + 3 || Math.abs(pl.z - INT.z) > INT.hz + 3)) this.interior.exit();
     }
     if (this.autoReloadT > 0) { this.autoReloadT -= dt; if (this.autoReloadT <= 0) this.reload(); }
     this.updateDialog(dt);

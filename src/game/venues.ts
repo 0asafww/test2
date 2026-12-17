@@ -9,6 +9,7 @@ import { ROOMS } from './venuedef';
 import { cloneProp, makeHumanQ } from './glbmodels';
 import type { HumanModel } from './models';
 import { HOUSES } from './housing';
+import { makeExitDoor } from './exitdoor';
 
 function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, rep: [number, number]) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
@@ -19,6 +20,8 @@ const std = (color: number, rough = 0.7, metal = 0) => new THREE.MeshStandardMat
 export class Venues {
   group = new THREE.Group();
   current: VenueId | null = null;
+  /** Çıkış karartması sürerken ikinci kez çıkış başlamasın (karartma takılmasın). */
+  private leaving = false;
   private ret = { x: 0, z: 0, yaw: 0 };
   /** Evden çıkışta gerçek ev kapısı; diğer mekânlarda binanın kendi kapısı kullanılır. */
   private retFor(id: VenueId) {
@@ -174,6 +177,7 @@ export class Venues {
   enter(id: VenueId) {
     const g = this.g, V = VENUES[id];
     if (this.current && this.current !== id) this.forceExit();
+    this.leaving = false;
     this.ret = this.retFor(id);
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
@@ -198,6 +202,7 @@ export class Venues {
     const g = this.g, V = VENUES[id];
     // Dışarı çıkış noktası: şehirdeki mekân giriş kapısı (su/derin araziye ışınlanmayı önler).
     // Yeni oyunda çıkış noktası şehir merkezine (deniz/derin arazi değil).
+    this.leaving = false;
     this.ret = this.retFor(id);
     g.teleportPlayer(V.x - 2.0, V.z + V.hz - 4.2, Math.PI);
     this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
@@ -205,22 +210,44 @@ export class Venues {
     if (id === 'home') this.styleHome(g.ownedHouse >= 0 ? HOUSES[g.ownedHouse].palette : null);
   }
   exit() {
-    const id = this.current; if (!id) return;
+    const id = this.current; if (!id || this.leaving) return;
+    this.leaving = true;
+    const g = this.g;
     // Çıkışta kısa kararma/açılma efekti.
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
     document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
-      // Çıkış her zaman girilen yapının kendi kapısına olur (şehir içi mekânlarda
-      // içerideyken "en yakın" nokta başka mahallenin karakolunu seçebiliyordu).
-      const rx = this.ret.x, rz = this.ret.z;
-      const [sx, sz] = this.g.snapFree(rx, rz, 1.4);
-      this.g.teleportPlayer(sx, sz, this.ret.yaw);
-      this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
-      for (const l of this.lights[id]) l.intensity = 0;
-      requestAnimationFrame(() => { overlay.style.opacity = '0'; });
-      setTimeout(() => overlay.remove(), 260);
+      try {
+        // Çıkış girilen yapının kendi kapısına olur. Evden çıkışta kapının önünde
+        // 3,2 m sokağa doğru yürünür: bahçe çiti/hedge arkasında kilitli kalınmaz,
+        // kamera evin/çitin içine girip ekranı karartmaz.
+        const rx = this.ret.x, rz = this.ret.z, ryaw = this.ret.yaw;
+        const out = id === 'home' ? 3.2 : 1.6;
+        const tx = rx + Math.sin(ryaw) * out, tz = rz + Math.cos(ryaw) * out;
+        const [sx, sz] = g.snapFree(tx, tz, 1.0);
+        g.teleportPlayer(sx, sz, ryaw);
+        this.current = null; g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true);
+        for (const l of this.lights[id] ?? []) l.intensity = 0;
+        g.snapCamera();
+      } catch {
+        // Hata olsa bile karartma/iç mekân takılı kalmasın: oyuncu güvenli
+        // sokağa bırakılır, iç mekân bayrağı kapanır.
+        try {
+          this.forceExit();
+          this.current = null;
+          const [fx, fz] = g.snapFree(WM.locs.start[0], WM.locs.start[1], 1.2);
+          g.teleportPlayer(fx, fz, 0);
+          g.snapCamera();
+        } catch { /* */ }
+      } finally {
+        this.leaving = false;
+        requestAnimationFrame(() => { overlay.style.opacity = '0'; });
+        setTimeout(() => overlay.remove(), 260);
+        // Karartma her durumda kalkar (RAF gecikse bile ekran siyah kalmaz).
+        setTimeout(() => overlay.remove(), 900);
+      }
     }, 220);
   }
 
@@ -399,6 +426,8 @@ export class Venues {
     };
     const spots = g.spots;
     const exitSpot = (sid: string) => spots.push({ id: sid, x: X, z: Z + hz - 1.8, r: 2.0, label: 'Çıkış', color: '#ffffff', icon: '⮌' });
+    // Güney duvarında görünür çıkış kapısı (çıkış noktasının arkasında).
+    G.add(makeExitDoor(X, Z + hz - 0.04));
 
     // ---- her odada ortak detay: süpürgelik, tavan paneli, duvar afişi, saat
     {

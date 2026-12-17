@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { Game } from './Game';
 import { CAFE } from './physics';
 import { cloneProp, makeHumanQ } from './glbmodels';
+import { makeExitDoor } from './exitdoor';
 import type { HumanModel } from './models';
 
 function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, rep: [number, number]) {
@@ -14,6 +15,8 @@ const MENU = { cafe_coffee: { name: 'Kahve', price: 6, hp: 10 }, cafe_burger: { 
 
 export class Cafe {
   group = new THREE.Group(); inside = false;
+  /** Çıkış karartması sürerken ikinci çıkış başlamasın. */
+  private leaving = false;
   private sitters: HumanModel[] = [];
   private ret = { x: 0, z: 0 }; private l1: THREE.PointLight; private l2: THREE.PointLight;
   private door: { x: number; z: number; yaw: number } | null = null;
@@ -36,7 +39,7 @@ export class Cafe {
   }
   update(dt: number) { if (!this.inside) return; for (const m of this.sitters) m.anim?.update(dt); }
   enter() {
-    const g = this.g; this.ret = { x: g.player.x, z: g.player.z };
+    const g = this.g; this.leaving = false; this.ret = { x: g.player.x, z: g.player.z };
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
     document.body.appendChild(overlay);
@@ -55,6 +58,8 @@ export class Cafe {
     this.inside = false; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true); this.l1.intensity = 0; this.l2.intensity = 0;
   }
   exit() {
+    if (this.leaving) return;
+    this.leaving = true;
     const g = this.g;
     // Çıkışta kısa kararma/açılma efekti (diğer mekanlarla aynı).
     const overlay = document.createElement('div');
@@ -62,12 +67,30 @@ export class Cafe {
     document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
-      const d = this.door;
-      if (d) g.teleportPlayer(d.x, d.z, d.yaw);
-      else { const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3); g.teleportPlayer(sx, sz, 0); }
-      this.inside = false; g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true); this.l1.intensity = 0; this.l2.intensity = 0;
-      requestAnimationFrame(() => { overlay.style.opacity = '0'; });
-      setTimeout(() => overlay.remove(), 260);
+      try {
+        const d = this.door;
+        if (d) {
+          const [sx, sz] = g.snapFree(d.x + Math.sin(d.yaw) * 1.0, d.z + Math.cos(d.yaw) * 1.0, 1.0);
+          g.teleportPlayer(sx, sz, d.yaw);
+        } else {
+          const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3, 1.0);
+          g.teleportPlayer(sx, sz, 0);
+        }
+        this.inside = false; g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true); this.l1.intensity = 0; this.l2.intensity = 0;
+        g.snapCamera();
+      } catch {
+        try {
+          this.forceExit();
+          const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3, 1.0);
+          g.teleportPlayer(sx, sz, 0);
+          g.snapCamera();
+        } catch { /* */ }
+      } finally {
+        this.leaving = false;
+        requestAnimationFrame(() => { overlay.style.opacity = '0'; });
+        setTimeout(() => overlay.remove(), 260);
+        setTimeout(() => overlay.remove(), 900);
+      }
     }, 220);
   }
   /** E ile kullanılan iç noktalar. true = bu sınıf işledi. */
@@ -95,6 +118,8 @@ export class Cafe {
     const wm = new THREE.MeshStandardMaterial({ color: 0xd9c9b2, roughness: 0.9, side: THREE.DoubleSide });
     const wall = (w: number, x: number, z: number, ry: number) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, H), wm); m.position.set(x, H / 2, z); m.rotation.y = ry; G.add(m); };
     wall(hx * 2, X, Z - hz, 0); wall(hx * 2, X, Z + hz, Math.PI); wall(hz * 2, X - hx, Z, Math.PI / 2); wall(hz * 2, X + hx, Z, -Math.PI / 2);
+    // Güney duvarında görünür çıkış kapısı (çıkış noktasının arkasında).
+    G.add(makeExitDoor(X, Z + hz - 0.04));
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(hx * 2, hz * 2).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xcdc2b0, roughness: 1 })); ceil.position.set(X, H, Z); G.add(ceil);
     const T = 0.6, col = g.col;
     col.addBox({ minX: X - hx - T, maxX: X - hx, minZ: Z - hz - T, maxZ: Z + hz + T, h: H }); col.addBox({ minX: X + hx, maxX: X + hx + T, minZ: Z - hz - T, maxZ: Z + hz + T, h: H });
