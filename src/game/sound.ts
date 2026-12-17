@@ -488,6 +488,10 @@ export class SoundEngine {
     if (this.sfx('body_hit', 'impact', at, 0.7 * vol, 6, 8)) return;
     const o = this.open('impact', at, 0.6 * vol, 6, 'body', 8); if (o) B.bodyHit(o.ctx);
   }
+  /** Bıçak savurma sesi (sentez; kayıtlı örnek yok). */
+  blade(vol = 1, at?: At) {
+    const o = this.open('impact', at, 0.6 * vol, 7, 'blade', 8); if (o) B.bladeSwing(o.ctx);
+  }
   hitmark() {
     if (this.sfx('ui_click', 'ui', undefined, 0.35, 8, 12, 1.25)) return;
     const o = this.open('ui', undefined, 0.5, 8, 'hitmark'); if (o) o.ctx.tone({ type: 'square', f0: 1500, dur: 0.025, vol: 0.14 });

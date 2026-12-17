@@ -1,6 +1,7 @@
 import { WM } from './worldmap';
 import { RC, signalPhase } from './roadnet';
 import { sidewalkWidth } from './urbanlayout';
+import { districtKindAt } from './districtstyle';
 import { MinHeap } from './minheap';
 
 export interface GNode { id: number; x: number; z: number; y: number }
@@ -154,7 +155,9 @@ export class RoadGraph {
   }
   sidewalkOffset(edge: number, side: number) {
     const e = WM.roads.edges[edge];
-    return side * (e.width * 0.5 + (sidewalkWidth(e.cls, e.street) || 1.8) * 0.63);
+    // Yaya kaldırımın ortasında yürür: semt kimliği kaldırımı genişletir/daraltır.
+    const kind = districtKindAt(WM.roads.city?.districts ?? [], e.xs[e.xs.length >> 1], e.zs[e.zs.length >> 1]);
+    return side * (e.width * 0.5 + (sidewalkWidth(e.cls, e.street, kind ?? undefined) || 1.8) * 0.63);
   }
   stopDistance(c: RoadFollower, time: number): number | null {
     const s = WM.roads.signals.get(c.nodeA);

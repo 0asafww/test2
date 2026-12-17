@@ -8,6 +8,7 @@ import { SSRPass } from 'three/examples/jsm/postprocessing/SSRPass.js';
 import { FXAAPass } from 'three/examples/jsm/postprocessing/FXAAPass.js';
 import { CSM } from 'three/examples/jsm/csm/CSM.js';
 import { LightBudget } from './lightbudget';
+import { GodraysPass } from './postfx';
 import { GFX_VER } from './gfxpresets';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
@@ -23,7 +24,7 @@ import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarTyp
 import { TouchControls, isTouchDevice } from './touch';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
-import { Particles, Tracers, softTexture } from './fx';
+import { Particles, Tracers, softTexture, WaterStreams } from './fx';
 import { stepCar, carVsCar, resolveCarOverlaps, rayCar, circlesOf } from './vehicles';
 import { stepPed, pedPlace, civReact, hearGun } from './peds';
 import { buildActivity } from './activities';
@@ -80,29 +81,9 @@ const GradeShader = {
     }`,
 };
 
-const GodraysShader = {
-  uniforms: { tDiffuse: { value: null }, lightPos: { value: new THREE.Vector2(0.5, 0.5) }, density: { value: 0.9 }, weight: { value: 0.25 }, decay: { value: 0.96 }, exposure: { value: 0.45 }, samples: { value: 48.0 } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: `
-    varying vec2 vUv; uniform sampler2D tDiffuse; uniform vec2 lightPos; uniform float density,weight,decay,exposure,samples;
-    void main(){
-      vec2 delta=(vUv-lightPos)/samples*density;
-      vec2 uv=vUv;
-      float decayAcc=1.0;
-      vec3 rays=vec3(0.0);
-      for(int i=0;i<48;i++){
-        uv-=delta;
-        vec3 s=texture2D(tDiffuse,clamp(uv,0.0,1.0)).rgb;
-        s*=max(0.0,dot(s,vec3(0.299,0.587,0.114))-0.35);
-        s*=decayAcc*weight;
-        rays+=s;
-        decayAcc*=decay;
-      }
-      vec3 base=texture2D(tDiffuse,vUv).rgb;
-      gl_FragColor=vec4(base+rays*exposure,1.0);
-    }`,
-};
 const CAR_COLORS = [0xd01830, 0x1a6fd8, 0xf2f2f2, 0xf0b020, 0x20a870, 0xa040d0, 0xe8e8ec, 0xff6a2a, 0x6a7a8a, 0xff4fa0, 0x2ad0d8];
+/** Aynı anda binada bekleyebilecek en fazla NPC (görünmezler; bellek tavanı). */
+const INSIDE_MAX = 90;
 // Kamera sıcak yolunda yeniden kullanılan vektörler (dönüşte GC baskısını azaltır)
 const _camF = new THREE.Vector3(), _camR = new THREE.Vector3(), _camDv = new THREE.Vector3(), _camLook = new THREE.Vector3(), _camPivot = new THREE.Vector3(), _camDesired = new THREE.Vector3();
 const HAIRC = [0x1a1209, 0x6b4423, 0xd9b26a, 0xb8b8c0, 0x8a2be2, 0xd24a2a];
@@ -123,9 +104,14 @@ import { BeachCrowd } from './beachcrowd';
 import { Cafe } from './cafe';
 import { Venues } from './venues';
 import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, slotKey, type SaveData, type SlotInfo } from './save';
-import { HOUSES, houseDoor } from './housing';
+import { HOUSES, houseDoor, houseSite, houseSites, houseSpotLabel, houseSpotColor } from './housing';
+import { Houses } from './houses';
+import { Businesses } from './business';
+import { doorSets, pickSched, insideAt, isDoorSpot, type DoorSets } from './life';
+import { districtKindAt, styleOf, trafficType, pedTrait } from './districtstyle';
 import { Ledger } from './economy';
 import { money as fmtMoney } from '../ui/format';
+import { nextWantedLevel } from './wanted';
 export const SAVE_KEY = 'neoncoast_save_v3', GFX_KEY = 'neoncoast_gfx_v1';
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
@@ -146,18 +132,19 @@ export class Game {
   renderer: THREE.WebGLRenderer;
   scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera;
-  composer: EffectComposer;
+  /** Effect composer yalnız post-process kullanılabilen cihazlarda oluşturulur (bkz. composerOk). */
+  composer: EffectComposer | null = null;
   /** Post-process yolu kapatılırsa oyun doğrudan çizilir (telefon/iOS'ta siyah ekran + kasma burada doğuyordu). */
   composerOk = true;
   private frameErr = 0;
   private lastErrHud = 0;
-  bloom: UnrealBloomPass;
-  grade: ShaderPass;
-  smaa: SMAAPass;
+  bloom: UnrealBloomPass | null = null;
+  grade: ShaderPass | null = null;
+  smaa: SMAAPass | null = null;
   gtao: GTAOPass | null = null;
   ssr: SSRPass | null = null;
   fxaa: FXAAPass | null = null;
-  godraysPass: ShaderPass | null = null;
+  godraysPass: GodraysPass | null = null;
   csm: CSM | null = null;
   useComposer = true;
   lightBudget!: LightBudget;
@@ -166,6 +153,8 @@ export class Game {
   audio = new AudioEngine();
   stats: { venueVisits?: number } = {};
   fx: Particles;
+  /** İtfaiye hortumu şeritleri (yangın söndürme etkisi). */
+  water: WaterStreams;
   tracers: Tracers;
   cars: Car[] = [];
   peds: Ped[] = [];
@@ -181,6 +170,8 @@ export class Game {
   targetPos = { x: 0, z: 0 };
   targetVel = { x: 0, z: 0 };
   stars = 0;
+  private wantedTarget = 0;
+  private wantedRiseT = 0;
   private ledger = new Ledger(250);
   get money() { return this.ledger.balance; }
   set money(v: number) { this.ledger.balance = v; }
@@ -378,37 +369,32 @@ export class Game {
     this.camera.position.set(-340, 4, 10);
     this.scene.add(this.camera);
 
-    // Telefonda MSAA'lı HalfFloat hedefi iOS'ta eksik framebuffer → siyah ekran olabiliyor; dokunmatikte MSAA yok.
-    const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: 0 });
-    this.composer = new EffectComposer(this.renderer, rt);
-    this.composer.setPixelRatio(pr);
-    this.composer.setSize(w, h);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    const pw = Math.max(1, Math.round(w * pr)), ph = Math.max(1, Math.round(h * pr));
-    // GTAO + SSR (Yüksek mod): varsayılan kapalı, bayrak açılınca etkin.
-    this.gtao = new GTAOPass(this.scene, this.camera, pw, ph);
-    this.gtao.enabled = false;
-    this.composer.addPass(this.gtao);
-    this.ssr = new SSRPass({ renderer: this.renderer, scene: this.scene, camera: this.camera, width: pw, height: ph, selects: null, groundReflector: null });
-    this.ssr.enabled = false;
-    this.composer.addPass(this.ssr);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.3, 0.55, 1.35);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
-    this.godraysPass = new ShaderPass(GodraysShader);
-    this.godraysPass.enabled = false;
-    this.composer.addPass(this.godraysPass);
-    this.grade = new ShaderPass(GradeShader);
-    this.smaa = new SMAAPass();
-    this.smaa.enabled = false;
-    this.composer.addPass(this.smaa);
-    this.fxaa = new FXAAPass();
-    this.fxaa.enabled = false;
-    this.composer.addPass(this.fxaa);
-    this.composer.addPass(this.grade);
     // Post-process yalnız masaüstünde ve HalfFloat render hedefi destekleniyorsa açık.
     // Telefonda (iOS/touch) doğrudan çizim: hem siyah ekran riski yok hem kare daha ucuz.
+    // ÖNEMLİ SIRALAMA: composerOk ÖNCE belirlenir. Composer ve pahalı geçişler
+    // (GTAO/SSR/godrays/FXAA) yalnız GERÇEKTEN kullanılacaksa kurulur — telefonda
+    // hiç oluşturulmadıkları için tam ekran HalfFloat hedefleri bellekte kalmaz.
     { const gl = this.renderer.getContext(); const halfFloat = gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'); this.composerOk = !this.isTouch && !!halfFloat; }
+    if (this.composerOk) {
+      // MSAA'lı HalfFloat hedefi iOS'ta eksik framebuffer → siyah ekran olabiliyor;
+      // dokunmatikte bu yol hiç açılmaz.
+      const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: 0 });
+      this.composer = new EffectComposer(this.renderer, rt);
+      this.composer.setPixelRatio(pr);
+      this.composer.setSize(w, h);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.3, 0.55, 1.35);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OutputPass());
+      this.grade = new ShaderPass(GradeShader);
+      this.smaa = new SMAAPass();
+      this.smaa.enabled = false;
+      this.composer.addPass(this.smaa);
+      this.composer.addPass(this.grade);
+      // GTAO/SSR/godrays/FXAA burada KURULMAZ: kullanıcının gerçek ayarı
+      // loadGfx → applyGfx → ensurePasses'ta okunur. Ön ayar düşükse pahalı
+      // geçiş hiç oluşturulmaz (bellek + sürücü); sonradan açılırsa eklenir.
+    }
 
     this.world = new World(this.scene, this.renderer, this.col);
     this.csm = new CSM({
@@ -416,12 +402,10 @@ export class Game {
       lightDirection: new THREE.Vector3(0, -1, 0), lightNear: 1, lightFar: 2000, lightMargin: 200,
       maxFar: 1000, mode: 'practical',
     });
-    this.scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mat of mats) if (mat) this.csm!.setupMaterial(mat as THREE.Material);
-    });
+    // Yapıcıda sahnede olan her şey bağlanır. Bundan sonra doğan nesneler
+    // (oyuncu, araçlar, NPC'ler, toplanabilirler) kendi doğdukları yerde
+    // applyCSM ile bağlanır; kalite değişiminde applyGfx sahneyi yeniden tarar.
+    this.applyCSM(this.scene);
     this.lightBudget = new LightBudget(this.scene);
     this.incidents = new IncidentManager(this);
     this.cityEvents = new CityEvents(this);
@@ -432,6 +416,7 @@ export class Game {
     this.wildlife = new Wildlife(this);
     this.ambience = new Ambience(this);
     this.fx = new Particles(this.scene);
+    this.water = new WaterStreams(this.scene);
     this.gasStations = buildGasStation(this);
     this.tracers = new Tracers(this.scene);
     this.pursuit = new Pursuit(this);
@@ -455,6 +440,7 @@ export class Game {
       model = makeHuman({ shirt: 0x1b7a96, pants: 0x25252f, skin: 0xc89870, hair: 0x1a1209 });
     }
     this.scene.add(model.group);
+    this.applyCSM(model.group);   // oyuncu CSM'den SONRA doğar: burada bağlanmazsa gölgesi düşmez
     this.pl = {
       x: LOC.start[0], y: 0, z: LOC.start[1], vx: 0, vz: 0, vy: 0, yaw: -Math.PI / 2, hp: 100, armor: 0, dead: false, deadT: 0, phase: 0,
       weapon: 1, owned: [true, true, false, false, false], mag: [0, 12, 0, 0, 0], reserve: [0, 48, 0, 0, 0],
@@ -607,9 +593,9 @@ export class Game {
   startAtHome() {
     if (this.ownedHouse >= 0) {
       const d = houseDoor(this.ownedHouse);
-      const [x, z] = this.snapFree(d.x, d.z, 1.4);
-      this.teleportPlayer(x, z, d.yaw);
-      this.toast(`${HOUSES[this.ownedHouse].name} — kendi evinin önünde uyandın`);
+      // Kapı önü (avlu içi) zaten boş: snapFree evin duvarına itmesin.
+      this.teleportPlayer(d.x, d.z, d.yaw);
+      this.toast(`${HOUSES[this.ownedHouse].name} — kendi evinin kapısındasın`);
       return;
     }
     try {
@@ -629,14 +615,38 @@ export class Game {
     this.ownedHouse = i;
     this.housingOpen = false;
     this.saveGame(true);
+    this.applyHouseState();
     const d = houseDoor(i);
-    const [x, z] = this.snapFree(d.x, d.z, 1.4);
     this.camSnap = true;
-    this.teleportPlayer(x, z, d.yaw);
-    this.setBanner('EV SATIN ALINDI', `${h.name} · ${h.city}/${h.district}`, 'pass', 4);
-    this.toast('Anahtar sende — oyun her açılışta burada başlar');
+    this.teleportPlayer(d.x, d.z, d.yaw);
+    this.setBanner('EV SATIN ALINDI', `${h.name} · ${houseSite(i)?.district ?? h.district}`, 'pass', 4);
+    this.toast('Anahtar sende — kapıdan gir, yatağında uyu; oyun her açılışta burada başlar');
     this.emitHud(true);
     return true;
+  }
+  /** Satın alma/kayıt sonrası: kapı noktaları (harita etiketi) ve ev tabelaları. */
+  private applyHouseState() {
+    for (let k = 0; k < this.spots.length; k++) {
+      const sp = this.spots[k];
+      const m = /^ev(\d+)$/.exec(sp.id);
+      if (!m) continue;
+      const i = parseInt(m[1], 10);
+      if (!HOUSES[i]) continue;
+      const owned = this.ownedHouse === i;
+      sp.label = houseSpotLabel(i, owned);
+      sp.color = houseSpotColor(owned);
+      // Haritadaki halka da sahibe göre renk değiştirir (satılık yeşil ↔ altın).
+      const mesh = this.spotMeshes[k];
+      if (mesh) {
+        const col = new THREE.Color(sp.color).multiplyScalar(2.2);
+        for (const ch of mesh.children) {
+          const mm = ch as THREE.Mesh;
+          const mat = (Array.isArray(mm.material) ? mm.material[0] : mm.material) as THREE.MeshBasicMaterial | undefined;
+          if (mat?.color) mat.color.copy(col);
+        }
+      }
+    }
+    this.houses?.refresh();
   }
 
   requestLock() {
@@ -669,8 +679,11 @@ export class Game {
     for (const [t, n, f] of this.handlers) t.removeEventListener(n, f);
     try { document.exitPointerLock(); } catch { /* */ }
     this.world.dispose();
+    this.houses?.dispose();
+    this.businesses?.dispose();
     for (const m of this.spotMeshes) disposeTree(m);
-    this.composer.dispose();
+    this.composer?.dispose();
+    this.godraysPass?.dispose();
     this.renderer.dispose();
     this.audio.setEngine(0, 0, false);
     this.audio.setSiren(0); this.audio.setSkid(0);
@@ -722,14 +735,33 @@ export class Game {
     return c;
   }
   private setupCSMFor(o: THREE.Object3D) {
-    if (!this.csm || this.gfx.shadows < 2) return;
-    o.traverse((c) => {
-      const m = c as THREE.Mesh;
+    this.applyCSM(o);
+  }
+  /**
+   * Gölge materyallerini CSM'e bağlar. Nesne ağacındaki her materyal zaten
+   * bağlıysa hiçbir şey yapmaz (traverse + Set bakışı ucuz; asıl maliyet
+   * setupMaterial'ın gölgelendiriciyi yeniden derlemesidir).
+   *
+   * Kalite değişiminde applyGfx bunu TÜM sahne için çağırır: gölge düzeyi
+   * sonradan değiştiğinde eski nesneler bağsız, yenileri bağlı kalmasın.
+   */
+  applyCSM(root: THREE.Object3D) {
+    const csm = this.csm;
+    if (!csm) return;
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
       if (!m.isMesh) return;
       const mats = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mat of mats) if (mat) this.csm!.setupMaterial(mat as THREE.Material);
+      for (const mat of mats) {
+        if (!mat) continue;
+        if (this.csmMats.has(mat)) continue;
+        this.csmMats.add(mat);
+        try { csm.setupMaterial(mat as THREE.Material); } catch { /* materyal CSM'e uygun değil */ }
+      }
     });
   }
+  /** CSM'e bağlanmış materyaller: aynı materyal ikinci kez bağlanmaz. */
+  private csmMats = new Set<THREE.Material>();
   removeCar(c: Car) {
     this.scene.remove(c.model.group);
     // araç başına üretilen materyaller serbest bırakılır (paylaşılan geometri ve beamMat değil)
@@ -881,9 +913,20 @@ export class Game {
       ...this.gasStations.map((s, i) => ({ id: 'fuel', x: s.spotX, z: s.spotZ, r: 3.6, label: i ? 'Yakıt doldur ($30)' : 'Yakıt doldur ($30)', color: '#5ef2a5', icon: '⛽' })),
     ];
     this.interior = new Interior(this); this.cafe = new Cafe(this); this.venues = new Venues(this);
-    this.spots.push({ id: 'home', x: LOC.safe[0] + 6, z: LOC.safe[1], r: 2.6, label: 'Evin · içeri gir', color: '#ffd9a0', icon: '⌂' });
-    // Emlakçı: başlangıç evinin sokağında, kapı önünde duran danışman.
+    // Satılık evlerin gerçek binaları (parsel, duvar, kapı, çit, bahçe, tabela).
+    this.houses = new Houses(this);
+    // Kafe/restoran, berber, market ve banka: şehirdeki gerçek binalar; kapı
+    // noktası (harita işaretçisi) ve iç mekâna giriş aynı binadan gelir.
+    this.businesses = new Businesses(this);
+    // Her evin dış kapısı bir etkileşim noktasıdır: sahip olunan evin içine
+    // girilir, satılık evler ilanda kalır (satın alma emlakçıdan).
+    for (const s of houseSites()) {
+      const owned = this.ownedHouse === s.i;
+      this.spots.push({ id: 'ev' + s.i, x: s.doorX, z: s.doorZ, r: 2.4, label: houseSpotLabel(s.i, owned), color: houseSpotColor(owned), icon: '⌂' });
+    }
+    // Emlakçı: başlangıç sokağında, kapı önünde duran danışman.
     this.spots.push({ id: 'realtor', x: LOC.safe[0] + 11, z: LOC.safe[1] + 4, r: 2.6, label: 'Neon Emlak · ev satın al', color: '#5ef2a5', icon: '⌂' });
+    this.applyHouseState();
     for (const sp of this.spots) {
       const col = new THREE.Color(sp.color).multiplyScalar(2.2);
       const g = new THREE.Group();
@@ -914,7 +957,6 @@ export class Game {
     // hizmet binaları çevresi
     const hs = this.spotById('hospital'), ps = this.spotById('police');
     if (hs) {
-      this.spawnPed('doc', hs.x + 4.8, hs.z - 1.5, { keep: true, yaw: 0, name: 'Doktor' });
       this.spawnCar('ambulance', 0xf4f6f8, hs.x - 15, hs.z - 3, 0, 'none', 'idle', true);
       this.spawnCar('ambulance', 0xf4f6f8, hs.x + 15, hs.z - 3, 0, 'none', 'idle', true);
     }
@@ -923,8 +965,9 @@ export class Game {
     if (fs) {
       this.spawnCar('firetruck', 0xd8262c, fs.x - 13, fs.z - 3, 0, 'none', 'idle', true);
       this.spawnCar('firetruck', 0xd8262c, fs.x + 13, fs.z - 3, 0, 'none', 'idle', true);
-      this.spawnPed('doc', fs.x + 4.8, fs.z - 1.5, { keep: true, yaw: 0, name: 'İtfaiyeci' });
     }
+    // Polis, sağlık görevlisi ve itfaiyeci kendi merkezlerinde nöbette bekler.
+    this.incidents.initDuty();
     // iskele tekneleri
     this.spawnCar('boat', 0xf4f6fa, LOC.boats[1][0], LOC.boats[1][1], LOC.boatYaw, 'none', 'idle', true);
     this.spawnCar('boat', 0xd22030, LOC.boats[2][0], LOC.boats[2][1], LOC.boatYaw, 'none', 'idle', true);
@@ -951,12 +994,28 @@ export class Game {
     }
     return null;
   }
-  private nodeNear(x: number, z: number, r: number) {
-    for (let t = 0; t < 20; t++) {
-      const n = ROADS.nodes[Math.floor(Math.random() * ROADS.nodes.length)];
-      if (Math.hypot(n.x - x, n.z - z) < r) return n.id;
+  private doorsCache: DoorSets | null = null;
+  private doorsKey = '';
+  /** Şehirdeki gerçek bina kapıları (ev/iş/uğrak): sakinlerin rutini buradan seçilir. */
+  private doors(): DoorSets {
+    const key = this.spots.filter((s) => isDoorSpot(s.id)).map((s) => s.id + Math.round(s.x) + ',' + Math.round(s.z)).join('|');
+    if (!this.doorsCache || this.doorsKey !== key) { this.doorsCache = doorSets(this.spots); this.doorsKey = key; }
+    return this.doorsCache;
+  }
+  /** Hedefe varan / araçtan inen yaya sıradan sakine döner: silinmez, kapı rutinine bağlanır. */
+  adoptPed(p: Ped) {
+    if (p.state === 'dead') return;
+    p.script = undefined; p.inside = undefined; p.riding = false;
+    p.hostile = false; p.fear = 0; p.vx = 0; p.vz = 0;
+    p.state = 'walk'; p.keep = false;
+    p.model.group.visible = true;
+    p.y = groundHeight(p.x, p.z);
+    if (!p.sched) {
+      const sc = pickSched(this.doors(), p.x, p.z, Math.random);
+      if (sc) { p.sched = sc; p.schedT = 0; }
     }
-    return ROADS.nearest(x, z);
+    p.goalN = undefined; p.goalName = undefined; p.goalDoor = undefined; p.goalHold = 0;
+    p.gearOn = undefined;
   }
   spawnAmbientCop(minD = 70, maxD = 180) {
     const s = this.sidewalkSpot(minD, maxD);
@@ -978,8 +1037,10 @@ export class Game {
   spawnTraffic(minD = 110, maxD = 260) {
     const r = this.roadPoint(minD, maxD);
     if (!r) return null;
-    const roll = Math.random();
-    const type: CarType = roll < 0.4 ? 'sedan' : roll < 0.6 ? 'suv' : roll < 0.72 ? 'taxi' : roll < 0.8 ? 'van' : roll < 0.9 ? 'sport' : 'police';
+    // Trafik türü semt kimliğine göre: merkezde taksi, sanayide van/kamyonet,
+    // lüks konutta spor/SUV, kırsalda daha çok sedan.
+    const dk = districtKindAt(WM.roads.city?.districts ?? [], r.x, r.z);
+    const type: CarType = trafficType(dk, Math.random());
     const color = type === 'taxi' ? 0xf0b020 : type === 'police' ? 0x15151a : pick(CAR_COLORS);
     if (Math.random() < 0.2 && type !== 'police') return this.spawnCar(type, color, r.x, r.z, r.yaw, 'none', 'idle');
     const c = this.spawnCar(type, color, r.x, r.z, r.yaw, 'ai', 'traffic');
@@ -991,7 +1052,28 @@ export class Game {
     const s = this.sidewalkSpot(minD, maxD);
     if (!s) return null;
     const p = this.spawnPed('civ', s.x, s.z);
-    if (p) p.sched = { home: this.nodeNear(s.x, s.z, 450), work: this.nodeNear(s.x, s.z, 450), lunch: Math.random() < 0.55, night: Math.random() < 0.3 };
+    if (p) {
+      // Sakinin evi, işi ve uğradığı mekân gerçek bina kapılarıdır.
+      const sc = pickSched(this.doors(), s.x, s.z, Math.random);
+      if (sc) {
+        p.sched = sc; p.schedT = 0;
+        // Sakin hedefe varınca silinmez: bina içindeyken listede kalır (model
+        // gizli), süresi dolunca kapıdan çıkar; yalnız ölünce/çok uzaklaşınca düşer.
+        const inn = insideAt(sc, this.hour);
+        if (inn) {
+          p.inside = { from: this.hour, until: inn.until, doorX: inn.door.x, doorZ: inn.door.z, yaw: inn.door.yaw };
+          p.x = inn.door.x; p.z = inn.door.z; p.y = groundHeight(p.x, p.z);
+          p.state = 'idle'; p.vx = 0; p.vz = 0;
+          p.model.group.visible = false; p.gearOn = false;
+        }
+      }
+      // Semt davranışı: merkezde hızlı yaya, kırsalda yavaş; lüks konutta koşucu
+      // çok, sanayide işçi temposu (hızlı yürüyüş, koşu yok).
+      const dk = districtKindAt(WM.roads.city?.districts ?? [], p.x, p.z);
+      p.district = dk ?? undefined;
+      const tr = pedTrait(dk, Math.random(), Math.random());
+      p.speedMul = tr.speedMul;
+    }
     return p;
   }
 
@@ -1045,26 +1127,32 @@ export class Game {
     }
     // post
     this.weather.update(dt);
-    this.grade.uniforms.time.value = this.clockT;
+    // Post-process geçişleri yalnız masaüstünde ve gerçekten gerektiğinde kurulur;
+    // telefonda grade/bloom/godrays hiç yoktur (doğrudan çizim yapılır).
+    if (this.grade) {
+      this.grade.uniforms.time.value = this.clockT;
+      this.grade.uniforms.speed.value = damp(this.grade.uniforms.speed.value, this.speedFx(), 4, dt);
+      this.grade.uniforms.hurt.value = this.hurt;
+      this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
+    }
     if (this.godraysPass && this.godraysPass.enabled) {
       const v = this.world.sun.position.clone().project(this.camera);
-      (this.godraysPass.uniforms.lightPos.value as THREE.Vector2).set(v.x * 0.5 + 0.5, -v.y * 0.5 + 0.5);
+      this.godraysPass.lightPos.set(v.x * 0.5 + 0.5, -v.y * 0.5 + 0.5);
     }
-    this.grade.uniforms.speed.value = damp(this.grade.uniforms.speed.value, this.speedFx(), 4, dt);
-    this.grade.uniforms.hurt.value = this.hurt;
-    this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
     // Night street estetiği: gece bloom ve haze güçlenir, gündüz nötr.
-    this.bloom.strength = 0.3 + this.world.night * 0.24;
-    this.bloom.radius = 0.5 + this.world.night * 0.12;
-    this.bloom.threshold = 0.9 - this.world.night * 0.18;
+    if (this.bloom) {
+      this.bloom.strength = 0.3 + this.world.night * 0.24;
+      this.bloom.radius = 0.5 + this.world.night * 0.12;
+      this.bloom.threshold = 0.9 - this.world.night * 0.18;
+    }
     { const f = this.scene.fog as THREE.Fog, inside = !!(this.interior?.inside || this.cafe?.inside || this.venues?.inside); if (inside !== this.wasInside) { this.wasInside = inside; if (!inside) this.applyGfx(); }     if (inside) { f.near = 80; f.far = 120; } else { f.near = 70 + (1 - this.world.night) * 50; }
     }
     const tRender0 = probeOn ? performance.now() : 0;
     try {
       this.lightBudget.update(this.scene, this.camera.position, this.gfx.lights);
-      if (this.composerOk && this.useComposer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+      if (this.composerOk && this.useComposer && this.composer) this.composer.render(); else this.renderer.render(this.scene, this.camera);
     } catch (e) {
-      if (this.composerOk) { this.composerOk = false; this.renderer.render(this.scene, this.camera); } else throw e;
+      if (this.composerOk && this.composer) { this.composerOk = false; this.renderer.render(this.scene, this.camera); } else throw e;
     }
     this.rCalls = this.renderer.info.render.calls; this.rTris = this.renderer.info.render.triangles;
     if (probeOn) { const tEnd = performance.now(); probe.record(dt, tRender0 - tFrame0, tEnd - tRender0, this.renderer, doShadow); }
@@ -1099,10 +1187,14 @@ export class Game {
     this.toasts = this.toasts.filter((t) => t.t > 0);
     if (this.banner) { this.banner.t -= dt; if (this.banner.t <= 0) this.banner = null; }
     this.world.signalT = this.time;
+    // Hortum şeritleri kare başına bir kez yazılır: itfaiye ekibi set() çağırır,
+    // çağırmayan yuvalar endFrame'de gizlenir.
+    this.water.beginFrame();
     this.incidents.update(dt);
     this.pursuit.update(dt);
     this.cityEvents.update(dt);
     this.fires.update(dt);
+    this.water.endFrame();
     this.animals.update(dt);
     this.beachLife.update(dt, this.pl.x, this.pl.z, this.world.night);
     this.wildlife.update(dt, this.world.night);
@@ -1443,8 +1535,11 @@ export class Game {
       const sw = Math.sin(pl.phase) * clamp(sp * 0.17, 0, 0.95);
       if (m.anim) { m.legL.rotation.x = sw; m.legR.rotation.x = -sw; }
       const w = pl.weapon;
-      const armed = w !== 0 && (pl.aiming || pl.fireT < 1.2);
+      // Bıçak savurması: elde bıçak modeli (guns[5]) görünür, kol öne uzanır.
+      const knifeSwing = this.knifeT > 0;
+      const armed = (w !== 0 && (pl.aiming || pl.fireT < 1.2)) || knifeSwing;
       m.guns.forEach((g, i) => (g.visible = i === w && w !== 0 && !this.inCar));
+      if (knifeSwing) m.guns.forEach((g, i) => (g.visible = i === 5));
       if (armed) {
         m.armR.rotation.x = -Math.PI / 2 - this.camPitch * 0.9 + (this.flashT > 0 ? 0.12 : 0); m.armR.rotation.z = 0;
         m.armL.rotation.x = -1.28 - this.camPitch * 0.7; m.armL.rotation.z = 0.56;   // sol el silahı alttan destekler
@@ -1458,11 +1553,12 @@ export class Game {
       }
       pl.punchT = Math.max(0, pl.punchT - dt);
       this.knifeCd = Math.max(0, this.knifeCd - dt);
+      this.knifeT = Math.max(0, this.knifeT - dt);
     }
     m.group.position.set(pl.x, pl.y, pl.z); m.group.rotation.y = pl.yaw;
     if (m.anim && !pl.dead) {
       const a = m.anim, w = pl.weapon;
-      const armedPose = w !== 0 && (pl.aiming || pl.fireT < 1.2) && !this.swimming;
+      const armedPose = ((w !== 0 && (pl.aiming || pl.fireT < 1.2)) || this.knifeT > 0) && !this.swimming;
       try {
         if (this.swimming) a.play('walk', 1.5); else if (sp > 5.2) a.play('run', clamp(sp / 5.2, 0.8, 1.5)); else if (sp > 0.3) a.play('walk', clamp(sp / 1.6, 0.6, 2)); else a.play('idle', 1);
         a.pose = armedPose ? 'aim' : 'none'; a.pitch = this.camPitch * 0.9;
@@ -1567,6 +1663,15 @@ export class Game {
     if (sp.id === 'sohbet' && this.village?.talk()) return;
     if (this.romance?.use(sp.id)) return;
     if (sp.id === 'realtor') { this.openHousing(); return; }
+    // Ev kapıları: sahip olunan evin içine girilir; satılık evler ilanda kalır.
+    { const m = /^ev(\d+)$/.exec(sp.id);
+      if (m) {
+        const i = parseInt(m[1], 10);
+        if (this.ownedHouse === i) this.venues.enter('home');
+        else this.toast(`${HOUSES[i]?.name ?? 'Ev'} satılık — Neon Emlak'tan satın al`);
+        return;
+      }
+    }
     if (this.cafe.use(sp.id) || this.venues.use(sp.id)) return;
     if (this.jobs?.use(sp.id)) return;
     if (sp.id === 'fuel') { this.startRefuel(); return; }
@@ -1646,7 +1751,7 @@ export class Game {
     else if (id === 'heal2') { pl.hp = 100; pl.armor = 100; }
     else if (id.startsWith('outfit:')) { const i = parseInt(id.slice(7), 10); this.ownedOutfits[i] = true; this.applyOutfit(i); }
     else if (id === 'repair' && this.inCar) { const c = this.inCar; c.hp = c.maxHp; c.dead = false; c.model.bodyMat.color.set(pick(CAR_COLORS)); c.model.bodyMat.metalness = 0.75; c.model.bodyMat.roughness = 0.28; c.model.bodyMat.clearcoat = 1; }
-    else if (id === 'wanted') { this.stars = 0; this.unseenT = 0; this.toast('Araç kimliği değişti: aranma sıfırlandı'); }
+    else if (id === 'wanted') { this.clearWanted(); this.toast('Araç kimliği değişti: aranma sıfırlandı'); }
     else if (id === 'restore' && this.confiscated) { pl.owned = [...this.confiscated.owned]; pl.mag = [...this.confiscated.mag]; pl.reserve = [...this.confiscated.reserve]; this.confiscated = null; }
     else if (id === 'save') { this.saveGame(false); }
     else if (id === 'bank_deposit') { this.bankDeposit(this.money); }
@@ -1654,7 +1759,7 @@ export class Game {
     else if (id === 'bank_info') { /* yalnız bilgi satırı */ }
     else if (id === 'rest') {
       const day = Math.floor(this.hour / 24); this.hour = (this.hour % 24 >= 8 ? day + 1 : day) * 24 + 8;
-      this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.stars = 0; this.unseenT = 0; this.saveGame(true);
+      this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.clearWanted(); this.saveGame(true);
     } else ok = false;
     if (ok) { this.charge(it.price, 'shop:' + it.id); this.audio.cash(); if (it.price > 0) this.toast(`${fmtMoney(-it.price)} · ${it.label}`, 'money'); }
     this.shop.state = this.buildShop(this.shop.kind);
@@ -1662,11 +1767,11 @@ export class Game {
   }
   sleepAtHome() {
     const pl = this.pl, day = Math.floor(this.hour / 24); this.hour = (this.hour % 24 >= 8 ? day + 1 : day) * 24 + 8;
-    this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.stars = 0; this.unseenT = 0; this.saveGame(true); this.toast('İyi uyudun · can doldu · oyun kaydedildi');
+    this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.clearWanted(); this.saveGame(true); this.toast('İyi uyudun · can doldu · oyun kaydedildi');
   }
   applyOutfit(i: number) {
     this.scene.remove(this.pl.model.group);
-    const m = glbReady() ? makeHumanQ(OUTFITS[i].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman(OUTFITS[i].o); this.scene.add(m.group); this.pl.model = m; this.outfit = i;
+    const m = glbReady() ? makeHumanQ(OUTFITS[i].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman(OUTFITS[i].o); this.scene.add(m.group); this.applyCSM(m.group); this.pl.model = m; this.outfit = i;
   }
 
   // ---------------------------------------------------------------- kayıt
@@ -1679,6 +1784,10 @@ export class Game {
   /** Emlakçı ekranı ve sahip olunan ev (kayıtta saklanır). */
   housingOpen = false;
   ownedHouse = -1;
+  /** Satılık evlerin gerçek binaları (kapı, çit, bahçe, tabela) ve çarpışmaları. */
+  houses!: Houses;
+  /** İşletme binaları (kafe/restoran, berber, market, banka): gerçek binalar. */
+  businesses!: Businesses;
   fires!: FireManager; cafe!: Cafe; venues!: Venues; weather!: Weather; animals!: AnimalManager; perf!: PerfMeter; ambience!: Ambience; beachLife!: BoardwalkLife; wildlife!: Wildlife;
   gpsInfo() { return this.gpsRoute ? this.gpsRoute.length : 0; }
   /** QA: iskeletli gövde birleştirme sayıları (kaç model, kaç parça, kaç başarısız). */
@@ -1746,6 +1855,8 @@ export class Game {
     this.bankBalance = d.bankBalance; this.bankHour = d.bankHour;
     this.hairColor = d.hairColor; this.fitness = d.fitness;
     this.ownedHouse = Number.isInteger(d.house) && d.house >= 0 && d.house < HOUSES.length ? d.house : -1;
+    // Kayıttaki ev: kapı noktası (harita etiketi) ve tabela sahibe göre güncellenir.
+    this.applyHouseState();
     this.ownedOutfits = OUTFITS.map((_, i) => !!d.ownedOutfits[i] || i === 0);
     if (this.ownedOutfits[d.outfit]) this.applyOutfit(d.outfit);
     for (const n of d.packages) this.packagesFound.add(n);
@@ -1896,7 +2007,7 @@ export class Game {
     this.confiscated = { owned: [...pl.owned], mag: [...pl.mag], reserve: [...pl.reserve] };
     pl.owned = [true, false, false, false, false]; pl.mag = [0, 0, 0, 0, 0]; pl.reserve = [0, 0, 0, 0, 0]; pl.weapon = 0;
     const fee = Math.min(this.money, 200 + Math.floor(this.money * 0.08)); this.spend(fee);
-    this.stars = 0; this.unseenT = 0;
+    this.clearWanted();
     this.toast(`Para cezası: -$${fee}`); this.toast('Silahlara el konuldu · karakoldaki nöbetçiden $500 ile geri al');
     this.venues.jail();
     if (this.mActive) { this.failMission('Tutuklandın'); this.retryT = 0; }
@@ -2222,7 +2333,7 @@ export class Game {
       if (byPlayer) this.witnessKill(p);
       if (Math.random() < 0.7) this.spawnPickup('cash', p.x, p.z, Math.floor(rand(40, 220)));
     } else if (p.kind === 'cop') {
-      if (byPlayer) { this.addWanted(Math.min(5, Math.max(3, this.stars))); if (Math.random() < 0.3 && this.stars < 5) this.stars++; }
+      if (byPlayer) this.addWanted(Math.min(5, Math.max(3, this.stars + 1)));
       this.spawnPickup(Math.random() < 0.5 ? 'health' : 'ammo', p.x, p.z, 0);
       if (!this.gotShotgun) { this.gotShotgun = true; this.spawnPickup('weapon', p.x + 0.6, p.z, 24, false, 3); }
     } else if (p.kind === 'boss') {
@@ -2337,7 +2448,7 @@ export class Game {
     pl.model.rig.rotation.x = 0; pl.model.rig.position.set(0, 0, 0);
     const hs = this.spotById('hospital');
     if (hs) this.teleportPlayer(hs.x, hs.z + 2.5, Math.PI); else this.teleportPlayer(-10, 10, 0);
-    this.stars = 0; this.unseenT = 0;
+    this.clearWanted();
     this.hud.wasted = false; this.hud.mode = 'playing';
     this.toast(`Hastane masrafı: -$${fee}`);
     this.startDialog([['Doktor', pick(['Şanslısın, zor kurtardık. Faturayı kasaya bırak.', 'Bir daha bu kadar şanslı olmayabilirsin dostum.', 'Seni sedyede getirdiler. Biraz yavaşla, olur mu?'])]], false);
@@ -2360,13 +2471,51 @@ export class Game {
     this.phoneAddMsg('Polis', 'Takipteki araç için yol kesme kuruldu.');
   }
   addWanted(n: number) {
-    if (n > this.stars) {
-      this.stars = Math.min(5, n);
-      this.unseenT = 0; this.copSpawnT = this.stars <= 2 ? 7 : 4; // ilk ekip gecikmeli gelir (aşamalı yaklaşma)
-      this.audio.star();
-      this.toast(`★ Arananlar seviyesi: ${this.stars}`);
-    }
+    // Kademeli aranma: hedefe birer birer yükselir, tek suçta beş yıldıza fırlamaz.
+    if (!Number.isFinite(n)) return;
+    const target = Math.max(0, Math.min(5, Math.ceil(n)));
+    if (target <= this.stars) return;
+    this.wantedTarget = Math.max(this.wantedTarget, target);
+    if (this.stars === 0) { this.promoteWanted(); this.wantedRiseT = 10; }
+    else if (this.wantedRiseT <= 0) this.wantedRiseT = 10;
   }
+  private clearWanted() {
+    this.stars = 0; this.wantedTarget = 0; this.wantedRiseT = 0; this.unseenT = 0;
+  }
+  private promoteWanted() {
+    const next = nextWantedLevel(this.stars, this.wantedTarget);
+    if (next === this.stars) return;
+    this.stars = next; this.unseenT = 0;
+    this.copSpawnT = this.stars <= 2 ? 7 : 4; // ilk ekip gecikmeli gelir (aşamalı yaklaşma)
+    this.audio.star(); this.toast(`★ Arananlar seviyesi: ${this.stars}`);
+  }
+  /**
+   * İstenen efekt geçişlerini tembel olarak kurar. Yapıcıda yalnız açık olan
+   * ayarlar kurulur; kullanıcı sonradan AO/SSR/godrays/FXAA açarsa geçiş burada
+   * eklenir. Geçiş sırası korunur (bloom/Output'tan sonra, grade'den önce).
+   */
+  ensurePasses() {
+    const c = this.composer;
+    if (!this.composerOk || !c || !this.grade) return;
+    const pw = Math.max(1, Math.round(this.composerSize.w)), ph = Math.max(1, Math.round(this.composerSize.h));
+    const before = (p: import('three/examples/jsm/postprocessing/Pass.js').Pass) => {
+      const i = c.passes.indexOf(this.grade!);
+      if (i >= 0) c.passes.splice(i, 0, p); else c.addPass(p);
+    };
+    if (this.gfx.godrays && !this.godraysPass) { this.godraysPass = new GodraysPass(); this.godraysPass.enabled = false; before(this.godraysPass); this.godraysPass.setSize(pw, ph); }
+    if (this.gfx.ao && !this.gtao) {
+      this.gtao = new GTAOPass(this.scene, this.camera, pw, ph); this.gtao.enabled = false;
+      c.passes.splice(1, 0, this.gtao);   // RenderPass'ten hemen sonra
+    }
+    if (this.gfx.ssr && !this.ssr) {
+      this.ssr = new SSRPass({ renderer: this.renderer, scene: this.scene, camera: this.camera, width: pw, height: ph, selects: null, groundReflector: null });
+      this.ssr.enabled = false;
+      c.passes.splice(1, 0, this.ssr);
+    }
+    if (this.gfx.msaa === 0 && !this.gfx.smaa && !this.fxaa) { this.fxaa = new FXAAPass(); this.fxaa.enabled = false; before(this.fxaa); this.fxaa.setSize(pw, ph); }
+  }
+  /** Composer'ın piksel boyutu (ensurePasses boyutlandırma için okur). */
+  composerSize = { w: 1, h: 1 };
   private responseT = 0;
   private updateThreatResponse(dt: number) {
     if (this.stars > 0) {
@@ -2459,14 +2608,21 @@ export class Game {
           { const dd = Math.hypot(p.x - pl.x, p.z - pl.z); if (dd < 25 || (dd < 70 && !lineBlocked(this.col, p.x, p.z, pl.x, pl.z, 0.8))) seen = true; }
         }
       }
-      if (seen) { this.unseenT = 0; this.lastSeen.x = this.targetPos.x; this.lastSeen.z = this.targetPos.z; }
-      else this.unseenT += dt;
+      if (seen) {
+        this.unseenT = 0; this.lastSeen.x = this.targetPos.x; this.lastSeen.z = this.targetPos.z;
+        // Kademeli aranma: polis görüşü sürdükçe yıldız hedefe doğru birer birer artar.
+        if (this.stars < this.wantedTarget) {
+          this.wantedRiseT -= dt;
+          if (this.wantedRiseT <= 0) { this.promoteWanted(); this.wantedRiseT = 10; }
+        }
+      } else this.unseenT += dt;
       // Görüş kaybolunca polis son görülen noktayı araştırır; 3+ yıldızda öne barikat kurulur.
       this.roadblockT -= dt;
       if (this.stars >= 3 && this.unseenT > 1.5 && this.roadblockT <= 0) { this.roadblockT = 20; this.spawnRoadblock(); }
       if (this.unseenT > 12) {
         this.unseenT = 0; this.stars--;
-        if (this.stars <= 0) { this.stars = 0; this.toast('Polisten kurtuldun!'); }
+        this.wantedTarget = this.stars; this.wantedRiseT = 10;
+        if (this.stars <= 0) { this.clearWanted(); this.toast('Polisten kurtuldun!'); }
       }
     } else if (this.stars === 0 && !this.policeResetDone) {
       for (const c of cops) { c.driver = 'ai'; c.mode = 'traffic'; ROADS.place(c); }
@@ -2602,6 +2758,8 @@ export class Game {
 
   crowd: BeachCrowd | null = null;
   knifeCd = 0;
+  /** Bıçak savurma görseli: kalan süre (sn). Elde bıçak modeli (guns[5]) bu süre boyunca görünür. */
+  knifeT = 0;
   /** Benzinlikte dolum: kalan süre (sn). */
   refuelT = 0;
   private fuelWarn = false;
@@ -2628,6 +2786,9 @@ export class Game {
   knife() {
     if (this.pl.dead || this.inCar || this.frozen || this.knifeCd > 0) return;
     this.knifeCd = 0.6;
+    // Savurma: kısa metalik ıslık + elde bıçak modeli (CC0 GLB, guns[5]).
+    this.knifeT = 0.32;
+    this.audio.blade(1, { x: this.pl.x, y: this.pl.y + 1.2, z: this.pl.z });
     const pl = this.pl, fx = Math.sin(pl.yaw), fz = Math.cos(pl.yaw);
     let best: Ped | null = null, bd = 2.4;
     for (const p of this.peds) {
@@ -2672,11 +2833,13 @@ export class Game {
     for (const c of this.cars) if (!c.keep && !c.police) normal++;
     for (const p of this.peds) {
       if (p.kind === 'civ') civs++;
-      else if (p.kind === 'cop' && !p.hostile && p.state !== 'dead') idleCops++;
+      else if (p.kind === 'cop' && !p.hostile && p.state !== 'dead' && !p.duty) idleCops++;
     }
-    if (this.spawnT <= 0 && normal < this.gfx.traffic) { this.spawnT = 0.7; this.spawnTraffic(110, 260); }
+    // Semt kimliği yoğunluğu: merkezde kalabalık trafik ve yaya, kırsalda seyrek.
+    const dst = styleOf(districtKindAt(WM.roads.city?.districts ?? [], pl.x, pl.z));
+    if (this.spawnT <= 0 && normal < Math.round(this.gfx.traffic * dst.traffic)) { this.spawnT = 0.7; this.spawnTraffic(110, 260); }
     if (this.stars === 0 && this.spawnT <= 0 && Math.random() < 0.02) this.spawnTraffic(120, 260);
-    if (this.pedSpawnT <= 0 && civs < Math.round(this.gfx.peds * ((this.hour >= 23 || this.hour < 5) ? 0.4 : (this.hour >= 21.5 || this.hour < 6.5) ? 0.65 : 1))) { this.pedSpawnT = 0.5; this.spawnAmbientPed(55, 160); }
+    if (this.pedSpawnT <= 0 && civs < Math.round(this.gfx.peds * dst.peds * ((this.hour >= 23 || this.hour < 5) ? 0.4 : (this.hour >= 21.5 || this.hour < 6.5) ? 0.65 : 1))) { this.pedSpawnT = 0.5; this.spawnAmbientPed(55, 160); }
     if (this.stars === 0 && Math.random() < 0.004 && idleCops < 2) this.spawnAmbientCop(90, 170);
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
@@ -2690,10 +2853,27 @@ export class Game {
     }
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
+      // Binadaki NPC oyuncudan uzak olabilir: görünmediği için mesafeyle silinmez,
+      // listeye yük getirmesin diye yalnız SAYIYLA sınırlanır (aşağıda).
+      if (p.inside) continue;
       const d = Math.hypot(p.x - pl.x, p.z - pl.z);
       if (p.state === 'dead' && p.deadT > (this.incidents.active('ambulance') || this.incidents.active('police') ? 150 : 40)) this.removePed(p);
+      else if (p.retire) this.removePed(p);
       else if (!p.keep && p.kind !== 'cop' && d > 190) this.removePed(p);
-      else if (p.kind === 'cop' && d > 280) this.removePed(p);
+      else if (p.kind === 'cop' && !p.keep && d > 280) this.removePed(p);
+    }
+    // Binada bekleyenlerin üst sınırı: liste şişerse en eski giren çıkarılır
+    // (görünmezler; rutin kalıcılığı korunur, bellek sınırsız büyümez).
+    { let hidden = 0;
+      for (const p of this.peds) if (p.inside) hidden++;
+      if (hidden > INSIDE_MAX) {
+        let over = hidden - INSIDE_MAX;
+        for (const p of this.peds) {
+          if (over <= 0) break;
+          if (!p.inside || p.keep) continue;
+          p.retire = true; over--;
+        }
+      }
     }
     if (this.mode === 'playing' && !this.pl.dead && this.respawnT > 0) {
       // (ölü sayaç aşağıda)
@@ -2735,7 +2915,7 @@ export class Game {
     this.mIdx = i; this.sIdx = 0; this.stepStarted = false; this.mActive = true; this.storyDone = false;
     const m = this.missions[i];
     if (retry && !this.pl.owned.slice(1).some(Boolean)) this.giveWeapon(1, 48);
-    if (retry) { this.stars = 0; this.dialog.active = false; this.subtitle = null; for (const p of [...this.pickups]) if (p.kind === 'bag' || p.kind === 'case') this.removePickup(p); }
+    if (retry) { this.clearWanted(); this.dialog.active = false; this.subtitle = null; for (const p of [...this.pickups]) if (p.kind === 'bag' || p.kind === 'case') this.removePickup(p); }
     m.setup?.(retry);
     this.hud.mission = m.title;
     if (this.incidents) this.phoneAddMsg('Lale', `Yeni iş: ${m.title}`);

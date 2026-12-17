@@ -1,15 +1,18 @@
 import * as THREE from 'three';
 import { createNoiseTexture, patchTerrain, srgbHex, mixRgb, fbm, type Rgb } from './terrainfx';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { WM, inlandDistAt } from './worldmap';
-import { sidewalkWidth } from './urbanlayout';
+import { WM, inlandDistAt, BIZ } from './worldmap';
+import { districtAt, sidewalkWidth, type District, type DistrictKind } from './urbanlayout';
 import { SEA_LEVEL, Surface } from './mapgen';
 import { DECK, RC, ROAD_LIFT, SIDEWALK_LIFT, SHOULDER_FLAT, SHOULDER_RAMP, TERRAIN_SHELF, ROAD_MESH_RES, terrainHeight, type REdge } from './roadnet';
 import type { Colliders } from './physics';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
-import { JOB_PARCEL_USES, parcelDist } from './urbanparcels';
+import { JOB_PARCEL_USES, HOME_PARCEL_USES, parcelDist } from './urbanparcels';
+import { houseSites } from './housing';
+import { districtKindAt, styleOf, EMPTY_PARCEL_USES, roadEnds, sidewalkCorners } from './districtstyle';
+import { UrbanBatch, drawParcel } from './urbanrender';
 
 type ParkSite = { x: number; z: number; hw: number; hd: number; y: number; seed: number };
 export type Seat = { x: number; z: number; y: number; yaw: number; park: boolean };
@@ -75,9 +78,10 @@ function canvasTexture(w: number, h: number, draw: (g: CanvasRenderingContext2D)
 function buildingsList(): Building[] {
   const out: Building[] = [];
   const { map, roads } = WM;
-  // Meslek binalarının parselleri şehir binasından boş kalır: kargo, çekici,
-  // pizzacı ve soygun deposu kendi arsasına kurulur, başka bina içine girmez.
-  const jobParcels = WM.parcels.filter((p) => JOB_PARCEL_USES.has(p.use));
+  const cityDistricts = roads.city?.districts ?? [];
+  // Meslek binalarının ve satılık evlerin parselleri şehir binasından boş kalır:
+  // kargo, çekici, pizzacı, soygun deposu ve evler (Houses) kendi arsasına kurulur.
+  const jobParcels = WM.parcels.filter((p) => JOB_PARCEL_USES.has(p.use) || HOME_PARCEL_USES.has(p.use));
   const rnd = rngOf(9091);
   const cellG = new Map<number, number[]>();
   const key = (i: number, j: number) => (i + 256) * 512 + (j + 256);
@@ -151,19 +155,38 @@ function buildingsList(): Building[] {
           if (hit && hit.d < roads.edges[hit.edge].width * 0.5 + 3.4) { ok = false; break; }
         }
         if (!ok || hmax - hmin > 2.4) continue;
-        // ---- parsel kullanımı: semt karakterine göre mimari aile
+        // ---- parsel kullanımı: semt kimliğine göre mimari aile
         // Kıyıya yakın parseller hub etiketinden bağımsız olarak sahil karakteri alır
         // (haritada tek bir "coast" hub'ı var; sahilin tamamı ev/villa olmalı).
         // inlandDistAt: denizden içeri doğru mesafe (land üzerinde > 0).
-        const district = inlandDistAt(cx, cz) < 120 ? 'coast' : hub.kind;
+        const dd = districtAt(cityDistricts, cx, cz);
+        const dk: DistrictKind | null = dd && Math.hypot(dd.x - cx, dd.z - cz) <= dd.radius * 1.08 ? dd.kind : districtKindAt(cityDistricts, cx, cz);
+        const district = inlandDistAt(cx, cz) < 120 ? 'coast' : (dk ?? hub.kind);
         const r2 = rnd();
         let kind: ArchKind;
-        if (district === 'city') {
+        if (district === 'center' || district === 'city') {
           if (f > 0.48 && r2 < 0.62) kind = 'tower';
           else if (r2 < 0.3) kind = 'office';
           else if (r2 < 0.58) kind = 'apartment';
           else if (r2 < 0.84) kind = 'shop';
           else kind = 'hotel';
+        } else if (district === 'apartments') {
+          // Apartman mahallesi: apartman/hotel, zemin katta dükkân, az ofis.
+          if (r2 < 0.5) kind = 'apartment';
+          else if (r2 < 0.68) kind = 'shop';
+          else if (r2 < 0.84) kind = 'office';
+          else kind = 'hotel';
+        } else if (district === 'houses') {
+          // Müstakil ev mahallesi: ev/ikiz ev, az sayıda villa.
+          kind = r2 < 0.72 ? 'house' : r2 < 0.9 ? 'duplex' : 'villa';
+        } else if (district === 'luxury') {
+          // Lüks konut: yalnız büyük villa ve dubleks.
+          kind = r2 < 0.62 ? 'villa' : 'duplex';
+        } else if (district === 'industry') {
+          // Sanayi: depo ve fabrika; konut yok.
+          kind = r2 < 0.62 ? 'warehouse' : 'factory';
+        } else if (district === 'village') {
+          kind = r2 < 0.62 ? 'house' : r2 < 0.82 ? 'duplex' : r2 < 0.92 ? 'warehouse' : 'factory';
         } else if (district === 'coast') {
           if (r2 < 0.3) kind = 'house';
           else if (r2 < 0.55) kind = 'villa';
@@ -205,8 +228,33 @@ function buildingsList(): Building[] {
 }
 
 
+/**
+ * Yol noktalarının kümülatif yay uzunluğu (m), kenar başına BİR kez.
+ * `ribbon()` aynı kenar için defalarca çağrılır (asfalt, iki kaldırım, bordürler,
+ * otoban omzu…). UV mesafesi her noktada baştan toplandığında O(n²) idi; ön ek
+ * toplamı O(n). Toplama sırası aynı kaldığı için UV değerleri bire bir aynıdır.
+ */
+const arcCache = new WeakMap<REdge, Float32Array>();
+function arcLengths(e: REdge) {
+  const n = e.xs.length;
+  let a = arcCache.get(e);
+  if (!a || a.length !== n) {
+    a = new Float32Array(n);
+    let sum = 0;
+    for (let k = 1; k < n; k++) {
+      sum += Math.hypot(e.xs[k] - e.xs[k - 1], e.zs[k] - e.zs[k - 1]);
+      a[k] = sum;
+    }
+    arcCache.set(e, a);
+  }
+  return a;
+}
+
 function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, lift: number, pos: number[], uv: number[], col: number[], idx: number[], tint: [number, number, number], uBand: [number, number], vScale: number, vBase: number) {
   const base = pos.length / 3;
+  const arc = arcLengths(e);
+  // Yay uzunluğu üst sınırı: v/i ön ek toplamı. Aynı değeri tekrar tekrar toplamak yerine oku.
+  const invV = 1 / vScale;
   for (let i = i0; i <= i1; i++) {
     const a = e.xs.length > 1 ? Math.max(0, i - 1) : i, b = Math.min(e.xs.length - 1, i + 1);
     const dx = e.xs[b] - e.xs[a], dz = e.zs[b] - e.zs[a];
@@ -214,9 +262,7 @@ function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, li
     const nx = dz / l, nz = -dx / l;
     const y = e.ys[i] + lift;
     pos.push(e.xs[i] + nx * off0, y, e.zs[i] + nz * off0, e.xs[i] + nx * off1, y, e.zs[i] + nz * off1);
-    let dist = 0;
-    for (let k = 1; k <= i; k++) dist += Math.hypot(e.xs[k] - e.xs[k - 1], e.zs[k] - e.zs[k - 1]);
-    const v = (dist + vBase) / vScale;
+    const v = (arc[i] + vBase) * invV;
     uv.push(uBand[0], v, uBand[1], v);
     for (let k = 0; k < 2; k++) col.push(tint[0], tint[1], tint[2]);
   }
@@ -254,6 +300,123 @@ function curbFace(e: REdge, i0: number, i1: number, off: number, lo: number, hi:
   }
 }
 
+/**
+ * Arazi örgüsünün ürettiği ham diziler. `OpenWorld.terrainMesh()` bunlardan
+ * BufferGeometry kurar; testler aynı çıktıdan GERÇEK üçgenleri doğrular.
+ */
+export interface TerrainMeshData {
+  pos: number[]; nor: number[]; col: number[]; uv: number[]; idx: number[];
+}
+
+export interface TerrainBuildOptions {
+  /** Chunk köşesi (dünya uzayı). */
+  x0: number; z0: number;
+  /** Chunk kenarı (m) ve bu LOD'un hücre boyu (m). */
+  size: number; res: number;
+  /** Yol profili + alt hücre bölünmesi kaynağı (normalde WM.roads). */
+  roads: {
+    profileAt(x: number, z: number): { d: number; y: number; lane: number; edge: number } | null;
+    refineCells(x0: number, z0: number, size: number, n: number, res: number, band?: number): Uint8Array;
+  };
+  /** Doğal (yolsuz) arazi yüksekliği. */
+  heightAt(x: number, z: number): number;
+  /** Köşe rengi: out[0..2] doldurulur. */
+  color: (x: number, z: number, y: number, out: Float32Array) => void;
+  /** 4 m'ye bölünecek omuz payı. */
+  band: number;
+  /** Yol koridoru için en fazla hücre boyu (ROAD_MESH_RES). */
+  roadRes: number;
+}
+
+/**
+ * Bir arazi chunk'ının köşe ve üçgen dizilerini üretir. Saf fonksiyon: DOM'a,
+ * THREE'ye ve sınıf durumuna dokunmaz, böylece LOD geçişleri testte
+ * doğrulanabilir.
+ *
+ * Yükseklik her köşe için yol profilinden okunur (4 m ızgara enterpolasyonu
+ * yok); yol koridorundaki hücreler 4 m'lik alt hücrelere bölünür, böylece kaba
+ * LOD üçgeni asfaltın üstüne köprü kuramaz.
+ */
+export function buildTerrainData(o: TerrainBuildOptions): TerrainMeshData {
+  const { x0, z0, size, res, roads, heightAt, color, band, roadRes } = o;
+  const z1 = z0 + size, x1 = x0 + size;
+  const n = size / res;
+  const refine = res > roadRes ? roads.refineCells(x0, z0, size, n, res, band) : null;
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
+  const seen = new Map<number, number>();
+  const border: number[][] = [[], [], [], []];
+  const tmp = new Float32Array(3);
+  // 4 m ızgarasına hizalı anahtar: komşu hücreler aynı köşeyi paylaşır.
+  const key = (x: number, z: number) => (Math.round(x / 4) + 4096) * 8192 + (Math.round(z / 4) + 4096);
+  const vtx = (x: number, z: number) => {
+    const k = key(x, z);
+    const hit = seen.get(k);
+    if (hit !== undefined) return hit;
+    const p = roads.profileAt(x, z);
+    const nat = heightAt(x, z);
+    const y = p ? terrainHeight(p, nat) : nat;
+    const id = pos.length / 3;
+    pos.push(x, y, z);
+    // Normal: düz omuzda yukarı bakar, rampa boyunca doğal arazi eğimine geçer.
+    const e = 1.5;
+    const ramp = p ? smoothstep(p.edge + SHOULDER_FLAT, p.edge + SHOULDER_FLAT + SHOULDER_RAMP, p.d) : 1;
+    const gx = (heightAt(x + e, z) - heightAt(x - e, z)) * ramp;
+    const gz = (heightAt(x, z + e) - heightAt(x, z - e)) * ramp;
+    const gl = Math.hypot(gx, 2 * e, gz) || 1;
+    nor.push(-gx / gl, (2 * e) / gl, -gz / gl);
+    uv.push(x / 9, z / 9);
+    color(x, z, y, tmp);
+    col.push(tmp[0], tmp[1], tmp[2]);
+    seen.set(k, id);
+    if (Math.abs(z - z0) < 1e-6) border[0].push(id);
+    if (Math.abs(z - z1) < 1e-6) border[1].push(id);
+    if (Math.abs(x - x0) < 1e-6) border[2].push(id);
+    if (Math.abs(x - x1) < 1e-6) border[3].push(id);
+    return id;
+  };
+  const quad = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number) => {
+    const a = vtx(ax, az), b = vtx(bx, bz), c = vtx(cx, cz), d = vtx(dx, dz);
+    idx.push(a, c, b, b, c, d);
+  };
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const bx0 = x0 + i * res, bz0 = z0 + j * res;
+      if (refine && refine[j * n + i]) {
+        const k = Math.max(1, Math.round(res / roadRes));
+        const s = res / k;
+        for (let jj = 0; jj < k; jj++) for (let ii = 0; ii < k; ii++) {
+          const sx = bx0 + ii * s, sz = bz0 + jj * s;
+          quad(sx, sz, sx + s, sz, sx, sz + s, sx + s, sz + s);
+        }
+      } else {
+        quad(bx0, bz0, bx0 + res, bz0, bx0, bz0 + res, bx0 + res, bz0 + res);
+      }
+    }
+  }
+  // Chunk sınırı eteği: farklı LOD'daki komşu chunk ile çatlağı kapatır.
+  border[0].sort((a, b) => pos[a * 3] - pos[b * 3]);
+  border[1].sort((a, b) => pos[a * 3] - pos[b * 3]);
+  border[2].sort((a, b) => pos[a * 3 + 2] - pos[b * 3 + 2]);
+  border[3].sort((a, b) => pos[a * 3 + 2] - pos[b * 3 + 2]);
+  for (let e = 0; e < 4; e++) {
+    const arr = border[e];
+    if (arr.length < 2) continue;
+    const base = pos.length / 3;
+    for (const id of arr) {
+      pos.push(pos[id * 3], pos[id * 3 + 1] - 6, pos[id * 3 + 2]);
+      nor.push(nor[id * 3], nor[id * 3 + 1], nor[id * 3 + 2]);
+      col.push(col[id * 3], col[id * 3 + 1], col[id * 3 + 2]);
+      uv.push(uv[id * 2], uv[id * 2 + 1]);
+    }
+    for (let q = 0; q < arr.length - 1; q++) {
+      const a = arr[q], b = arr[q + 1], sa = base + q, sb = base + q + 1;
+      if (e === 0 || e === 3) idx.push(a, sa, b, b, sa, sb);
+      else idx.push(a, b, sa, b, sb, sa);
+    }
+  }
+  return { pos, nor, col, uv, idx };
+}
+
 export class OpenWorld {
   readonly group = new THREE.Group();
   readonly buildings: Building[];
@@ -280,6 +443,26 @@ export class OpenWorld {
   private river: THREE.Mesh | null = null;
   /** Sokak lambası çarpışmaları: chunk yeniden kurulunca yinelenmesin. */
   private lampCols = new Set<number>();
+  /** Semt adı tabelası malzemeleri: ad başına bir doku (renk semt kimliğinden). */
+  private signMats = new Map<string, THREE.MeshBasicMaterial>();
+  /** Semt adı tabelası: semtin zemin/yazı rengiyle (ad başına bir kez üretilir). */
+  private signMaterial(name: string, kind: DistrictKind) {
+    let m = this.signMats.get(name);
+    if (m) return m;
+    const st = styleOf(kind);
+    const c = document.createElement('canvas'); c.width = 256; c.height = 56;
+    const x = c.getContext('2d')!;
+    x.fillStyle = st.signBg; x.fillRect(0, 0, 256, 56);
+    x.strokeStyle = st.signInk; x.lineWidth = 3; x.strokeRect(2, 2, 252, 52);
+    x.fillStyle = st.signInk; x.textAlign = 'center'; x.textBaseline = 'middle';
+    let fs = 30; x.font = `bold ${fs}px system-ui, sans-serif`;
+    while (x.measureText(name).width > 236 && fs > 12) { fs -= 2; x.font = `bold ${fs}px system-ui, sans-serif`; }
+    x.fillText(name, 128, 30);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    m = new THREE.MeshBasicMaterial({ map: t, toneMapped: false, side: THREE.DoubleSide });
+    this.signMats.set(name, m);
+    return m;
+  }
 
   constructor(private scene: THREE.Scene, private col: Colliders, waterMat: THREE.Material, lampMat: THREE.MeshBasicMaterial) {
     this.waterMat = waterMat;
@@ -442,16 +625,20 @@ export class OpenWorld {
   private makeSeats(): Seat[] {
     const out: Seat[] = [];
     const { roads, map } = WM;
-    // ---- kaldırım bankları
+    // ---- kaldırım bankları (semt kimliği: merkez/sahil/lüks sık, sanayi/kırsal yok)
+    const cityDistricts = roads.city?.districts ?? [];
     for (const e of roads.edges) {
       if (e.cls === RC.Highway) continue;
+      const bk = districtKindAt(cityDistricts, e.xs[e.xs.length >> 1], e.zs[e.zs.length >> 1]);
+      const st = styleOf(bk);
+      if (st.benchEvery <= 0) continue;
       for (let i = 3; i < e.xs.length - 3; i++) {
-        if (e.deck[i] || (i + Math.round(e.width)) % 13 !== 0) continue;
+        if (e.deck[i] || (i + Math.round(e.width)) % st.benchEvery !== 0) continue;
         const x = e.xs[i], z = e.zs[i];
         const dx = e.xs[i + 1] - e.xs[i - 1], dz = e.zs[i + 1] - e.zs[i - 1], l = Math.hypot(dx, dz) || 1;
         const nx = dz / l, nz = -dx / l;
         const side = ((i * 13) % 2 === 0) ? 1 : -1;
-        const sw = sidewalkWidth(e.cls, e.street) || 1.8;
+        const sw = sidewalkWidth(e.cls, e.street, bk ?? undefined) || 1.8;
         const off = e.width / 2 + Math.max(1.15, sw * 0.56);
         const bx = x + nx * off * side, bz = z + nz * off * side;
         const y = roads.groundAt(bx, bz);
@@ -488,6 +675,7 @@ export class OpenWorld {
         if (hit && hit.d < 10) continue;
         let bad = false;
         for (const b of this.buildings) if (Math.hypot(b.x - x, b.z - z) < b.r + 9) { bad = true; break; }
+        if (!bad) for (const s of houseSites()) if (Math.hypot(s.x - x, s.z - z) < s.r + 9) { bad = true; break; }
         if (bad) continue;
         bestY = y;
         best = { x, z, y, yaw: Math.atan2(h.x - x, h.z - z), park: false };
@@ -532,6 +720,7 @@ export class OpenWorld {
           if (!ok || hmax - hmin > 2.2) continue;
           let bad = false;
           for (const b of this.buildings) if (Math.hypot(b.x - cx, b.z - cz) < b.r + 23) { bad = true; break; }
+          if (!bad) for (const s of houseSites()) if (Math.hypot(s.x - cx, s.z - cz) < s.r + 23) { bad = true; break; }
           if (bad) continue;
           if (out.some((p) => Math.hypot(p.x - cx, p.z - cz) < 80)) continue;
           out.push({ x: cx, z: cz, hw: 15, hd: 11, y: hmax, seed: 4100 + out.length * 97 });
@@ -574,98 +763,26 @@ export class OpenWorld {
 
   private terrainMesh(ch: Chunk, lod: number) {
     const res = LOD_RES[lod];
-    const n = CH / res;
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH;
-    const x1 = x0 + CH, z1 = z0 + CH;
-    const { roads, map } = WM;
     // Yol koridoru ve düz çimen omuz 4 m'lik alt hücrelere bölünür. Kaba LOD
     // üçgeni asfaltın üstüne köprü kuramaz; yakın LOD'da omuz da bölününce
     // bordürün dibinde çimen duvarı oluşmaz. Uzak LOD'da kaplama çizilmediği
     // için omzu 4 m'ye bölmek boşa üçgen maliyeti olurdu.
-    const refine = res > ROAD_MESH_RES ? roads.refineCells(x0, z0, CH, n, res, lod <= 1 ? SHOULDER_FLAT : 0.5) : null;
-    const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
-    const seen = new Map<number, number>();
-    const border: number[][] = [[], [], [], []];
-    const tmp = new Float32Array(3);
-    // 4 m ızgarasına hizalı anahtar: komşu hücreler aynı köşeyi paylaşır.
-    const key = (x: number, z: number) => (Math.round(x / 4) + 4096) * 8192 + (Math.round(z / 4) + 4096);
-    const vtx = (x: number, z: number) => {
-      const k = key(x, z);
-      const hit = seen.get(k);
-      if (hit !== undefined) return hit;
-      // Yükseklik yol profilinden gelir (4 m ızgara enterpolasyonu yok):
-      // eğimli ve kavşaklı yollarda arazi asfaltın üstüne taşamaz.
-      const p = roads.profileAt(x, z);
-      const nat = map.heightAt(x, z);
-      const y = p ? terrainHeight(p, nat) : nat;
-      const id = pos.length / 3;
-      pos.push(x, y, z);
-      // Normal: düz omuzda yukarı bakar, rampa boyunca doğal arazi eğimine
-      // geçer. Profil sorgusu köşe başına bir kez yapılır (kare maliyeti yok).
-      const e = 1.5;
-      const ramp = p ? smoothstep(p.edge + SHOULDER_FLAT, p.edge + SHOULDER_FLAT + SHOULDER_RAMP, p.d) : 1;
-      const gx = (map.heightAt(x + e, z) - map.heightAt(x - e, z)) * ramp;
-      const gz = (map.heightAt(x, z + e) - map.heightAt(x, z - e)) * ramp;
-      const gl = Math.hypot(gx, 2 * e, gz) || 1;
-      nor.push(-gx / gl, (2 * e) / gl, -gz / gl);
-      uv.push(x / 9, z / 9);
-      this.vertexColor(x, z, y, tmp, 0);
-      col.push(tmp[0], tmp[1], tmp[2]);
-      seen.set(k, id);
-      if (Math.abs(z - z0) < 1e-6) border[0].push(id);
-      if (Math.abs(z - z1) < 1e-6) border[1].push(id);
-      if (Math.abs(x - x0) < 1e-6) border[2].push(id);
-      if (Math.abs(x - x1) < 1e-6) border[3].push(id);
-      return id;
-    };
-    const quad = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number) => {
-      const a = vtx(ax, az), b = vtx(bx, bz), c = vtx(cx, cz), d = vtx(dx, dz);
-      idx.push(a, c, b, b, c, d);
-    };
-    for (let j = 0; j < n; j++) {
-      for (let i = 0; i < n; i++) {
-        const bx0 = x0 + i * res, bz0 = z0 + j * res;
-        if (refine && refine[j * n + i]) {
-          const k = Math.max(1, Math.round(res / ROAD_MESH_RES));
-          const s = res / k;
-          for (let jj = 0; jj < k; jj++) for (let ii = 0; ii < k; ii++) {
-            const sx = bx0 + ii * s, sz = bz0 + jj * s;
-            quad(sx, sz, sx + s, sz, sx, sz + s, sx + s, sz + s);
-          }
-        } else {
-          quad(bx0, bz0, bx0 + res, bz0, bx0, bz0 + res, bx0 + res, bz0 + res);
-        }
-      }
-    }
-    // Chunk sınırı eteği: farklı LOD'daki komşu chunk ile çatlağı kapatır.
-    border[0].sort((a, b) => pos[a * 3] - pos[b * 3]);
-    border[1].sort((a, b) => pos[a * 3] - pos[b * 3]);
-    border[2].sort((a, b) => pos[a * 3 + 2] - pos[b * 3 + 2]);
-    border[3].sort((a, b) => pos[a * 3 + 2] - pos[b * 3 + 2]);
-    for (let e = 0; e < 4; e++) {
-      const arr = border[e];
-      if (arr.length < 2) continue;
-      const base = pos.length / 3;
-      for (const id of arr) {
-        pos.push(pos[id * 3], pos[id * 3 + 1] - 6, pos[id * 3 + 2]);
-        nor.push(nor[id * 3], nor[id * 3 + 1], nor[id * 3 + 2]);
-        col.push(col[id * 3], col[id * 3 + 1], col[id * 3 + 2]);
-        uv.push(uv[id * 2], uv[id * 2 + 1]);
-      }
-      for (let q = 0; q < arr.length - 1; q++) {
-        const a = arr[q], b = arr[q + 1], sa = base + q, sb = base + q + 1;
-        if (e === 0 || e === 3) idx.push(a, sa, b, b, sa, sb);
-        else idx.push(a, b, sa, b, sb, sa);
-      }
-    }
+    const { roads, map } = WM;
+    const d = buildTerrainData({
+      x0, z0, size: CH, res, roads, heightAt: (x, z) => map.heightAt(x, z),
+      color: (x, z, y, out) => this.vertexColor(x, z, y, out, 0),
+      band: lod <= 1 ? SHOULDER_FLAT : 0.5,
+      roadRes: ROAD_MESH_RES,
+    });
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
+    g.setAttribute('position', new THREE.Float32BufferAttribute(d.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(d.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(d.col, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(d.uv, 2));
+    g.setIndex(d.idx);
     g.computeBoundingSphere();
-    this.stats.terrainTris += idx.length / 3;
+    this.stats.terrainTris += d.idx.length / 3;
     const m = new THREE.Mesh(g, this.terrainMat);
     m.receiveShadow = false;
     m.matrixAutoUpdate = false;
@@ -706,15 +823,20 @@ export class OpenWorld {
     const g = new THREE.Group();
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH, x1 = x0 + CH, z1 = z0 + CH;
     const { roads, map } = WM;
+    const cityDistricts = roads.city?.districts ?? [];
     const rp: number[] = [], ru: number[] = [], rc: number[] = [], ri: number[] = [];
     const sp: number[] = [], su: number[] = [], sc: number[] = [], si: number[] = [];
     // Yaya geçidi (zebra) parçaları: kavşak ağızlarında, ayrı bir beyaz çizgi ağı.
     const zp: number[] = [], zc: number[] = [], zi: number[] = [];
     const structs: THREE.BufferGeometry[] = [];
-    const lampPts: [number, number, number, number][] = [];
-    const lampCol: Record<number, number> = {};
-    void lampCol;
+    // [x, y, z, dönüş, lamba tonu]: semt kimliği lamba sıklığını ve tonunu belirler.
+    const lampPts: [number, number, number, number, number][] = [];
+    // Semt adı tabelaları: kapı önlerinde, semtin renginde.
+    const signPts: { x: number; y: number; z: number; rot: number; name: string; kind: DistrictKind }[] = [];
     for (const e of roads.edges) {
+      const dk = districtKindAt(cityDistricts, e.xs[e.xs.length >> 1], e.zs[e.zs.length >> 1]);
+      const st = styleOf(dk);
+      const swD = e.cls === RC.Highway ? 0 : sidewalkWidth(e.cls, e.street, dk ?? undefined);
       const bandU: [number, number] = e.cls === RC.Highway ? [0.01, 0.32] : e.cls === RC.Arterial ? [0.34, 0.65] : [0.67, 0.98];
       const tint: [number, number, number] = e.cls === RC.Highway ? [0.92, 0.92, 0.95] : [1, 1, 1];
       let runStart = -1;
@@ -723,8 +845,8 @@ export class OpenWorld {
         const lane = e.width / 2;
         ribbon(e, runStart, iEnd, -lane, lane, ROAD_LIFT, rp, ru, rc, ri, tint, bandU, 8, 0);
         if (e.cls !== RC.Highway) {
-          // Kaldırım genişliği sokak tipine göre (bulvar 3.2 m, servis 1.7 m).
-          const sw = sidewalkWidth(e.cls, e.street);
+          // Kaldırım genişliği sokak tipine ve semt kimliğine göre.
+          const sw = swD;
           ribbon(e, runStart, iEnd, lane, lane + sw, SIDEWALK_LIFT, sp, su, sc, si, [0.62, 0.61, 0.59], [0, 0], 1, 0);
           ribbon(e, runStart, iEnd, -lane - sw, -lane, SIDEWALK_LIFT, sp, su, sc, si, [0.62, 0.61, 0.59], [0, 0], 1, 0);
           // Bordür üst şeridi: kaldırımı yoldan ayıran ince koyu kenar.
@@ -753,11 +875,12 @@ export class OpenWorld {
         if (inside && i === e.xs.length - 2) flush(i + 1);
         if (!inside) continue;
         if (e.deck[i] || e.deck[i + 1]) this.deckParts(e, i, structs);
-        if (e.cls !== RC.Highway && !e.deck[i] && (i + e.id) % 5 === 0) {
-          const side = ((i + e.id) / 5) % 2 === 0 ? 1 : -1;
+        if (e.cls !== RC.Highway && !e.deck[i] && (i + e.id) % st.lampEvery === 0) {
+          const side = (Math.floor((i + e.id) / st.lampEvery) % 2) === 0 ? 1 : -1;
           const dx = e.xs[i + 1] - e.xs[i], dz = e.zs[i + 1] - e.zs[i], l = Math.hypot(dx, dz) || 1;
-          const off = e.width / 2 + 1.1;
-          lampPts.push([e.xs[i] - (dz / l) * off * side, e.ys[i] + SIDEWALK_LIFT, e.zs[i] + (dx / l) * off * side, Math.atan2(dz, dx) + (side > 0 ? Math.PI / 2 : -Math.PI / 2)]);
+          // Direk kaldırımın içinde kalır: dar kaldırımda dışa taşmaz.
+          const off = e.width / 2 + Math.max(0.75, Math.min(1.1, swD * 0.75));
+          lampPts.push([e.xs[i] - (dz / l) * off * side, e.ys[i] + SIDEWALK_LIFT, e.zs[i] + (dx / l) * off * side, Math.atan2(dz, dx) + (side > 0 ? Math.PI / 2 : -Math.PI / 2), st.lamp]);
         }
       }
     }
@@ -772,11 +895,6 @@ export class OpenWorld {
     };
     if (ri.length) {
       const m = new THREE.Mesh(mk(rp, ru, rc, ri), this.roadMat);
-      m.receiveShadow = true; m.matrixAutoUpdate = false;
-      g.add(m);
-    }
-    if (si.length) {
-      const m = new THREE.Mesh(mk(sp, su, sc, si), this.plainMat);
       m.receiveShadow = true; m.matrixAutoUpdate = false;
       g.add(m);
     }
@@ -819,6 +937,121 @@ export class OpenWorld {
         }
       }
     }
+    // ---- kopuk kaldırım köşeleri: komşu iki kaldırım şeridinin arasındaki köşe
+    // boşluğu kaldırım taşıyla doldurulur (yaya köşede asfalta inmez).
+    const kaldirimYonu = (e: REdge, nodeId: number) => {
+      const atA = e.a === nodeId, i0 = atA ? 0 : e.xs.length - 1, i1 = atA ? 1 : e.xs.length - 2;
+      if (e.deck[i0] || e.deck[i1]) return null;
+      const dx = e.xs[i1] - e.xs[i0], dz = e.zs[i1] - e.zs[i0], l = Math.hypot(dx, dz) || 1;
+      const nx = dz / l, nz = -dx / l;
+      const lane = e.width / 2;
+      const dk = districtKindAt(cityDistricts, e.xs[i0], e.zs[i0]);
+      const sw = sidewalkWidth(e.cls, e.street, dk ?? undefined);
+      const y = e.ys[i0] + SIDEWALK_LIFT;
+      const out: { inner: number[]; outer: number[] }[] = [];
+      for (const side of [-1, 1]) {
+        const ix = e.xs[i0] + nx * lane * side, iz = e.zs[i0] + nz * lane * side;
+        out.push({ inner: [ix, y, iz], outer: [ix + nx * sw * side, y, iz + nz * sw * side] });
+      }
+      return out;
+    };
+    for (const c of sidewalkCorners(roads.nodes, roads.edges)) {
+      if (c.x < x0 || c.x >= x1 || c.z < z0 || c.z >= z1) continue;
+      const ea = roads.edges[c.a], eb = roads.edges[c.b];
+      const ba = kaldirimYonu(ea, c.node), bb = kaldirimYonu(eb, c.node);
+      if (!ba || !bb) continue;
+      let best: { A: { inner: number[]; outer: number[] }; B: { inner: number[]; outer: number[] }; d: number } | null = null;
+      for (const pa of ba) for (const pb of bb) {
+        const d2 = (pa.outer[0] - pb.outer[0]) ** 2 + (pa.outer[2] - pb.outer[2]) ** 2;
+        if (!best || d2 < best.d) best = { A: pa, B: pb, d: d2 };
+      }
+      if (!best) continue;
+      // Apron: [iç A, dış A, dış B, iç B]; normal her zaman yukarı bakar.
+      const pushTri = (p1: number[], p2: number[], p3: number[]) => {
+        const ux = p2[0] - p1[0], uz = p2[2] - p1[2], vx = p3[0] - p1[0], vz = p3[2] - p1[2];
+        const ny = uz * vx - ux * vz;
+        const tri = ny >= 0 ? [p1, p2, p3] : [p1, p3, p2];
+        const base = sp.length / 3;
+        for (const q of tri) { sp.push(q[0], q[1], q[2]); sc.push(0.62, 0.61, 0.59); }
+        si.push(base, base + 1, base + 2);
+      };
+      pushTri(best.A.inner, best.A.outer, best.B.outer);
+      pushTri(best.A.inner, best.B.outer, best.B.inner);
+    }
+    if (si.length) {
+      const m = new THREE.Mesh(mk(sp, su, sc, si), this.plainMat);
+      m.receiveShadow = true; m.matrixAutoUpdate = false;
+      g.add(m);
+    }
+    // ---- boşta biten yol ucu (çıkmaz sokak olmayan): dönüş başı (asfalt kapak).
+    for (const nd of roadEnds(roads.nodes, roads.edges)) {
+      if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1) continue;
+      const e = roads.edges[nd.edges[0]];
+      const cap = new THREE.CircleGeometry(e.width / 2 + 0.6, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + ROAD_LIFT + 0.004, nd.z);
+      const cc: number[] = [];
+      for (let k = 0; k < cap.attributes.position.count; k++) cc.push(0.25, 0.255, 0.27);
+      cap.setAttribute('color', new THREE.Float32BufferAttribute(cc, 3));
+      structs.push(cap.toNonIndexed());
+    }
+    // ---- semt adı tabelaları: kavşak köşesinde direkli levha (yakın LOD).
+    if (blod <= 1) {
+      for (const nd of roads.nodes) {
+        if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1 || nd.edges.length < 2) continue;
+        const dd = districtAt(cityDistricts, nd.x, nd.z);
+        if (!dd || Math.hypot(dd.x - nd.x, dd.z - nd.z) > dd.radius) continue;
+        const st = styleOf(dd.kind);
+        if (((nd.id * 37 + 11) % 100) / 100 >= st.sign) continue;
+        const e0 = roads.edges[nd.edges[0]];
+        const atA = e0.a === nd.id;
+        const i0 = atA ? 0 : e0.xs.length - 1, i1 = atA ? 1 : e0.xs.length - 2;
+        const dx = e0.xs[i1] - e0.xs[i0], dz = e0.zs[i1] - e0.zs[i0], l = Math.hypot(dx, dz) || 1;
+        const nx = dz / l, nz = -dx / l, side = nd.id % 2 ? 1 : -1;
+        const dk0 = districtKindAt(cityDistricts, e0.xs[i0], e0.zs[i0]);
+        const sw = sidewalkWidth(e0.cls, e0.street, dk0 ?? undefined);
+        const off = e0.width / 2 + Math.max(1.0, sw * 0.7);
+        const sx = nd.x + nx * off * side, sz = nd.z + nz * off * side;
+        const sy = nd.y + SIDEWALK_LIFT;
+        signPts.push({ x: sx, y: sy, z: sz, rot: Math.atan2(-nx * side, -nz * side), name: dd.name, kind: dd.kind });
+        const pole = new THREE.BoxGeometry(0.08, 2.5, 0.08).translate(sx, sy + 1.25, sz);
+        const pc: number[] = [];
+        for (let k = 0; k < pole.attributes.position.count; k++) pc.push(0.2, 0.21, 0.23);
+        pole.setAttribute('color', new THREE.Float32BufferAttribute(pc, 3));
+        structs.push(pole.toNonIndexed());
+      }
+    }
+    // ---- boş kalan parseller: zemin kaplamasıyla doldurulur (çıplak çim kalmaz).
+    if (blod <= 1) {
+      const pb = new UrbanBatch();
+      let any = false;
+      for (const p of WM.parcels) {
+        if (!EMPTY_PARCEL_USES.has(p.use)) continue;
+        let xa = Infinity, xb = -Infinity, za = Infinity, zb = -Infinity;
+        for (const q of p.polygon) { xa = Math.min(xa, q.x); xb = Math.max(xb, q.x); za = Math.min(za, q.z); zb = Math.max(zb, q.z); }
+        if (xb < x0 || xa > x1 || zb < z0 || za > z1) continue;
+        drawParcel(p, roads, pb, true);
+        any = true;
+      }
+      if (any) { const pm = pb.mesh(this.plainMat); if (pm) { pm.receiveShadow = true; g.add(pm); } }
+    }
+    if (signPts.length) {
+      const by = new Map<string, { kind: DistrictKind; list: { x: number; y: number; z: number; rot: number }[] }>();
+      for (const s of signPts) { const a = by.get(s.name) ?? { kind: s.kind, list: [] }; a.list.push(s); by.set(s.name, a); }
+      for (const [name, a] of by) {
+        const geos: THREE.BufferGeometry[] = [];
+        for (const s of a.list) {
+          const pl = new THREE.PlaneGeometry(2.2, 0.5);
+          pl.rotateY(s.rot);
+          pl.translate(s.x, s.y + 2.62, s.z);
+          geos.push(pl);
+        }
+        const merged = mergeGeometries(geos, false);
+        for (const q of geos) q.dispose();
+        if (!merged) continue;
+        const sm = new THREE.Mesh(merged, this.signMaterial(name, a.kind));
+        sm.matrixAutoUpdate = false;
+        g.add(sm);
+      }
+    }
     if (zi.length) {
       const zg = new THREE.BufferGeometry();
       zg.setAttribute('position', new THREE.Float32BufferAttribute(zp, 3));
@@ -848,8 +1081,10 @@ export class OpenWorld {
         this.col.addCirc({ x: l[0], z: l[2], r: 0.28, h: l[1] + 6.7 });
       }
       const im = new THREE.InstancedMesh(this.lampGeo, this.lampMat, lampPts.length);
-      const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc2 = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
-      lampPts.forEach((l, k) => { q.setFromAxisAngle(up, -l[3]); p.set(l[0], l[1], l[2]); mat.compose(p, q, sc2); im.setMatrixAt(k, mat); });
+      const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc2 = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
+      // Lamba tonu semt kimliğinden gelir: merkez sıcak, sahil soğuk, sanayi yeşilimsi.
+      lampPts.forEach((l, k) => { q.setFromAxisAngle(up, -l[3]); p.set(l[0], l[1], l[2]); mat.compose(p, q, sc2); im.setMatrixAt(k, mat); im.setColorAt(k, tint.setHex(l[4])); });
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.matrixAutoUpdate = false; im.frustumCulled = true;
       g.add(im);
     }
@@ -903,6 +1138,7 @@ export class OpenWorld {
   private addVegetation(ch: Chunk, g: THREE.Group, roads: typeof WM.roads, map: typeof WM.map) {
     const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH;
     const inPark = (x: number, z: number) => this.parks.some((p) => Math.abs(x - p.x) < p.hw + 1.5 && Math.abs(z - p.z) < p.hd + 1.5);
+    const cityDistricts = roads.city?.districts ?? [];
     const res = buildVegetation({
       x0, z0, size: CH, seed: ch.ci * 7331 + ch.cj * 197 + 11, scale: this.treeScale,
       roads,
@@ -910,6 +1146,10 @@ export class OpenWorld {
       inBounds: (x, z) => map.inBounds(x, z),
       nearBuilding: (x, z, r) => this.nearBuilding(ch, x, z, r),
       inPark,
+      // Semt kimliği ağaç/çalı yoğunluğunu ve kaldırım genişliğini belirler:
+      // merkez seyrek ağaç, kırsal/lüks bol ağaç, sanayi neredeyse boş.
+      densityAt: (x, z) => styleOf(districtKindAt(cityDistricts, x, z)).trees,
+      walkAt: (cls, street, x, z) => sidewalkWidth(cls, street, districtKindAt(cityDistricts, x, z) ?? undefined),
     });
     if (res.mesh) {
       g.add(res.mesh);
@@ -935,7 +1175,8 @@ export class OpenWorld {
         const ex = Math.abs(hx * bc) + Math.abs(hz * bs), ez = Math.abs(hx * bs) + Math.abs(hz * bc);
         this.col.addBox({ minX: s.x - ex, maxX: s.x + ex, minZ: s.z - ez, maxZ: s.z + ez, h: s.y + 0.9, rotation: { x: s.x, z: s.z, c: bc, s: bs, w: hx, d: hz, base: s.y } });
       }
-      if (benches.length % 3 === 0) {
+      const bst = styleOf(districtKindAt(cityDistricts, s.x, s.z));
+      if (benches.length % Math.max(1, bst.binEvery) === 0) {
         const tx = s.x + Math.sin(s.yaw) * 1.15, tz = s.z + Math.cos(s.yaw) * 1.15;
         bins.push({ x: tx, z: tz, y: roads.groundAt(tx, tz), yaw: 0 });
       }
@@ -962,6 +1203,14 @@ export class OpenWorld {
   treeScale = 1;
 
   private nearBuilding(ch: Chunk, x: number, z: number, pad = 2.5) {
+    // İşletme binaları (kafe/restoran, berber, market, banka) ve ön sahaları:
+    // ağaç/çalı binanın, otoparkın ve servis alanının içine dikilmez.
+    for (const id of Object.keys(BIZ) as (keyof typeof BIZ)[]) {
+      const s = BIZ[id];
+      if (Math.hypot(s.x - x, s.z - z) < 17 + pad) return true;
+    }
+    // Satılık evlerin arsası (çit + bahçe): ağaç/çalı evin içine ve çitine girmez.
+    for (const s of houseSites()) if (Math.hypot(s.x - x, s.z - z) < s.r + pad) return true;
     for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
       const list = this.byChunk.get((ch.ci + di) * 64 + (ch.cj + dj));
       if (!list) continue;
@@ -1068,6 +1317,8 @@ export class OpenWorld {
     this.noiseTex.dispose();
     disposeArchMaterials(this.archMats);
     this.lampGeo.dispose();
+    for (const m of this.signMats.values()) { m.map?.dispose(); m.dispose(); }
+    this.signMats.clear();
   }
 }
 

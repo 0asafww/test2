@@ -340,6 +340,27 @@ function applyMerged(parts: THREE.SkinnedMesh[], m: SkinMerge, root: THREE.Objec
   return mesh;
 }
 
+/**
+ * Bıçak modeli (Mint "Low-Poly Survival Knife", CC0 1.0; kaynak ASSETS.md).
+ * Elde tutulacak boya ölçeklenir ve en uzun ekseni ileri (+z) çevrilir.
+ * Model yüklenmediyse null döner: oyuncunun bıçak saldırısı yine çalışır.
+ */
+export function makeKnifeModel(len = 0.3): THREE.Group | null {
+  const src = PACK?.q['k_survival_knife']; if (!src) return null;
+  const root = src.scene.clone(true); root.updateMatrixWorld(true);
+  const bb = cachedBox('knife', src.scene), sz = bb.getSize(_v3);
+  const g = new THREE.Group(), h = new THREE.Group();
+  const k = len / Math.max(0.0001, Math.max(sz.x, sz.y, sz.z));
+  // En uzun eksen bıçağın boyudur: uç +z'ye (ileri) çevrilir.
+  if (sz.y >= sz.x && sz.y >= sz.z) h.rotation.x = -Math.PI / 2;
+  else if (sz.x >= sz.z) h.rotation.y = Math.PI / 2;
+  h.scale.setScalar(k);
+  root.position.set(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -(bb.min.z + bb.max.z) / 2);
+  h.add(root); g.add(h);
+  root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.frustumCulled = true; } });
+  return g;
+}
+
 export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
   if (!PACK || !PACK.q[file]) throw new Error('Model yok: ' + file);
   const root = SkeletonUtils.clone(PACK.q[file]!.scene) as THREE.Group;
@@ -377,6 +398,8 @@ export function makeHumanQ(file: string, o: QHumanOpts = {}): HumanModel {
   let clip: 'idle' | 'walk' | 'run' | 'dance' = 'idle', ts = 1, phase = Math.random() * 6.28, blend = 0, t = 0, airB = 0;
   const hand = bones.HandR, handV = new THREE.Vector3();
   const guns = [new THREE.Group(), makeGun(1), makeGun(2), makeGun(3), makeGun(4)];
+  // 5: bıçak modeli (CC0 GLB). Elde gösterildiğinde pivot ele taşınır (aşağıda).
+  { const kn = makeKnifeModel(); if (kn) guns.push(kn); }
   const pivot = new THREE.Group(); root.add(pivot);
   for (let i = 1; i < guns.length; i++) pivot.add(guns[i]);
 

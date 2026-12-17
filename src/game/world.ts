@@ -19,7 +19,7 @@ function shoreTexture() {
   return t;
 }
 
-function buildSpots(): Spot[] {
+export function buildSpots(): Spot[] {
   const L = WM.locs;
   const mk = (id: string, p: [number, number], label: string, color: string, icon: string): Spot => ({ id, x: p[0], z: p[1], r: 3.4, label, color, icon });
   const out: Spot[] = [
@@ -28,7 +28,6 @@ function buildSpots(): Spot[] {
     mk('gun', L.gunshop, 'Silah Dükkanı', '#ff9f43', '⌖'),
     mk('clothes', L.clothes, 'Giyim Mağazası', '#c77dff', '♦'),
     mk('garage', L.garage, 'Garaj', '#ffd23f', '⚙'),
-    mk('bank', L.bank, 'Banka', '#5ef2a5', '$'),
     mk('club', L.club, 'Gece Kulübü', '#ff3fa4', '♪'),
   ];
   // ---- diğer mahalle/kasabaların kendi sağlık ocağı, karakolu, itfaiyesi,
@@ -332,6 +331,17 @@ export class World {
   }
 
 
+  /**
+   * Prosedürel bulut katmanı: yatay, tek düzlemli, gölgelendiriciyle üretilen
+   * bir örtü. Gerçek hacimsel bulut değildir (örnekleme yok, ucuz); gökyüzünde
+   * yüzen sprite bulutlarının arkasını doldurur.
+   *
+   * PlaneGeometry XY düzleminde (dikey) doğar: döndürülmezse gökyüzünde duran
+   * bir duvar gibi görünür. Katman yatay olacak şekilde X ekseninde -90° çevrilir.
+   * Konum her karede oyuncuyu izlediği için matris elle güncellenir
+   * (matrixAutoUpdate kapalı: kare başına matris yeniden kurulmaz).
+   */
+  private volY = 260;
   private buildVolClouds() {
     const geo = new THREE.PlaneGeometry(4200, 4200);
     const mat = new THREE.ShaderMaterial({
@@ -346,7 +356,7 @@ export class World {
         varying vec3 vW; uniform float uTime,uNight; uniform vec3 uSunDir,uSunCol,uTop;
         float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
         float noise(vec2 p){ vec2 i=floor(p); vec2 f=fract(p); f=f*f*(3.0-2.0*f); float a=hash(i); float b=hash(i+vec2(1.0,0.0)); float c=hash(i+vec2(0.0,1.0)); float d=hash(i+vec2(1.0,1.0)); return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }
-        float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<5;i++){ v+=a*noise(p); p*=2.0; a*=0.5; } return v; }
+        float fbm(vec2 p){ float v=0.0,a=0.5; for(int i=0;i<4;i++){ v+=a*noise(p); p*=2.0; a*=0.5; } return v; }
         void main(){
           vec2 p=vW.xz*0.0012+vec2(uTime*0.004,uTime*0.002);
           float n=fbm(p);
@@ -360,8 +370,13 @@ export class World {
         }`,
     });
     const m = new THREE.Mesh(geo, mat);
-    m.position.y = 260;
+    // Yatay katman: düzlem döndürülerek gökyüzü örtüsü hâline gelir.
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = this.volY;
+    m.renderOrder = -2;               // gökyüzünün hemen ardından, bulut sprite'larından önce
+    m.frustumCulled = false;          // kamera altında kalır; kırpma kutusu 4200 m'lik düzlem için boşa maliyet
     m.matrixAutoUpdate = false;
+    m.updateMatrix();                 // konum/dönüş matrise YAZILMALI (yoksa katman orijinde kalır)
     m.visible = false;
     this.scene.add(m);
     this.volClouds = m;
@@ -549,7 +564,16 @@ export class World {
     this.open.update(target.x, target.z, this.detailRadius);
     this.open.updateSignals(time);
     this.waterMat.uniforms.uTime.value = time;
-    if (this.volClouds) (this.volClouds.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
+    if (this.volClouds) {
+      const vm = this.volClouds.material as THREE.ShaderMaterial;
+      vm.uniforms.uTime.value = time;
+      // Katman oyuncuyu yatayda izler: 4200 m'lik düzlem kenarı hiç görünmez.
+      // matrixAutoUpdate kapalı olduğundan matris yalnız konum değişince yazılır.
+      if (this.volClouds.position.x !== target.x || this.volClouds.position.z !== target.z) {
+        this.volClouds.position.set(target.x, this.volY, target.z);
+        this.volClouds.updateMatrix();
+      }
+    }
     updateVegWind(time);
     this.focusX = target.x; this.focusZ = target.z;
     this.sun.target.position.copy(target);

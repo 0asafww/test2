@@ -1,8 +1,9 @@
 import { SEA_LEVEL, Surface, type MapData } from './mapgen';
 import { RC, type REdge, type RoadNet } from './roadnet';
 import { districtAt, dist, planRandom, sidewalkWidth, type District, type DistrictKind, type PlanPoint } from './urbanlayout';
+import { districtKindAt } from './districtstyle';
 
-export type LandUse = 'office' | 'retail' | 'apartment' | 'house' | 'hotel' | 'cafe' | 'beach' | 'warehouse' | 'school' | 'park' | 'square' | 'parking' | 'green' | 'court' | 'access' | 'cargo' | 'tow' | 'pizzeria' | 'depot';
+export type LandUse = 'office' | 'retail' | 'apartment' | 'house' | 'hotel' | 'cafe' | 'beach' | 'warehouse' | 'school' | 'park' | 'square' | 'parking' | 'green' | 'court' | 'access' | 'cargo' | 'tow' | 'pizzeria' | 'depot' | 'forsale';
 export type Color3 = [number, number, number];
 export interface Parcel {
   id: number; district: District; use: LandUse; edge: number; side: number;
@@ -46,6 +47,8 @@ const RULES: Record<DistrictKind, { w: [number, number]; d: [number, number]; co
   coast: { w: [20, 33], d: [21, 39], court: 0.18 },
   industry: { w: [33, 54], d: [32, 52], court: 0.13 },
   village: { w: [25, 39], d: [25, 37], court: 0.10 },
+  // Lüks konut: geniş bahçeli parsele ayrılır, az sayıda büyük villa.
+  luxury: { w: [28, 42], d: [34, 52], court: 0.25 },
 };
 export const urbanColors: Record<LandUse, Color3> = {
   office: [0.34, 0.50, 0.58], retail: [0.74, 0.55, 0.37], apartment: [0.68, 0.42, 0.31], house: [0.73, 0.65, 0.46],
@@ -53,7 +56,7 @@ export const urbanColors: Record<LandUse, Color3> = {
   school: [0.80, 0.64, 0.42], park: [0.29, 0.47, 0.23], square: [0.72, 0.62, 0.49], parking: [0.27, 0.29, 0.30],
   green: [0.31, 0.46, 0.24], court: [0.33, 0.44, 0.28], access: [0.64, 0.56, 0.45],
   cargo: [0.40, 0.42, 0.40], tow: [0.44, 0.40, 0.33],
-  pizzeria: [0.74, 0.48, 0.32], depot: [0.40, 0.44, 0.47],
+  pizzeria: [0.74, 0.48, 0.32], depot: [0.40, 0.44, 0.47], forsale: [0.74, 0.66, 0.48],
 };
 
 function profile(e: REdge) {
@@ -69,12 +72,14 @@ function profile(e: REdge) {
 
 // Exact segment clearance is a planning-time query. It deliberately doesn't
 // change the sample-based nearest() used by movement, waypoints and bridges.
-function corridorIndex(roads: RoadNet) {
+function corridorIndex(roads: RoadNet, districts: readonly District[]) {
   const cell = 24, key = (x: number, z: number) => x * 1024 + z;
   const bins = new Map<number, { x: number; z: number; dx: number; dz: number; l2: number; r: number }[]>();
   for (const e of roads.edges) for (let i = 1; i < e.xs.length; i++) {
     const x = e.xs[i - 1], z = e.zs[i - 1], xx = e.xs[i], zz = e.zs[i];
-    const r = e.width / 2 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.18;
+    // Koridor kaldırım dahil: semt kimliğine göre kaldırım genişliği değişir.
+    const dk = districtKindAt(districts, (x + xx) / 2, (z + zz) / 2);
+    const r = e.width / 2 + Math.max(1.1, sidewalkWidth(e.cls, e.street, dk ?? undefined)) + 0.18;
     const dx = xx - x, dz = zz - z, l2 = dx * dx + dz * dz;
     const segment = { x, z, dx, dz, l2, r };
     for (let a = Math.floor((Math.min(x, xx) - r) / cell); a <= Math.floor((Math.max(x, xx) + r) / cell); a++) {
@@ -96,6 +101,12 @@ function corridorIndex(roads: RoadNet) {
 const civicUses = new Set<LandUse>(['park', 'square', 'school', 'parking', 'green', 'access', 'cargo', 'tow', 'pizzeria', 'depot']);
 /** Meslek binalarının kendi parselini kullanan arazi türleri. */
 export const JOB_PARCEL_USES = new Set<LandUse>(['cargo', 'tow', 'pizzeria', 'depot']);
+/**
+ * Satılık evlerin kendi parselini kullanan arazi türü: bu parsellere şehir
+ * binası kurulmaz; evler (HOUSES) bu arsalara gerçek binalarını yerleştirir,
+ * emlakçı aynı parselin kapısını satar.
+ */
+export const HOME_PARCEL_USES = new Set<LandUse>(['forsale']);
 /** Noktanın çokgene en kısa uzaklığı (içindeyse 0). */
 export function parcelDist(poly: readonly PlanPoint[], p: PlanPoint) {
   if (insideParcel(poly, p)) return 0;
@@ -120,7 +131,7 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
       for (let z = Math.floor(Math.min(...zs) / 40); z <= Math.floor(Math.max(...zs) / 40); z++) out.push(x * 1024 + z);
     return out;
   };
-  const clear = corridorIndex(roads);
+  const clear = corridorIndex(roads, districts);
   const dry = (p: PlanPoint) => map.inBounds(p.x, p.z) && !map.isWater(p.x, p.z) && map.surfaceAt(p.x, p.z) !== Surface.Water && map.heightAt(p.x, p.z) > SEA_LEVEL + 0.8 && map.slopeAt(p.x, p.z) < 0.25;
   const safe = (p: PlanPoint) => dry(p) && clear(p) && !reserved.some((q) => (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < q.radius ** 2);
   const available = (poly: PlanPoint[], keys: number[], use?: LandUse) => {
@@ -153,11 +164,16 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
   };
   const hubCity = roads.hubs.find((h) => h.kind === 'city');
   const frontages = roads.edges.filter((e) => e.cls !== RC.Highway && e.street !== 'circle' && !e.deck.some(Boolean) && e.len >= 35).map((e) => ({ e, at: profile(e) }));
-  const attempt = (e: REdge, at: (d: number) => PlanPoint, side: number, s: number, w: number, depth: number, d: District, use: LandUse, salt: number) => {
+  // Satılık evler (HOUSES): şehir planında kendi parsellerine yerleşir. Semt
+  // başına kota; toplam 12 ilanı geçmez (fazla arsa üretilmez).
+  const HOME_TARGET = 12;
+  const homeQuota: Partial<Record<DistrictKind, number>> = { apartments: 1, houses: 2, coast: 1, village: 1, luxury: 2 };
+  let homes = 0;  const attempt = (e: REdge, at: (d: number) => PlanPoint, side: number, s: number, w: number, depth: number, d: District, use: LandUse, salt: number) => {
+    if (use === 'forsale' && homes >= HOME_TARGET) return false;
     const a = at(s - w / 2), b = at(s + w / 2), len = dist(a, b);
     if (len < w * 0.92) return false;
     const tangent = { x: (b.x - a.x) / len, z: (b.z - a.z) / len }, inward = { x: -tangent.z * side, z: tangent.x * side };
-    const set = e.width / 2 + sidewalkWidth(e.cls, e.street) + 0.95 + dist(mix(a, b, 0.5), at(s));
+    const set = e.width / 2 + sidewalkWidth(e.cls, e.street, d.kind) + 0.95 + dist(mix(a, b, 0.5), at(s));
     const a0 = offset(a, tangent, inward, 0, set), b0 = offset(b, tangent, inward, 0, set);
     const face = mix(a0, b0, 0.5);
     const local = planRandom(seed ^ salt);
@@ -169,6 +185,7 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
       if (!available(poly, keys, use)) continue;
       const parcel: Parcel = { id: parcels.length, district: d, use, edge: e.id, side, polygon: poly, center: mix(face, mix(a1, b1, 0.5), 0.5), face, tangent, inward, frontage: len, depth: pd, seed: salt ^ seed };
       parcels.push(parcel);
+      if (use === 'forsale') homes++;
       for (const k of keys) { const list = occupied.get(k); if (list) list.push(parcel); else occupied.set(k, [parcel]); }
       return true;
     }
@@ -183,6 +200,7 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
     houses: [['park', 32, 32], ['green', 25, 32]],
     industry: [['parking', 42, 36], ['green', 32, 37]],
     coast: [['square', 28, 27], ['access', 19, 31]],
+    luxury: [['park', 42, 40], ['green', 28, 36]],
   };
   // Meslek binaları kendi parsellerine kurulur (kargo, çekici, pizzacı, soygun
   // deposu). Bu parsellere şehir binası kurulmaz; meslek sistemi yapıyı parselin
@@ -195,11 +213,15 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
   const jobCount = new Map<LandUse, number>();
   for (const d of districts) {
     const jobList = (jobUses[d.kind] ?? []).filter(([u, , , n]) => (jobCount.get(u) ?? 0) < n).map(([u, w, dep]) => [u, w, dep] as [LandUse, number, number]);
-    const uses: [LandUse, number, number][] = [...jobList, ...(priorities[d.kind] ?? [])];
+    // Satılık ev parselleri: semt başına kota, toplam 12 ilan (HOME_TARGET).
+    const homeList: [LandUse, number, number][] = [];
+    for (let k = 0; k < (homeQuota[d.kind] ?? 0) && homes + k < HOME_TARGET; k++) homeList.push(['forsale', 20, 30]);
+    const uses: [LandUse, number, number][] = [...jobList, ...homeList, ...(priorities[d.kind] ?? [])];
     for (const [use, w, depth] of uses) {
     const choices: { f: typeof frontages[number]; s: number; side: number; score: number }[] = [];
     for (const f of frontages) {
       if (d.kind === 'coast' && f.e.street !== 'promenade') continue;
+      if (d.kind === 'village' && f.e.street) continue;
       for (let s = w / 2 + 14; s < f.e.len - w / 2 - 12; s += 13) {
         const p = f.at(s);
         if (dist(d, p) > d.radius) continue;
@@ -215,7 +237,10 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
       }
     }
     choices.sort((a, b) => a.score - b.score);
-    for (const c of choices) if (attempt(c.f.e, c.f.at, c.side, c.s, w, depth, d, use, 9127 + parcels.length * 61)) { if (JOB_PARCEL_USES.has(use)) jobCount.set(use, (jobCount.get(use) ?? 0) + 1); break; }
+    for (const c of choices) if (attempt(c.f.e, c.f.at, c.side, c.s, w, depth, d, use, 9127 + parcels.length * 61)) {
+      if (JOB_PARCEL_USES.has(use)) jobCount.set(use, (jobCount.get(use) ?? 0) + 1);
+      break;
+    }
     }
   }
   const choose = (d: District, e: REdge, r: number, seaSide: boolean): LandUse => {
@@ -225,6 +250,8 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
     if (d.kind === 'apartments') return r < 0.32 ? 'retail' : 'apartment';
     if (d.kind === 'industry') return r > 0.86 ? 'parking' : 'warehouse';
     if (d.kind === 'coast') return seaSide ? (r < 0.56 ? 'beach' : 'cafe') : r < 0.44 ? 'hotel' : r < 0.66 ? 'cafe' : 'house';
+    // Lüks konut: yalnız büyük ev/villa parselleri, dükkân ve depo yok.
+    if (d.kind === 'luxury') return 'house';
     return 'house';
   };
   frontages.sort((a, b) => {
@@ -257,9 +284,9 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
 export function makeBuildings(parcels: readonly Parcel[], roads: RoadNet): Building[] {
   const out: Building[] = [];
   for (const p of parcels) {
-    if (p.use === 'park' || p.use === 'square' || p.use === 'parking' || p.use === 'green' || p.use === 'court' || p.use === 'access' || JOB_PARCEL_USES.has(p.use)) continue;
+    if (p.use === 'park' || p.use === 'square' || p.use === 'parking' || p.use === 'green' || p.use === 'court' || p.use === 'access' || JOB_PARCEL_USES.has(p.use) || HOME_PARCEL_USES.has(p.use)) continue;
     const rnd = planRandom(p.seed), r = rnd(), q = rnd();
-    const heights: Record<LandUse, number> = { office: 32 + (r * r) * 52, retail: 7 + r * 12, apartment: 13 + r * 17, house: 4.5 + r * 4.5, hotel: 16 + r * 16, cafe: 4 + r * 3, beach: 3.3 + r * 2, warehouse: 7 + r * 6, school: 6.5 + r * 3, park: 0, square: 0, parking: 0, green: 0, court: 0, access: 0, cargo: 0, tow: 0, pizzeria: 0, depot: 0 };
+    const heights: Record<LandUse, number> = { office: 32 + (r * r) * 52, retail: 7 + r * 12, apartment: 13 + r * 17, house: 4.5 + r * 4.5, hotel: 16 + r * 16, cafe: 4 + r * 3, beach: 3.3 + r * 2, warehouse: 7 + r * 6, school: 6.5 + r * 3, park: 0, square: 0, parking: 0, green: 0, court: 0, access: 0, cargo: 0, tow: 0, pizzeria: 0, depot: 0, forsale: 0 };
     const height = heights[p.use];
     const set = p.use === 'office' || p.use === 'retail' ? 1.45 : p.use === 'house' ? 4.3 : p.use === 'warehouse' ? 6.8 : p.use === 'cafe' || p.use === 'beach' ? 4.5 : 2.8;
     const roof = p.use === 'office' && r > 0.32 ? 'stepped' : p.use === 'warehouse' ? 'shed' : p.use === 'house' || (p.use === 'beach' && r > 0.35) || (p.use === 'apartment' && r < 0.22) ? 'gable' : 'flat';

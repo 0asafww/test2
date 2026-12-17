@@ -41,6 +41,10 @@ export interface VegCtx {
   nearBuilding(x: number, z: number, r: number): boolean;
   /** Bahçe/park içinde: yabani ağaç ekilmez. */
   inPark?: (x: number, z: number) => boolean;
+  /** Semt kimliği: ağaç/çalı yoğunluğu çarpanı (merkez seyrek, kırsal bol). */
+  densityAt?: (x: number, z: number) => number;
+  /** Semt kimliği: kaldırım genişliği (cadde ağaçları kaldırım dışına dikilir). */
+  walkAt?: (cls: number, street: StreetKind | undefined, x: number, z: number) => number;
 }
 
 // ---------------------------------------------------------------- mesh kurucu
@@ -258,7 +262,9 @@ export function buildVegetation(ctx: VegCtx): VegResult {
     const hit = roads.nearest(x, z, maxR);
     if (!hit) return Infinity;
     const e = roads.edges[hit.edge];
-    return hit.d - (e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)));
+    // Koridor: asfalt + kaldırım (semt kimliği kaldırımı genişletir/daraltır).
+    const walk = ctx.walkAt ? Math.max(1.1, ctx.walkAt(e.cls, e.street, x, z)) : Math.max(1.8, sidewalkWidth(e.cls, e.street));
+    return hit.d - (e.width * 0.5 + walk);
   };
   const roadClear = (x: number, z: number) => {
     // Bitki asfalt ve kaldırım koridorunun dışında kalmalı; bordürün dibinde
@@ -286,6 +292,8 @@ export function buildVegetation(ctx: VegCtx): VegResult {
   const tries = Math.round(760 * ctx.scale);
   for (let t = 0; t < tries; t++) {
     const x = x0 + rnd() * size, z = z0 + rnd() * size;
+    // Semt kimliği: ağaç/çalı yoğunluğu (merkezde seyrek, kırsal/lüks bol).
+    if (ctx.densityAt && rnd() > ctx.densityAt(x, z)) continue;
     const surf = ctx.surfaceAt(x, z);
     const y = roads.groundAt(x, z);
     if (y < 1.2) continue;
@@ -376,12 +384,16 @@ export function buildVegetation(ctx: VegCtx): VegResult {
       const x = e.xs[i], z = e.zs[i];
       if (x < x0 - 4 || x > x0 + size + 4 || z < z0 - 4 || z > z0 + size + 4) continue;
       if (e.deck[i]) continue;
-      if ((i + e.width * 7) % streetEvery > 1) continue;
+      // Cadde ağaçları semt kimliğine göre sık/seyrek dikilir (merkez seyrek, kırsal sık).
+      const dens = ctx.densityAt ? ctx.densityAt(x, z) : 1;
+      const every = Math.max(8, Math.round(streetEvery / Math.max(0.25, dens)));
+      if ((i + e.width * 7) % every > 1) continue;
       const dx = e.xs[i + 1] - e.xs[i - 1], dz = e.zs[i + 1] - e.zs[i - 1], l = Math.hypot(dx, dz) || 1;
       const nx = dz / l, nz = -dx / l;
       const side = ((i * 31) % 2 === 0) ? 1 : -1;
       // Ağaç kaldırımın dışına dikilir: bordür çizgisinden 1,7 m dışarı.
-      const off = e.width / 2 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 1.7;
+      const walk = ctx.walkAt ? Math.max(1.1, ctx.walkAt(e.cls, e.street, x, z)) : Math.max(1.8, sidewalkWidth(e.cls, e.street));
+      const off = e.width / 2 + walk + 1.7;
       const sx = x + nx * off * side, sz = z + nz * off * side;
       const y = roads.groundAt(sx, sz);
       if (y < 1.5 || ctx.nearBuilding(sx, sz, 2.6) || (ctx.inPark && ctx.inPark(sx, sz))) continue;

@@ -16,6 +16,9 @@ export class Cafe {
   group = new THREE.Group(); inside = false;
   private sitters: HumanModel[] = [];
   private ret = { x: 0, z: 0 }; private l1: THREE.PointLight; private l2: THREE.PointLight;
+  private door: { x: number; z: number; yaw: number } | null = null;
+  /** Kafe binasının dış kapısı: çıkış oyuncuyu buraya bırakır. */
+  setDoor(x: number, z: number, yaw: number) { this.door = { x, z, yaw }; }
   constructor(private g: Game) {
     this.l1 = new THREE.PointLight(0xffe6c8, 0, 30, 1.5); this.l1.position.set(CAFE.x - 5, 3.3, CAFE.z);
     this.l2 = new THREE.PointLight(0xffe0b8, 0, 30, 1.5); this.l2.position.set(CAFE.x + 5, 3.3, CAFE.z);
@@ -59,8 +62,9 @@ export class Cafe {
     document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
-      const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3);
-      g.teleportPlayer(sx, sz, 0);
+      const d = this.door;
+      if (d) g.teleportPlayer(d.x, d.z, d.yaw);
+      else { const [sx, sz] = g.snapFree(this.ret.x, this.ret.z + 3); g.teleportPlayer(sx, sz, 0); }
       this.inside = false; g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true); this.l1.intensity = 0; this.l2.intensity = 0;
       requestAnimationFrame(() => { overlay.style.opacity = '0'; });
       setTimeout(() => overlay.remove(), 260);

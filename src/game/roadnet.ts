@@ -1,6 +1,7 @@
 import { MinHeap } from './minheap';
 import type { MapData } from './mapgen';
-import { surveyCity, sidewalkWidth, streetWidths, type CityPlan, type StreetKind } from './urbanlayout';
+import { surveyCity, sidewalkWidth, streetWidths, type CityPlan, type District, type StreetKind } from './urbanlayout';
+import { districtKindAt } from './districtstyle';
 
 export const RC = { Highway: 0, Arterial: 1, Street: 2 } as const;
 export const DECK = { None: 0, Bridge: 1, Overpass: 2 } as const;
@@ -22,6 +23,8 @@ export interface RoadHit { d: number; edge: number; i: number; x: number; z: num
 interface SegRec {
   ei: number; i: number; ax: number; az: number; bx: number; bz: number;
   lane: number; edge: number; half: number; ya: number; yb: number; deck: number;
+  /** refineCells taraması için damga: her sorguda Set ayırmadan tekilleştirir. */
+  st?: number;
 }
 
 /**
@@ -93,9 +96,10 @@ export function terrainHeight(p: RoadProfile, natural: number) {
   return lerp(p.y + TERRAIN_SHELF, natural, smooth(flat, flat + SHOULDER_RAMP, p.d));
 }
 
-/** Bir yol kenarının asfalt ve kaldırım yarı genişlikleri (m). */
-export function roadBands(e: REdge) {
-  return { lane: e.width * 0.5, half: e.width * 0.5 + Math.max(1.8, sidewalkWidth(e.cls, e.street)) + 0.3 };
+/** Bir yol kenarının asfalt ve kaldırım yarı genişlikleri (m). Semt kimliği kaldırımı ölçekler. */
+export function roadBands(e: REdge, districts: readonly District[] = []) {
+  const kind = districts.length ? districtKindAt(districts, e.xs[e.xs.length >> 1], e.zs[e.zs.length >> 1]) : null;
+  return { lane: e.width * 0.5, half: e.width * 0.5 + Math.max(1.1, sidewalkWidth(e.cls, e.street, kind ?? undefined)) + 0.3 };
 }
 
 function rng(seed: number) {
@@ -149,7 +153,10 @@ export class RoadNet {
   signals = new Map<number, Signal>();
   private grid = new Map<number, number[]>();
   private deckGrid = new Map<number, number[]>();
-  private segRecs: SegRec[] = [];
+  /** En geniş segmentin koridor yarı genişliği: refineCells ızgara penceresi için. */
+  private maxHalf = 0;
+  /** refineCells tekilleştirme damgası (her çağrıda artar). */
+  private refineStamp = 0;
   /**
    * Segment ızgarası (16 m hücre). Yol profili sorgusu buradan okur; arazi
    * örgüsü ve fizik aynı profili kullanır, 4 m ızgara enterpolasyonu yoktur.
@@ -181,10 +188,11 @@ export class RoadNet {
 
   /** Yol profili sorguları için segment ızgarası (16 m hücre). */
   private buildSegIndex() {
-    const recs: SegRec[] = [];
     this.segIdx.clear();
+    this.maxHalf = 0;
     for (const e of this.edges) {
-      const { lane, half } = roadBands(e);
+      const { lane, half } = roadBands(e, this.city?.districts ?? []);
+      if (half > this.maxHalf) this.maxHalf = half;
       // Bordür çizgisi: kaldırımın bittiği, çimen omzun başladığı yer.
       const edge = half - 0.3;
       for (let i = 0; i + 1 < e.xs.length; i++) {
@@ -192,7 +200,6 @@ export class RoadNet {
           ei: e.id, i, ax: e.xs[i], az: e.zs[i], bx: e.xs[i + 1], bz: e.zs[i + 1],
           lane, edge, half, ya: e.ys[i], yb: e.ys[i + 1], deck: e.deck[i],
         };
-        recs.push(r);
         for (let cx = Math.floor(Math.min(r.ax, r.bx) / 16); cx <= Math.floor(Math.max(r.ax, r.bx) / 16); cx++) {
           for (let cz = Math.floor(Math.min(r.az, r.bz) / 16); cz <= Math.floor(Math.max(r.az, r.bz) / 16); cz++) {
             const k = this.key(cx, cz);
@@ -202,7 +209,6 @@ export class RoadNet {
         }
       }
     }
-    this.segRecs = recs;
   }
 
   /**
@@ -211,18 +217,37 @@ export class RoadNet {
    * kuramaz. `band`, koridora ek olarak 4 m'ye bölünecek omuz genişliğidir;
    * düz çimen omuz da bölününce LOD değişiminde bordürün dibinde çimen duvarı
    * oluşmaz.
+   *
+   * Aday parçalar 16 m'lik `segIdx` ızgarasından gelir: her chunk için bütün
+   * segment listesini baştan taramak yerine yalnız chunk'ın (ve payın)
+   * kapsadığı hücrelerdeki parçalar değerlendirilir.
    */
   refineCells(x0: number, z0: number, size: number, n: number, res: number, band = 0.5): Uint8Array {
     const out = new Uint8Array(n * n);
     if (res <= ROAD_MESH_RES) { out.fill(1); return out; }
     const x1 = x0 + size, z1 = z0 + size;
+    // Kesme payı: segIdx bir parçayı kapsadığı hücrelere yazar, ama parçanın
+    // yarı genişliği + band hücre sınırının dışına taşabilir. Bu yüzden ızgara
+    // hücreleri `w` kadar genişletilmiş pencereden okunur.
+    const maxHalf = this.maxHalf + band;
+    const stamp = ++this.refineStamp;
     const near: SegRec[] = [];
-    for (const r of this.segRecs) {
-      const w = r.half + band;
-      const xa = Math.min(r.ax, r.bx) - w, xb = Math.max(r.ax, r.bx) + w;
-      const za = Math.min(r.az, r.bz) - w, zb = Math.max(r.az, r.bz) + w;
-      if (xb < x0 || xa > x1 || zb < z0 || za > z1) continue;
-      near.push(r);
+    const ci0 = Math.floor((x0 - maxHalf) / 16), ci1 = Math.floor((x1 + maxHalf) / 16);
+    const cj0 = Math.floor((z0 - maxHalf) / 16), cj1 = Math.floor((z1 + maxHalf) / 16);
+    for (let cx = ci0; cx <= ci1; cx++) {
+      for (let cz = cj0; cz <= cj1; cz++) {
+        const list = this.segIdx.get(this.key(cx, cz));
+        if (!list) continue;
+        for (const r of list) {
+          if (r.st === stamp) continue;   // aynı parça birden çok hücrede kayıtlı
+          r.st = stamp;
+          const w = r.half + band;
+          const xa = Math.min(r.ax, r.bx) - w, xb = Math.max(r.ax, r.bx) + w;
+          const za = Math.min(r.az, r.bz) - w, zb = Math.max(r.az, r.bz) + w;
+          if (xb < x0 || xa > x1 || zb < z0 || za > z1) continue;
+          near.push(r);
+        }
+      }
     }
     if (!near.length) return out;
     for (let j = 0; j < n; j++) {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Game } from './game/Game';
 import type { HudState } from './game/types';
-import { HOUSES, houseDoor } from './game/housing';
+import { HOUSES, houseDoor, houseSite } from './game/housing';
 
 // Emlakçı: ilan listesi + sayfa sayfa iç ön izleme. Satın alma anında evin kapısına ışınlar.
 function RoomArt({ wall, floor, accent, page }: { wall: string; floor: string; accent: string; page: number }) {
@@ -51,6 +51,8 @@ export function Housing({ h, game }: { h: HudState; game: Game | null }) {
   const owned = h.ownedHouse === sel;
   const canBuy = h.money >= house.price && !owned;
   const door = houseDoor(sel);
+  // Gerçek yerleşim: ilanın semti, kapısı ve arsa çerçevesi şehirdeki binayla aynı.
+  const site = houseSite(sel);
   return (
     <div className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/70 p-3 backdrop-blur-sm" onPointerDown={(e) => e.stopPropagation()}>
       <div className="flex h-[min(92dvh,640px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#12141c] text-white shadow-2xl">
@@ -70,7 +72,7 @@ export function Housing({ h, game }: { h: HudState; game: Game | null }) {
                   <span>{x.name}</span>
                   {h.ownedHouse === i && <span className="text-[10px] text-emerald-300">SENİN</span>}
                 </div>
-                <div className="text-[11px] text-white/55">{x.city} · {x.district} · ${x.price.toLocaleString('tr-TR')}</div>
+                <div className="text-[11px] text-white/55">{site?.district ?? x.district} · ${x.price.toLocaleString('tr-TR')}</div>
               </button>
             ))}
           </div>
@@ -78,7 +80,7 @@ export function Housing({ h, game }: { h: HudState; game: Game | null }) {
             <div className="flex items-baseline justify-between">
               <div>
                 <div className="text-[16px] font-bold">{house.name}</div>
-                <div className="text-[11px] text-white/60">{house.city} · {house.district} · {house.m2} m² · {house.beds} yatak</div>
+                <div className="text-[11px] text-white/60">{site?.district ?? house.district} · {house.m2} m² · {house.beds} yatak</div>
               </div>
               <div className="text-right text-[16px] font-black text-emerald-300">${house.price.toLocaleString('tr-TR')}</div>
             </div>

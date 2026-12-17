@@ -6,6 +6,7 @@ import { VENUES, type VenueId } from './physics';
 import { ROOMS } from './venuedef';
 import { cloneProp, makeHumanQ } from './glbmodels';
 import type { HumanModel } from './models';
+import { HOUSES, houseDoor } from './housing';
 
 function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, rep: [number, number]) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
@@ -20,6 +21,13 @@ export class Venues {
   private lights: Record<string, THREE.PointLight[]> = {};
   private mannequins: HumanModel[] = [];
   private posterMat: THREE.MeshBasicMaterial | null = null;
+  /** Ev iç mekânı: sahip olunan evin paletine boyanır (duvar, bölme, zemin). */
+  private homeWall: THREE.MeshStandardMaterial | null = null;
+  private homePaint: THREE.MeshStandardMaterial | null = null;
+  private homeFloor: THREE.MeshStandardMaterial | null = null;
+  /** İşletme binalarının dış kapıları: çıkış oyuncuyu binanın kapısına bırakır. */
+  private doors = new Map<VenueId, { x: number; z: number; yaw: number }>();
+  setDoor(id: VenueId, x: number, z: number, yaw: number) { this.doors.set(id, { x, z, yaw }); }
 
   constructor(private g: Game) {
     (Object.keys(VENUES) as VenueId[]).forEach((id) => this.build(id));
@@ -106,6 +114,13 @@ export class Venues {
     this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
     for (const l of this.lights[id] ?? []) l.intensity = 0;
   }
+  /** Ev iç mekânını evin paletine boyar (duvar/bölme/zemin); eski evin rengi kalmaz. */
+  private styleHome(pal: { wall: string; floor: string } | null) {
+    const wall = new THREE.Color(pal ? pal.wall : 0xd9cdb8);
+    this.homeWall?.color.copy(wall);
+    this.homePaint?.color.copy(wall);
+    if (this.homeFloor) this.homeFloor.color.copy(pal ? new THREE.Color(pal.floor) : new THREE.Color(1, 1, 1));
+  }
   enter(id: VenueId) {
     const g = this.g, V = VENUES[id];
     if (this.current && this.current !== id) this.forceExit();
@@ -118,7 +133,12 @@ export class Venues {
       g.teleportPlayer(V.x, V.z + V.hz - 2.6, Math.PI);
       this.current = id; g.world.indoor = true; g.scene.environmentIntensity = id === 'club' ? 0.6 : 0.38; g.world.updateEnv(true);
       for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : id === 'club' ? 14 : 3.4;
-      g.toast(V.title);
+      if (id === 'home') {
+        // Ev içi, sahip olunan evin paletiyle boyanır (dış görünüşle aynı ev).
+        const hi = g.ownedHouse;
+        this.styleHome(hi >= 0 ? HOUSES[hi].palette : null);
+        g.toast(hi >= 0 ? `${HOUSES[hi].name} — evin, yatağında uyuyabilirsin` : V.title);
+      } else g.toast(V.title);
       requestAnimationFrame(() => { overlay.style.opacity = '0'; });
       setTimeout(() => overlay.remove(), 260);
     }, 220);
@@ -132,6 +152,7 @@ export class Venues {
     g.teleportPlayer(V.x - 2.0, V.z + V.hz - 4.2, Math.PI);
     this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
     for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
+    if (id === 'home') this.styleHome(g.ownedHouse >= 0 ? HOUSES[g.ownedHouse].palette : null);
   }
   exit() {
     const id = this.current; if (!id) return;
@@ -141,10 +162,15 @@ export class Venues {
     document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
-      let rx = this.ret.x, rz = this.ret.z;
+      let rx = this.ret.x, rz = this.ret.z, ryaw = 0, exact = false;
       if (id === 'police') { const ps = this.g.spotById('police'); if (ps) { rx = ps.x; rz = ps.z + 2; } }
-      const [sx, sz] = this.g.snapFree(rx, rz + 3);
-      this.g.teleportPlayer(sx, sz, 0);
+      // Evin çıkışı sokağa açılır: kendi kapının önü, sokağa bakan yön (kayma yok).
+      if (id === 'home' && this.g.ownedHouse >= 0) { const d = houseDoor(this.g.ownedHouse); rx = d.x; rz = d.z; ryaw = d.yaw; exact = true; }
+      // İşletme binasının kapısı: çıkış sokağa bakan kapı önüne bırakır.
+      const door = this.doors.get(id);
+      if (door) { rx = door.x; rz = door.z; ryaw = door.yaw; exact = true; }
+      const [sx, sz] = exact ? [rx, rz] : this.g.snapFree(rx, rz + 3);
+      this.g.teleportPlayer(sx, sz, ryaw);
       this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
       for (const l of this.lights[id]) l.intensity = 0;
       requestAnimationFrame(() => { overlay.style.opacity = '0'; });
@@ -483,6 +509,8 @@ export class Venues {
       // ---- OYUNCUNUN EVİ: dört bölmeli daire (yatak odası · banyo · mutfak · salon)
       sign('EV', '#2b2118', '#ffd9a0', 3);
       const paint = std(0xd9cdb8, 0.92), tileM = std(0xdfe6ea, 0.5), trim = std(0xf2ece2, 0.7);
+      // Ev içi malzemeleri: sahip olunan evin paleti enter'da buraya uygulanır.
+      this.homeWall = wm; this.homePaint = paint; this.homeFloor = floor.material as THREE.MeshStandardMaterial;
       const part = (w: number, h: number, d: number, x: number, y: number, z: number) => box(w, h, d, x, y, z, paint);
       // yatak odası | salon (kuzeyde, kapı boşluğu z=0..3)
       part(0.16, H, 9.0, 0.5, H / 2, -4.5); solid(0.42, 0.58, -9, 0.0, H);

@@ -1,7 +1,8 @@
 import { SEA_LEVEL, type MapData } from './mapgen';
+import { styleOf } from './districtstyle';
 
 export interface PlanPoint { x: number; z: number }
-export type DistrictKind = 'center' | 'apartments' | 'houses' | 'coast' | 'industry' | 'village';
+export type DistrictKind = 'center' | 'apartments' | 'houses' | 'coast' | 'industry' | 'village' | 'luxury';
 export type StreetKind = 'boulevard' | 'collector' | 'lane' | 'close' | 'promenade' | 'service' | 'parkway' | 'circle';
 export interface District extends PlanPoint { id: string; name: string; kind: DistrictKind; radius: number }
 export interface CityStreet { a: number; b: number; kind: StreetKind; points: PlanPoint[] }
@@ -26,9 +27,17 @@ export function planRandom(seed: number) {
 
 // Travel/parcel offsets are measured from asphalt, not from the road centerline.
 export const streetWidths: Record<StreetKind, number> = { boulevard: 13, collector: 10, lane: 6.4, close: 6.4, promenade: 9, service: 9.5, parkway: 10, circle: 6.6 };
-export const sidewalkWidth = (cls: number, street?: StreetKind) => cls === 0 ? 0 :
-  street === 'promenade' ? 4.2 : street === 'boulevard' || street === 'parkway' ? 3.2 :
+/**
+ * Kaldırım genişliği: sokak tipi tabanı, semt kimliğiyle ölçeklenir (merkezde
+ * geniş, sanayi ve kırsalda dar). Semt verilmezse taban değer döner.
+ */
+export const sidewalkWidth = (cls: number, street?: StreetKind, kind?: DistrictKind) => {
+  if (cls === 0) return 0;
+  const base = street === 'promenade' ? 4.2 : street === 'boulevard' || street === 'parkway' ? 3.2 :
     street === 'close' || street === 'service' ? 1.7 : 2.2;
+  if (!kind) return base;
+  return Math.max(1.1, Math.round(base * styleOf(kind).walk * 10) / 10);
+};
 
 export function districtAt(districts: readonly District[], x: number, z: number) {
   let best: District | undefined, score = Infinity;
@@ -101,6 +110,8 @@ export function surveyCity(map: MapData, center: PlanPoint, seed: number): CityP
     at(10, 'northbank', 'İstasyon Mahallesi', 'apartments', 157), at(18, 'orchard', 'Koru Mahallesi', 'apartments', 168),
     at(22, 'garden', 'Bahçelievler', 'houses', 136), at(28, 'terrace', 'Yamaç Evleri', 'houses', 156),
     at(6, 'works', 'Depolar Bölgesi', 'industry', 145), at(24, 'west', 'Çınarlı', 'houses', 155),
+    // Lüks konut: geniş arsalar, villalar, sakin cadde ve özel bahçeler.
+    at(20, 'marina', 'Marina Konakları', 'luxury', 126),
   ];
 
   const streets: CityStreet[] = [];

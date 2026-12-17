@@ -1,13 +1,18 @@
-// Şehir sakinleri: kimlik, ev, iş, sevdiği mekân ve saatlik program. Saf veri + saf fonksiyon
-// (render yok, test edilebilir). Telefon "nerede?" uygulaması ve NPC hedef seçimi buradan beslenir.
-import { cityRoadside, WM } from './worldmap';
+// Şehir sakinleri: kimlik, ev, iş, sevdiği mekân ve saatlik program. Ev, iş ve
+// uğrak yeri gerçek bina kapılarıdır (ev: satılık evlerin gerçek kapıları;
+// iş/uğrak: şehirdeki işletme binalarının ve mekânların kapı noktaları).
+// Saf veri + saf fonksiyon (render yok, test edilebilir). Telefon "nerede?"
+// uygulaması ve NPC hedef seçimi buradan beslenir.
+import { WM, cityRoadside } from './worldmap';
+import { houseDoor, houseSites } from './housing';
+import { BIZ_SPECS, bizDoor } from './business';
 
 export interface Neighbour {
   id: string;
   name: string;
   home: [number, number];
   work: [number, number];
-  /** Akşam gittiği mekânın adı ve konumu. */
+  /** Akşam gittiği mekânın adı ve kapısı. */
   spot: { name: string; at: [number, number] };
   /** Çalışma saatleri [başlangıç, bitiş] (0-24). */
   shift: [number, number];
@@ -15,16 +20,70 @@ export interface Neighbour {
   nightOwl?: boolean;
 }
 
-export const NEIGHBOURS: Neighbour[] = [
-  { id: 'ayse', name: 'Ayşe', home: cityRoadside(1, 18, 1), work: cityRoadside(4, 12, -1), spot: { name: 'Café Luna', at: cityRoadside(7, 16, 1) }, shift: [9, 17] },
-  { id: 'mert', name: 'Mert', home: cityRoadside(9, 18, -1), work: cityRoadside(12, 12, 1), spot: { name: 'Neon Arcade', at: cityRoadside(15, 16, -1) }, shift: [12, 20] },
-  { id: 'lale', name: 'Lale', home: cityRoadside(3, 22, 1), work: cityRoadside(6, 12, -1), spot: { name: 'Moda Butik', at: WM.locs.clothes }, shift: [10, 18] },
-  { id: 'kerem', name: 'Kerem', home: WM.locs.start, work: cityRoadside(10, 12, 1), spot: { name: 'Okyanus Bulvarı', at: cityRoadside(13, 30, 1) }, shift: [8, 16] },
-  { id: 'deniz', name: 'Deniz', home: cityRoadside(5, 22, -1), work: cityRoadside(8, 14, 1), spot: { name: 'Gün Batımı Plajı', at: WM.locs.pier }, shift: [11, 19] },
-  { id: 'ece', name: 'Ece', home: cityRoadside(11, 20, 1), work: cityRoadside(14, 14, -1), spot: { name: 'Liman', at: WM.locs.dock }, shift: [7, 15] },
-  { id: 'burak', name: 'Burak', home: cityRoadside(2, 24, -1), work: cityRoadside(16, 12, 1), spot: { name: 'Spor Salonu', at: WM.locs.garage }, shift: [14, 22] },
-  { id: 'selin', name: 'Selin', home: cityRoadside(17, 20, -1), work: cityRoadside(19, 14, 1), spot: { name: 'Palmiye Caddesi', at: cityRoadside(21, 28, 1) }, shift: [21, 1], nightOwl: true },
+interface DoorAt { name: string; x: number; z: number }
+
+/**
+ * Gerçek bina kapıları: işletme binaları (kafe, restoran, berber, market,
+ * banka) gerçek binalarının kapı noktaları; diğer mekânlar (hastane, karakol,
+ * dükkânlar, kulüp) şehirdeki kapı işaretçileri. Evler satılık evlerin gerçek
+ * kapılarıdır (houseDoor); hiç ev yoksa eski yol kenarı yedeğine düşülür.
+ */
+function doorList(): { work: DoorAt[]; visit: DoorAt[]; home: DoorAt[] } {
+  const work: DoorAt[] = [], visit: DoorAt[] = [], home: DoorAt[] = [];
+  for (const id of ['cafe', 'restaurant', 'barber', 'market', 'bank'] as const) {
+    const d = bizDoor(id), sp = BIZ_SPECS[id];
+    const door: DoorAt = { name: sp.name, x: d.spot[0], z: d.spot[1] };
+    work.push(door); visit.push(door);
+  }
+  const venue: [keyof typeof WM.locs, string, boolean][] = [
+    ['hospital', 'Devlet Hastanesi', false], ['police', 'Neon Karakol', false],
+    ['gunshop', 'Silah Dükkânı', false], ['clothes', 'Moda Butik', false],
+    ['garage', 'Garaj', false], ['club', 'Neon Club', true],
+  ];
+  for (const [k, name, isVisit] of venue) {
+    const p = WM.locs[k] as [number, number];
+    const door: DoorAt = { name, x: p[0], z: p[1] };
+    work.push(door);
+    if (isVisit) visit.push(door);
+  }
+  for (const s of houseSites()) {
+    const d = houseDoor(s.i);
+    home.push({ name: 'Ev', x: d.x, z: d.z });
+  }
+  if (!home.length) for (let i = 0; i < 8; i++) {
+    const p = cityRoadside(i + 2, 20, i % 2 ? 1 : -1);
+    home.push({ name: 'Ev', x: p[0], z: p[1] });
+  }
+  return { work, visit, home };
+}
+const DOORS = doorList();
+
+const RESIDENTS: [string, string, [number, number], boolean?][] = [
+  ['ayse', 'Ayşe', [9, 17]],
+  ['mert', 'Mert', [12, 20]],
+  ['lale', 'Lale', [10, 18]],
+  ['kerem', 'Kerem', [8, 16]],
+  ['deniz', 'Deniz', [11, 19]],
+  ['ece', 'Ece', [7, 15]],
+  ['burak', 'Burak', [14, 22]],
+  ['selin', 'Selin', [21, 1], true],
 ];
+
+export const NEIGHBOURS: Neighbour[] = RESIDENTS.map(([id, name, shift, nightOwl], i): Neighbour => {
+  const h = DOORS.home[i % DOORS.home.length];
+  const w = DOORS.work[(i * 3) % DOORS.work.length];
+  // Uğradığı mekân iş yeriyle aynı kapı olmasın.
+  let v = DOORS.visit[(i + 2) % DOORS.visit.length];
+  if (v.x === w.x && v.z === w.z) v = DOORS.visit[(i + 3) % DOORS.visit.length];
+  return {
+    id, name,
+    home: [h.x, h.z],
+    work: [w.x, w.z],
+    spot: { name: v.name, at: [v.x, v.z] },
+    shift,
+    nightOwl,
+  };
+});
 
 export interface Whereabouts { name: string; x: number; z: number; label: string }
 

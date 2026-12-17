@@ -1,6 +1,9 @@
-// Ev satın alma: ilanlar, ön izleme sayfaları ve evin şehirdeki kapı konumu.
-// İç mekân görselleri veri olarak tutulur; arayüz bunları sayfa sayfa çizer.
+// Ev satın alma: ilanlar, ön izleme sayfaları ve evlerin şehirdeki gerçek yeri.
+// Her ilan şehir planındaki kendi parseline (use 'forsale') kurulur; dış görünüş,
+// kapı, çit/bahçe, iç mekân ve harita işaretçisi aynı yerden türetilir.
 import { WM } from './worldmap';
+import { HOME_PARCEL_USES, insideParcel, type Parcel } from './urbanparcels';
+import type { DistrictKind } from './urbanlayout';
 
 export type HouseStyle = 'modern' | 'sahil' | 'klasik' | 'endustriyel' | 'bahce' | 'cati';
 
@@ -108,14 +111,124 @@ export const HOUSES: House[] = [
   },
 ];
 
-/** Evin şehirdeki kapı noktası: hub çevresinde sabit, tekrar üretilebilir konum. */
-export function houseDoor(i: number): { x: number; z: number; yaw: number } {
-  const hubs = WM.roads.hubs;
-  if (!hubs.length) return { x: WM.locs.start[0], z: WM.locs.start[1], yaw: 0 };
-  const h = hubs[i % hubs.length];
-  const a = i * 2.399 + 0.7;
-  const r = Math.min(h.radius * 0.62, 240) + 18;
-  return { x: h.x + Math.cos(a) * r, z: h.z + Math.sin(a) * r, yaw: a + Math.PI };
+/** Mimari aile (architecture.ArchKind ile uyumlu) ve kat sayısı stile göre. */
+export type HouseArch = 'house' | 'villa' | 'duplex' | 'apartment';
+const STYLE_KIND: Record<HouseStyle, HouseArch> = { modern: 'duplex', sahil: 'villa', klasik: 'house', endustriyel: 'house', bahce: 'villa', cati: 'apartment' };
+const STYLE_FLOORS: Record<HouseStyle, number> = { modern: 2, sahil: 1, klasik: 1, endustriyel: 1, bahce: 2, cati: 3 };
+/** Stil ↔ semt uyumu: sahil evi kıyıya, bağ evi kırsala, çatı katı merkeze. */
+const AFFINITY: Record<HouseStyle, Partial<Record<DistrictKind, number>>> = {
+  modern: { apartments: 3, houses: 2, center: 1 },
+  sahil: { coast: 4, houses: 1 },
+  klasik: { houses: 3, apartments: 2, village: 2 },
+  bahce: { village: 4, houses: 3, coast: 2 },
+  endustriyel: { houses: 2, apartments: 2, coast: 1 },
+  cati: { apartments: 4, center: 2, houses: 1 },
+};
+
+export interface HouseSite {
+  i: number;
+  /** Arsa çerçevesi: x,z = parselin yol tarafındaki yüzü (yerel z=0); yaw ile dönülür. */
+  x: number; z: number; yaw: number; ca: number; sa: number;
+  kind: HouseArch; style: HouseStyle;
+  w: number; d: number; h: number; floors: number;
+  /** Gövde merkezi (dünya) ve zemin kotu (en yüksek köşe). */
+  cx: number; cz: number; y0: number;
+  /** Ön avlu (kapıdan ön duvara), çit çizgisi (arka) ve arsa genişliği. */
+  frontZ: number; backZ: number; plotW: number;
+  /** Dış kapı noktası (avlu içi, sokağa bakan yön) ve evin gerçek semti. */
+  doorX: number; doorZ: number; doorYaw: number;
+  district: string;
+  /** Semt kimliği: çit türü/boyu, tabela ve bahçe detayını belirler. */
+  districtKind: DistrictKind;
+  /** Çarpışma/bitki kaçınması için arsa yarıçapı. */
+  r: number;
+  parcel: number;
 }
+
+const frameOf = (par: Parcel) => {
+  const x = par.face.x, z = par.face.z, yaw = Math.atan2(par.inward.x, par.inward.z);
+  const ca = Math.cos(yaw), sa = Math.sin(yaw);
+  return { x, z, yaw, ca, sa, P: (lx: number, lz: number): [number, number] => [x + lx * ca + lz * sa, z - lx * sa + lz * ca] };
+};
+
+function siteOf(i: number, h: House, par: Parcel): HouseSite {
+  const F = frameOf(par);
+  const floors = STYLE_FLOORS[h.style];
+  const hgt = floors * 3.05 + 0.5;
+  let w = Math.min(15, Math.max(8.4, Math.sqrt(h.m2) * 1.3));
+  let d = Math.min(11, Math.max(7.2, (h.m2 / w) * 1.15));
+  let plotW = Math.min(par.frontage - 2.0, w + 3.2);
+  let backZ = 4.0 + d + 2.8;
+  // Çit ve gövde arsa çokgeninin içinde kalır (komşu parsele taşmaz): köşeler
+  // dışarıdaysa arsa biraz küçültülür.
+  for (let k = 0; k < 10; k++) {
+    const corners: [number, number][] = [[-plotW / 2, 0.35], [plotW / 2, 0.35], [plotW / 2, backZ], [-plotW / 2, backZ]];
+    if (corners.every(([lx, lz]) => { const [x, z] = F.P(lx, lz); return insideParcel(par.polygon, { x, z }); })) break;
+    plotW *= 0.92; backZ *= 0.92;
+  }
+  // gövde çitin içine sığsın (yan ve arka bahçe kalır)
+  w = Math.max(5.6, Math.min(w, plotW - 2.2));
+  d = Math.max(5.4, Math.min(d, backZ - 6.4));
+  const frontZ = 4.0;                         // parsel ön yüzünden ön duvara (ön bahçe)
+  const czL = frontZ + d / 2;
+  const [cx, cz] = F.P(0, czL);
+  let y0 = -Infinity;
+  for (const lx of [-w / 2, 0, w / 2]) for (const lz of [frontZ, czL, frontZ + d]) {
+    const [x, z] = F.P(lx, lz);
+    y0 = Math.max(y0, WM.roads.groundAt(x, z));
+  }
+  const [doorX, doorZ] = F.P(0, frontZ - 1.4);   // kapı önü basamağı, avlu içinde
+  return {
+    i, x: F.x, z: F.z, yaw: F.yaw, ca: F.ca, sa: F.sa,
+    kind: STYLE_KIND[h.style], style: h.style,
+    w, d, h: hgt, floors,
+    cx, cz, y0,
+    frontZ, backZ, plotW,
+    doorX, doorZ, doorYaw: F.yaw + Math.PI,       // sokağa bakar
+    district: par.district.name,
+    districtKind: par.district.kind,
+    r: Math.hypot(plotW / 2, backZ),
+    parcel: par.id,
+  };
+}
+
+let siteCache: HouseSite[] | null = null;
+/**
+ * Satılık evlerin şehirdeki gerçek yerleri: HOUSES ile aynı sırada, şehir
+ * planının 'forsale' parsellerine yerleşir. Aynı semt türünden ilanlar komşu
+ * olur (sahil evleri kıyıda, bağ evleri kırsalda). Sonuç tekrar üretilebilir.
+ */
+export function houseSites(): HouseSite[] {
+  if (siteCache) return siteCache;
+  const parcels = WM.parcels.filter((p) => HOME_PARCEL_USES.has(p.use));
+  const sites: HouseSite[] = [];
+  const used = new Set<number>();
+  for (let i = 0; i < HOUSES.length; i++) {
+    const h = HOUSES[i];
+    let best: Parcel | null = null, bs = -Infinity;
+    for (const par of parcels) {
+      if (used.has(par.id)) continue;
+      const sc = (AFFINITY[h.style][par.district.kind] ?? 0) * 1000 - par.id * 0.001;
+      if (sc > bs) { bs = sc; best = par; }
+    }
+    if (!best) continue;
+    used.add(best.id);
+    sites.push(siteOf(i, h, best));
+  }
+  siteCache = sites;
+  return sites;
+}
+export const houseSite = (i: number): HouseSite | null => houseSites().find((s) => s.i === i) ?? null;
+
+/** Evin gerçek dış kapısı: avluda, sokağa bakan yön. */
+export function houseDoor(i: number): { x: number; z: number; yaw: number } {
+  const s = houseSite(i);
+  if (!s) return { x: WM.locs.start[0], z: WM.locs.start[1], yaw: 0 };
+  return { x: s.doorX, z: s.doorZ, yaw: s.doorYaw };
+}
+
+/** Kapıdaki/haritadaki etiket: satılık ev yeşil, sahip olunan ev altın. */
+export const houseSpotLabel = (i: number, owned: boolean) => owned ? `Evin · ${HOUSES[i].name}` : `Satılık · ${HOUSES[i].name}`;
+export const houseSpotColor = (owned: boolean) => owned ? '#ffd9a0' : '#5ef2a5';
 
 export const houseName = (i: number) => HOUSES[i]?.name ?? 'Ev';

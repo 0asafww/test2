@@ -51,27 +51,36 @@ export function applyGfx(g: Game) {
     // Post-process kapalıysa (telefon/iOS) hedefleri HİÇ yeniden kurma: dönüşte
     // HalfFloat/MSAA hedeflerini söküp takmak iOS'ta GPU bağlamını öldürüyordu (çökme).
     if (g.composerOk) {
-      try { g.composer.setPixelRatio(pr); g.composer.setSize(w, h); }
+      try { g.composer!.setPixelRatio(pr); g.composer!.setSize(w, h); }
       catch (e) { console.warn('[gfx] composer boyutlandıramadı, sade moda geçildi', e); g.composerOk = false; }
       const ppw = Math.max(1, Math.round(w * pr)), pph = Math.max(1, Math.round(h * pr));
       try { g.gtao?.setSize(ppw, pph); g.ssr?.setSize(ppw, pph); g.fxaa?.setSize(ppw, pph); } catch { /* */ }
     }
   }
-  if (g.composerOk) for (const rt of [g.composer.renderTarget1, g.composer.renderTarget2]) if (rt.samples !== gf.msaa) { try { rt.samples = gf.msaa; rt.dispose(); } catch { g.composerOk = false; break; } }
-  g.bloom.enabled = gf.bloom;
-  g.smaa.enabled = gf.smaa;
+  if (g.composerOk && g.composer) for (const rt of [g.composer.renderTarget1, g.composer.renderTarget2]) if (rt.samples !== gf.msaa) { try { rt.samples = gf.msaa; rt.dispose(); } catch { g.composerOk = false; break; } }
+  // Composer'ın gerçek piksel boyutu: tembel kurulan geçişler bununla boyutlanır.
+  const pw = Math.max(1, Math.round(w * pr)), ph = Math.max(1, Math.round(h * pr));
+  g.composerSize.w = pw; g.composerSize.h = ph;
+  // Kullanıcı sonradan AO/SSR/godrays/FXAA açarsa geçişler burada (tembel) kurulur.
+  g.ensurePasses();
+  if (g.bloom) g.bloom.enabled = gf.bloom;
+  if (g.smaa) g.smaa.enabled = gf.smaa;
   if (g.gtao) g.gtao.enabled = !!gf.ao && g.composerOk;
   if (g.ssr) g.ssr.enabled = !!gf.ssr && g.composerOk;
-  if (g.godraysPass) g.godraysPass.enabled = !!gf.godrays && g.composerOk;
-  if (g.fxaa) g.fxaa.enabled = !!gf.smaa === false && gf.msaa === 0 && g.composerOk; // FXAA: SMAA kapalıyken
+  if (g.godraysPass) { g.godraysPass.enabled = !!gf.godrays && g.composerOk; g.godraysPass.setSize(pw, ph); }
+  // FXAA: yalnız SMAA kapalıyken ve kenar yumuşatma hiç yoksa anlamlıdır.
+  if (g.fxaa) g.fxaa.enabled = !gf.smaa && gf.msaa === 0 && g.composerOk;
   // Gölge yumuşaklığı: Orta PCF, Yüksek PCFSoft.
   g.renderer.shadowMap.type = gf.shadows >= 2 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-  g.grade.uniforms.lite.value = (gf.preset === 'low' || gf.preset === 'lowest') ? 1 : 0;
+  if (g.grade) g.grade.uniforms.lite.value = (gf.preset === 'low' || gf.preset === 'lowest') ? 1 : 0;
   g.useComposer = gf.preset !== 'lowest';
   const sun = g.world.sun;
   const csmOn = !!g.csm && gf.shadows >= 2;
   if (g.csm) for (const l of g.csm.lights) { l.castShadow = csmOn; l.visible = csmOn; }
   sun.castShadow = !csmOn && gf.shadows > 0;
+  // Gölge düzeyi değişti: sahnedeki her materyal CSM'e bağlı olmalı (yalnız
+  // doğdukları anda hazırlanan materyaller eski düzeyde kalıyordu).
+  if (csmOn) g.applyCSM(g.scene);
   const ms = gf.shadows >= 3 ? 4096 : gf.shadows === 2 ? 2048 : 1024;
   if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
   // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·lodK) sis bitiminden önce kalmalı.

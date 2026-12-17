@@ -45,6 +45,13 @@ Yağmur (`weather.ts`) prosedüreldir, asset kullanmaz.
 | Kenney k_skyscraper_a–c | karşı kıyı siluet (`buildSkyline`) |
 | k_pug | `animals.ts` (zıplama klibi yürüme yerine) |
 
+## Bıçak (2026-12-15)
+| Ad | Yaratıcı | Kaynak | Lisans | Dosya | Kullanım | Entegre |
+|---|---|---|---|---|---|---|
+| Low-Poly Survival Knife (450 üçgen, 28 KB) | Mint (mint.gg) ücretsiz kütüphane | mint.gg/free-3d-models/survival-utility-knife; dosya mint.gg/examples/library-imports/survival-utility-knife.glb | CC0 1.0 | src/assets/models/k_survival_knife.glb | oyuncunun bıçak saldırısı (X tuşu): elde bıçak modeli (`guns[5]`), `glbmodels.makeKnifeModel` | EVET |
+
+Not: Bıçak sesi dosya değildir; `soundbank.bladeSwing` ile sentezlenir. Diğer ücretsiz Mint silah modelleri (Survival Flare Gun, Sci-Fi Grenade Launcher) henüz indirilmedi/kullanılmadı.
+
 
 ## Ses (2026-12-07)
 - Tüm dünya efektleri sentez: `src/game/soundbank.ts` (silah katmanları, yüzey adımları, patlama, çarpma, kapı, şarjör). Lisans gerektirmez.

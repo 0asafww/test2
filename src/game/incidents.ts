@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import type { Game } from './Game';
-import type { Car, Ped } from './types';
+import type { Car, DutyKind, Ped } from './types';
 import { ROADS } from './roadgraph';
 import { groundHeight } from './physics';
+import { dutyCenter, type DutyCenter } from './life';
+
+// Hortum uçları: her ecza için yeni vektör ayrılmaz (kare başına GC baskısı olmasın).
+const _nozzle = new THREE.Vector3(), _target = new THREE.Vector3();
 
 export type IncidentKind = 'police' | 'ambulance' | 'taxi' | 'fire' | 'fuel';
 export interface Incident {
@@ -10,6 +14,8 @@ export interface Incident {
   x: number; z: number; car: Car | null; t: number; stage: number; crew: number[]; fireId?: number;
   tgt?: number | 'pl' | null; w?: number; idle?: number; ret?: boolean; rt?: number; called?: boolean; hostile?: boolean; calm?: number;
   stretcher?: THREE.Group; carryT?: number; bodyId?: number; suspect?: number; cuffT?: number;
+  /** Ekibin kendi merkezi (nöbet yeri + otopark): iş bitince buraya dönülür. */
+  home?: DutyCenter | null;
 }
 export interface IncidentView { id: number; label: string; status: string; eta: number }
 
@@ -17,7 +23,91 @@ export interface IncidentView { id: number; label: string; status: string; eta: 
 export class IncidentManager {
   list: Incident[] = [];
   private nid = 1;
+  /** İptal edilen çağrıların merkezine dönen araçları. */
+  private returns: { car: Car; x: number; z: number; t: number }[] = [];
   constructor(private g: Game) {}
+
+  // ------------------------------------------------------------ görevli nöbeti
+  /** Polis, sağlık görevlisi ve itfaiye kendi merkezlerinde nöbette bekler. */
+  initDuty() {
+    const g = this.g;
+    for (const kind of ['police', 'med', 'fire'] as DutyKind[]) {
+      const c = dutyCenter(kind, g.spots, g.pl.x, g.pl.z);
+      if (c) this.ensureDuty(c, 2);
+    }
+  }
+  private centerFor(kind: IncidentKind, x: number, z: number): DutyCenter | null {
+    if (kind !== 'police' && kind !== 'ambulance' && kind !== 'fire') return null;
+    const dk: DutyKind = kind === 'police' ? 'police' : kind === 'ambulance' ? 'med' : 'fire';
+    return dutyCenter(dk, this.g.spots, x, z);
+  }
+  /** Merkezdeki görevli sayısı (mesaideki ekip dahil) en az `want` olsun. */
+  private dutyAt(c: DutyCenter) {
+    return this.g.peds.filter((p) => p.duty && p.duty.kind === c.kind && p.state !== 'dead' && Math.hypot(p.duty.x - c.x, p.duty.z - c.z) < 45);
+  }
+  private busyIds() {
+    const out = new Set<number>();
+    for (const i of this.list) if (i.status === 'yolda' || i.status === 'olay yerinde') for (const id of i.crew) out.add(id);
+    return out;
+  }
+  private spawnDutyAt(c: DutyCenter, idx: number): Ped | null {
+    const g = this.g, st = c.stands[idx % c.stands.length];
+    const p = g.spawnPed(c.ped, st[0], st[1], { keep: true, name: c.name, yaw: c.yaw });
+    if (!p) return null;
+    p.state = 'idle'; p.hostile = false; p.script = undefined;
+    p.duty = { kind: c.kind, x: p.x, z: p.z, yaw: p.yaw };
+    return p;
+  }
+  private ensureDuty(c: DutyCenter, want: number) {
+    const have = this.dutyAt(c).length;
+    for (let k = have; k < want; k++) this.spawnDutyAt(c, k);
+  }
+  private freeDuty(c: DutyCenter): Ped[] {
+    const busy = this.busyIds();
+    return this.dutyAt(c).filter((p) => !busy.has(p.id));
+  }
+  /** Çağrıya ekip atar: merkezdeki görevliler araca biner, listede kalır (model gizli). */
+  private assignCrew(i: Incident, home: DutyCenter, car: Car) {
+    this.ensureDuty(home, 2);
+    const crew = this.freeDuty(home).slice(0, 2);
+    for (let k = crew.length; k < 2; k++) { const p = this.spawnDutyAt(home, k + 4); if (p) crew.push(p); }
+    for (const p of crew) {
+      p.keep = true; p.hostile = false; p.script = undefined; p.state = 'idle'; p.vx = 0; p.vz = 0;
+      p.model.group.visible = false; p.gearOn = false;
+      p.x = car.x; p.z = car.z; p.y = groundHeight(car.x, car.z);
+      i.crew.push(p.id);
+    }
+  }
+  private crewPeds(ids: number[]): Ped[] {
+    const out: Ped[] = [];
+    for (const id of ids) { const p = this.g.peds.find((q) => q.id === id); if (p) out.push(p); }
+    return out;
+  }
+  private hideCrew(ids: number[], c: Car) {
+    for (const p of this.crewPeds(ids)) {
+      if (p.state === 'dead') continue;
+      p.model.group.visible = false; p.gearOn = false;
+      p.x = c.x; p.z = c.z; p.y = groundHeight(c.x, c.z); p.vx = 0; p.vz = 0;
+    }
+  }
+  private parkCar(c: Car | null) {
+    if (!c || !this.g.cars.includes(c) || this.g.inCar === c) return;
+    c.driver = 'none'; c.mode = 'idle'; c.dest = undefined; c.keep = false; c.hand = true; c.vx = 0; c.vz = 0;
+  }
+  /** Ekibi merkezdeki nöbet yerine yerleştirir (silinmez; göreve döner). */
+  private dutyBack(crew: Ped[], home: DutyCenter) {
+    const g = this.g;
+    let k = 0;
+    for (const p of crew) {
+      if (p.state === 'dead') continue;
+      const st = home.stands[k++ % home.stands.length];
+      const [x, z] = g.snapFree(st[0], st[1], 0.8);
+      p.x = x; p.z = z; p.y = groundHeight(x, z); p.vx = 0; p.vz = 0;
+      p.state = 'idle'; p.hostile = false; p.script = undefined; p.keep = true;
+      p.model.group.visible = true; p.gearOn = undefined;
+      p.duty = { kind: home.kind, x, z, yaw: p.yaw };
+    }
+  }
 
   views(): IncidentView[] {
     return this.list.filter((i) => i.status !== 'bitti' && i.status !== 'iptal').slice(-4).map((i) => ({
@@ -42,33 +132,55 @@ export class IncidentManager {
       if ((g.inCar.fuel ?? 1) > 0.95) return 'Depo zaten dolu.';
     }
     if (this.list.some((q) => q.kind === kind && (q.status === 'yolda' || q.status === 'olay yerinde') && Math.hypot(q.x - pl.x, q.z - pl.z) < 40)) return 'Ekip zaten yolda.';
-    const spot = g.world.spots.find((s) => s.id === (kind === 'ambulance' ? 'hospital' : 'police'));
-    let sx = spot ? spot.x + 12 : pl.x + 120, sz = spot ? spot.z - 3 : pl.z;
-    let type: Car['type'] = kind === 'police' ? 'police' : kind === 'ambulance' ? 'ambulance' : kind === 'fuel' ? 'van' : 'taxi';
+    const home = this.centerFor(kind, pl.x, pl.z);
+    let sx = home ? home.park[0] : pl.x + 120, sz = home ? home.park[1] : pl.z;
+    const type: Car['type'] = kind === 'police' ? 'police' : kind === 'ambulance' ? 'ambulance' : kind === 'fuel' ? 'van' : 'taxi';
     let car: Car | null = null;
-    if (kind === 'ambulance') car = g.cars.find((c) => c.type === 'ambulance' && c.mode === 'idle' && c.driver === 'none' && !c.dead) ?? null;
+    if (kind === 'ambulance' || kind === 'police') {
+      const ct = kind === 'ambulance' ? 'ambulance' : 'police';
+      car = g.cars.find((c) => c.type === ct && c.mode === 'idle' && c.driver === 'none' && !c.dead && (!home || Math.hypot(c.x - home.park[0], c.z - home.park[1]) < 30)) ?? null;
+      if (car) { car.keep = true; car.hand = false; car.vx = 0; car.vz = 0; }
+    }
     if (kind === 'taxi') { sx = pl.x + (Math.random() < 0.5 ? -1 : 1) * 130; sz = pl.z + 40; }
-    if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : kind === 'fuel' ? 0xe8e8ec : 0xf4f6f8, sx, sz, 0, 'ai', 'dispatch');
-    const inc: Incident = { id: this.nid++, kind, label: kind === 'police' ? 'Polis' : kind === 'ambulance' ? 'Ambulans' : kind === 'fuel' ? 'Yol Yardımı' : 'Taksi', status: 'yolda', x: pl.x, z: pl.z, car, t: 0, stage: 0, crew: [] };
-    car.driver = 'ai'; car.mode = 'dispatch'; car.dest = { x: pl.x, z: pl.z };
+    if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : kind === 'fuel' ? 0xe8e8ec : 0xf4f6f8, sx, sz, 0, 'ai', 'dispatch', true);
+    const inc: Incident = { id: this.nid++, kind, label: kind === 'police' ? 'Polis' : kind === 'ambulance' ? 'Ambulans' : kind === 'fuel' ? 'Yol Yardımı' : 'Taksi', status: 'yolda', x: pl.x, z: pl.z, car, t: 0, stage: 0, crew: [], home };
+    car.driver = 'ai'; car.mode = 'dispatch'; car.dest = { x: pl.x, z: pl.z }; car.keep = true;
     ROADS.place(car);
+    if (home) this.assignCrew(inc, home, car);
     this.list.push(inc);
-    return kind === 'police' ? 'Polis yönlendirildi.' : kind === 'ambulance' ? 'Ambulans yola çıktı.' : kind === 'fuel' ? 'Yol yardımı yola çıktı (60 sn içinde benzin: -$60).' : 'Taksi yola çıktı.';
+    return kind === 'police' ? 'Polis merkezden yola çıktı.' : kind === 'ambulance' ? 'Ambulans yola çıktı.' : kind === 'fuel' ? 'Yol yardımı yola çıktı (60 sn içinde benzin: -$60).' : 'Taksi yola çıktı.';
   }
 
   private dispatchFire(x: number, z: number, fireId: number): string {
-    const g = this.g, spot = g.world.spots.find((s) => s.id === 'firestation') ?? g.world.spots.find((s) => s.id === 'hospital');
-    const sx = spot ? spot.x - 14 : x + 160, sz = spot ? spot.z - 3 : z;
-    const car = g.spawnCar('firetruck', 0xd8262c, sx, sz, 0, 'ai', 'dispatch');
-    car.dest = { x, z }; car.driver = 'ai'; car.mode = 'dispatch';
+    const g = this.g, home = dutyCenter('fire', g.spots, x, z);
+    const sx = home ? home.park[0] : x + 160, sz = home ? home.park[1] : z;
+    let car = g.cars.find((c) => c.type === 'firetruck' && c.mode === 'idle' && c.driver === 'none' && !c.dead && (!home || Math.hypot(c.x - home.park[0], c.z - home.park[1]) < 30)) ?? null;
+    if (car) { car.keep = true; car.hand = false; car.vx = 0; car.vz = 0; }
+    else car = g.spawnCar('firetruck', 0xd8262c, sx, sz, home ? home.yaw : 0, 'ai', 'dispatch', true);
+    car.dest = { x, z }; car.driver = 'ai'; car.mode = 'dispatch'; car.keep = true;
     ROADS.place(car);
-    this.list.push({ id: this.nid++, kind: 'fire', label: 'İtfaiye', status: 'yolda', x, z, car, t: 0, stage: 0, crew: [], fireId });
+    const inc: Incident = { id: this.nid++, kind: 'fire', label: 'İtfaiye', status: 'yolda', x, z, car, t: 0, stage: 0, crew: [], fireId, home };
+    if (home) this.assignCrew(inc, home, car);
+    this.list.push(inc);
     return 'İtfaiye yola çıktı.';
   }
 
   cancel(id: number) {
     const i = this.list.find((q) => q.id === id); if (!i || i.status !== 'yolda') return;
-    i.status = 'iptal'; this.release(i);
+    i.status = 'iptal';
+    const c = i.car, home = i.home, g = this.g;
+    if (home) {
+      // Ekip merkezdeki nöbet yerine döner; araç otoparka geri gider.
+      this.dutyBack(this.crewPeds(i.crew), home);
+      i.crew = [];
+      if (c && g.cars.includes(c) && !c.dead && g.inCar !== c) {
+        c.dest = { x: home.park[0], z: home.park[1] }; c.driver = 'ai'; c.mode = 'dispatch'; c.keep = true; c.hand = false;
+        ROADS.place(c);
+        this.returns.push({ car: c, x: home.park[0], z: home.park[1], t: 0 });
+      }
+      return;
+    }
+    this.release(i);
   }
 
   private release(i: Incident) {
@@ -80,6 +192,13 @@ export class IncidentManager {
 
   update(dt: number) {
     const g = this.g, pl = g.player;
+    // İptal edilen çağrıların araçları merkez otoparkına döner.
+    for (let k = this.returns.length - 1; k >= 0; k--) {
+      const r = this.returns[k], c = r.car;
+      r.t += dt;
+      if (!c || c.dead || !g.cars.includes(c)) { this.returns.splice(k, 1); continue; }
+      if (Math.hypot(c.x - r.x, c.z - r.z) < 16 || r.t > 120) { this.parkCar(c); this.returns.splice(k, 1); }
+    }
     for (const i of this.list) {
       if (i.status === 'bitti' || i.status === 'iptal') continue;
       const c = i.car;
@@ -87,11 +206,13 @@ export class IncidentManager {
       i.t += dt;
       if (i.status === 'yolda') {
         if (i.kind === 'taxi') { c.dest = { x: pl.x, z: pl.z }; }
+        // Ekip araçtadır: listede kalır, model gizli; araçla olay yerine gider.
+        if (i.crew.length) this.hideCrew(i.crew, c);
         const d = Math.hypot(c.x - (c.dest?.x ?? i.x), c.z - (c.dest?.z ?? i.z));
         if (d < 17 || i.t > 150) {
           if (i.t > 150 && d >= 17) { c.x = (c.dest?.x ?? i.x) - 10; c.z = (c.dest?.z ?? i.z); }
           i.x = c.dest?.x ?? pl.x; i.z = c.dest?.z ?? pl.z;
-          i.status = 'olay yerinde'; i.t = 0; c.driver = 'none'; c.mode = 'idle'; c.dest = undefined; c.keep = true;
+          i.status = 'olay yerinde'; i.t = 0; c.driver = 'none'; c.mode = 'idle'; c.dest = undefined; c.keep = true; c.vx = 0; c.vz = 0; c.hand = true;
           this.arrive(i, c);
         }
       } else if (i.status === 'olay yerinde') {
@@ -144,14 +265,40 @@ export class IncidentManager {
   }
   private startReturn(i: Incident, c: Car) {
     i.ret = true; i.rt = 0;
-    const crew = this.crewOf(i);
-    crew.forEach((p, n) => { p.hostile = false; if (p.state !== 'dead') p.state = 'walk'; this.script(p, c.x + Math.cos(c.yaw) * 2.6 * (n ? 1 : -1), c.z - Math.sin(c.yaw) * 2.6 * (n ? 1 : -1), 'none', 1.3, 4.2); });
+    for (const p of this.crewOf(i)) {
+      p.hostile = false;
+      if (p.state === 'dead') continue;
+      p.script = undefined; p.state = 'idle'; p.vx = 0; p.vz = 0; p.keep = true;
+      p.model.group.visible = false; p.gearOn = false;
+      p.x = c.x; p.z = c.z; p.y = groundHeight(c.x, c.z);
+    }
+    // Görev aracı ve ekibi merkeze döner.
+    const home = i.home;
+    if (home && this.g.cars.includes(c) && !c.dead) {
+      c.dest = { x: home.park[0], z: home.park[1] };
+      c.driver = 'ai'; c.mode = 'dispatch'; c.keep = true; c.hand = false;
+      ROADS.place(c);
+    }
   }
   private finish(i: Incident, c: Car) {
     i.status = 'bitti';
     this.clearStretcher(i);
-    for (const p of this.crewOf(i)) this.g.removePed(p);
-    if (i.kind === 'taxi') { this.g.removeCar(c); return; }
+    const g = this.g, crew = this.crewPeds(i.crew), home = i.home;
+    i.crew = [];
+    if (i.kind === 'taxi') { for (const p of crew) g.adoptPed(p); g.removeCar(c); return; }
+    if (home) {
+      // Ekip merkezdeki nöbet yerine döner (silinmez); araç merkez otoparkında park eder.
+      this.dutyBack(crew, home);
+      if (c && g.cars.includes(c)) {
+        if (g.inCar !== c && Math.hypot(c.x - home.park[0], c.z - home.park[1]) > 30) {
+          const [px, pz] = g.snapFree(home.park[0], home.park[1], 2.4);
+          c.x = px; c.z = pz; c.y = groundHeight(px, pz); c.yaw = home.yaw; c.vx = 0; c.vz = 0;
+        }
+        this.parkCar(c);
+      }
+      return;
+    }
+    for (const p of crew) g.adoptPed(p);
     this.release(i);
   }
 
@@ -160,12 +307,15 @@ export class IncidentManager {
     if (i.kind === 'taxi') { g.toast('Taksi geldi — bin ve sür (60 sn bekler)'); return; }
     if (i.kind === 'fuel') { g.toast('Yol yardımı geldi — depo dolduruluyor'); return; }
     const side = (k: number) => ({ x: c.x + Math.cos(c.yaw) * 2.6 * k, z: c.z - Math.sin(c.yaw) * 2.6 * k });
-    const kinds = i.kind === 'police' ? (['cop', 'cop'] as const) : (['doc', 'doc'] as const);
-    kinds.forEach((k, n) => {
+    const crew = this.crewOf(i);
+    crew.forEach((p, n) => {
+      if (p.state === 'dead') return;
       const a = side(n ? 1 : -1);
-      const p = g.spawnPed(k, a.x, a.z, { keep: true, name: k === 'cop' ? 'Memur' : i.kind === 'fire' ? 'İtfaiyeci' : 'Sağlıkçı' });
-      p.state = 'idle'; p.hostile = false; i.crew.push(p.id);
+      p.x = a.x; p.z = a.z; p.y = groundHeight(a.x, a.z);
+      p.state = 'idle'; p.hostile = false; p.script = undefined; p.vx = 0; p.vz = 0; p.keep = true;
+      p.model.group.visible = true; p.gearOn = undefined;
     });
+    if (!crew.length) { i.status = 'bitti'; this.parkCar(c); return; }
     i.tgt = undefined; i.w = 0; i.idle = 0;
     if (i.kind === 'fire') g.toast('İtfaiye olay yerinde — söndürüyor');
     else if (i.kind === 'police') {
@@ -178,7 +328,13 @@ export class IncidentManager {
   private onScene(i: Incident, c: Car, dt: number) {
     const g = this.g, pl = g.player;
     const crew = this.crewOf(i).filter((p) => p.state !== 'dead');
-    if (g.inCar === c) { i.status = 'bitti'; c.keep = false; this.clearStretcher(i); for (const p of this.crewOf(i)) g.removePed(p); return; }
+    if (g.inCar === c) {
+      // Oyuncu ekip aracını aldı: görev biter; ekip silinmez, merkezdeki nöbete döner.
+      this.clearStretcher(i);
+      if (i.kind === 'police' || i.kind === 'ambulance' || i.kind === 'fire') this.finish(i, c);
+      else { i.status = 'bitti'; c.keep = false; }
+      return;
+    }
     if (i.kind === 'taxi') { if (i.t > 60) this.finish(i, c); return; }
     if (i.kind === 'fuel') {
       // Oyuncunun aracı yakındaysa depoyu doldur, ücreti al, git. Uzaktaysa bir süre bekle.
@@ -196,7 +352,11 @@ export class IncidentManager {
     if (!crew.length) { this.finish(i, c); return; }   // ekip öldü: araç gider
     if (i.ret) {
       i.rt = (i.rt ?? 0) + dt;
-      if (crew.every((p) => p.script?.arrived) || i.rt > 22) this.finish(i, c);
+      this.hideCrew(i.crew, c);
+      const home = i.home;
+      const d = home ? Math.hypot(c.x - home.park[0], c.z - home.park[1]) : 0;
+      const ok = home ? d < 16 : crew.every((p) => p.script?.arrived);
+      if (ok || i.rt > 120) this.finish(i, c);
       return;
     }
     const a = crew[0], b = crew[1] ?? crew[0];
@@ -313,7 +473,13 @@ export class IncidentManager {
       const spraying = crew.filter((p) => p.script?.arrived);
       if (spraying.length) {
         g.fires.douse(f, dt * (f.maxHp / 9) * spraying.length / crew.length);
-        for (const p of spraying) for (let k = 0; k < 2; k++) g.fx.smokePuff(p.x + (f.x - p.x) * Math.random() * 0.8, 1.3 + Math.random(), p.z + (f.z - p.z) * Math.random() * 0.8, (f.x - p.x) * 0.3, 0.5, (f.z - p.z) * 0.3, 0.5, 0.6, 0xbfe4ff, 0.5);
+        // Hortum: nozuldan yangına gerçek bir su şeridi uzanır (parçacık yerine geometri).
+        const t = g.time;
+        spraying.forEach((p, n) => {
+          const dx = f.x - p.x, dz = f.z - p.z, dl = Math.hypot(dx, dz) || 1;
+          const nx = p.x + (dx / dl) * 0.5, nz = p.z + (dz / dl) * 0.5;
+          g.water.set(f.id * 8 + n, _nozzle.set(nx, 1.25, nz), _target.set(f.x, f.y + 0.35, f.z), t);
+        });
       }
       if (i.t > 110) this.startReturn(i, c);
     }

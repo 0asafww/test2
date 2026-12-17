@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { CarModel, CarType, HumanModel } from './models';
+import type { DistrictKind } from './urbanlayout';
 
 export interface Car {
   id: number; type: CarType; model: CarModel; color: number;
@@ -27,15 +28,19 @@ export type PedKind = 'civ' | 'gang' | 'cop' | 'ally' | 'doc' | 'boss' | 'hostag
 export type PedState =
   | 'walk' | 'flee' | 'dead' | 'idle' | 'attack'
   | 'patrol' | 'alert' | 'search' | 'cover' | 'cower' | 'phone' | 'surrender' | 'arrest' | 'follow' | 'swim' | 'lie' | 'chat';
+/** Görevli türü: polis, sağlık görevlisi, itfaiyeci (kendi merkezinde nöbet). */
+export type DutyKind = 'police' | 'med' | 'fire';
+/** Gerçek bina kapısı: konum, yön, en yakın sokak düğümü, ad. */
+export interface PedDoor { x: number; z: number; yaw: number; node: number; name: string; id: string }
 
 export interface Ped {
   id: number; kind: PedKind; model: HumanModel;
   lodT?: number;
   /** Ekip görevi: hedefe yürü, varınca pose ile çalış (IncidentManager yönetir) */
   script?: { x: number; z: number; spd: number; r: number; pose?: 'cower' | 'phone' | 'aim' | 'none'; face?: number; arrived: boolean };
-  // günlük rutin
-  sched?: { home: number; work: number; lunch: boolean; night: boolean };
-  goalN?: number; goalName?: string; goalHold?: number; schedT?: number;
+  // günlük rutin: ev, iş ve uğradığı mekân gerçek binaların kapılarıdır
+  sched?: { home: PedDoor; work: PedDoor; visit: PedDoor };
+  goalN?: number; goalName?: string; goalDoor?: PedDoor; goalHold?: number; schedT?: number;
   x: number; y: number; z: number; yaw: number; vx: number; vz: number; vy: number;
   hp: number; maxHp: number; state: PedState;
   edge: number; edgeDir: number; pi: number; prevA: number; nodeA: number; side: number; fear: number; thx: number; thz: number;
@@ -60,6 +65,18 @@ export interface Ped {
   dance?: boolean;
   /** Uzanma hareketi: kalan süre (otobüs kapısına uzanma, tezgâh vb.). */
   reachT?: number;
+  /**
+   * Binaya girmiş NPC: model gizlenir, listede kalır. `until` (oyun saati)
+   * gelince kapıdan çıkıp rutine devam eder. Böylece şehir yaşamı kalıcıdır:
+   * NPC hedefe varınca dünyadan silinmez.
+   */
+  inside?: { from: number; until: number; doorX: number; doorZ: number; yaw?: number };
+  /** Görevli: polis/sağlık/itfaiye merkezinde nöbet tutar; çağrıda gider, dönünce merkeze döner. */
+  duty?: { kind: DutyKind; x: number; z: number; yaw: number };
+  /** Ölüm dışı nedenlerle kalıcı listeden çıkarılacak (temizlik). */
+  retire?: boolean;
+  /** Doğduğu semtin türü: yürüme hızı, koşu, sohbet ve selamlaşma buna göre. */
+  district?: DistrictKind;
 }
 
 export interface Pickup {

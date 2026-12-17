@@ -108,6 +108,12 @@ export function bodyHit(c: BankCtx): void {
   c.tone({ type: 'sine', f0: 118, f1: 48, dur: 0.1, vol: 0.45 });
 }
 
+/** Bıçak savurma: kısa metalik ıslık ve hava sürtünmesi (dosya yok, sentez). */
+export function bladeSwing(c: BankCtx): void {
+  c.burst({ dur: 0.15, type: 'bandpass', f0: rnd(4200, 5600), q: 1.1, vol: 0.3 });
+  c.tone({ type: 'triangle', f0: rnd(2400, 3000), f1: rnd(5200, 6400), dur: 0.1, vol: 0.07 });
+}
+
 export function door(c: BankCtx): void {
   c.burst({ dur: 0.1, type: 'lowpass', f0: 620, vol: 0.55 });
   c.tone({ type: 'square', f0: 560, f1: 290, dur: 0.04, vol: 0.16, delay: 0.05 });

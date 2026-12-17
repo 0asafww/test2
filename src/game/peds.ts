@@ -1,11 +1,13 @@
 import type { Game } from './Game';
-import type { Car, Ped } from './types';
+import type { Car, Ped, PedDoor } from './types';
 import { ROADS } from './roadgraph';
 import { WM } from './worldmap';
 import { clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
 import { rayCar } from './vehicles';
 import { setShadow } from './glbmodels';
 import { gaitHuman } from './models';
+import { styleOf } from './districtstyle';
+import { routineGoal, stayUntil } from './life';
 
 const hit = { nx: 0, nz: 0, pen: 0 };
 const pt = { x: 0, z: 0 };
@@ -106,25 +108,59 @@ export function hearGun(g: Game, x: number, z: number, r: number) {
 }
 
 // ---------- ana adım ----------
-/** Günlük rutin: saate göre hedef (iş / öğle kafesi / akşam eğlence / ev). Hedefe varınca bekler; gece eve girip kaybolur. */
+/**
+ * Günlük rutin: hedef artık gerçek bina kapısıdır (ev/iş/uğrak). Hedefe varınca
+ * NPC binaya girer (model gizlenir, listede kalır); süre dolunca aynı kapıdan
+ * çıkıp rutine devam eder. Silinme yoktur.
+ */
 function updateRoutine(g: Game, p: Ped, dt: number) {
   const sc = p.sched; if (!sc) return;
   p.schedT = (p.schedT ?? 0) - dt; if (p.goalHold) p.goalHold = Math.max(0, p.goalHold - dt);
   if (p.schedT > 0) return;
-  p.schedT = 4;
-  const h = g.hour; let goal: number | null = null, name = '';
-  if (h >= 6.5 && h < 9.5) { goal = sc.work; name = 'iş'; }
-  else if (h >= 12 && h < 13.5 && sc.lunch) { const sp = g.spots.find((s) => s.id === 'cafe'); if (sp) { goal = ROADS.nearest(sp.x, sp.z); name = 'öğle yemeği'; } }
-  else if (h >= 17.5 && h < 21) { const sp = g.spots.find((s) => s.id === (sc.lunch ? 'arcade' : 'cafe')); if (sp) { goal = ROADS.nearest(sp.x, sp.z); name = 'akşam'; } }
-  else if (h >= 21.5 || h < 5.5) { goal = sc.home; name = 'ev'; }
-  if (goal === null || p.goalHold) { p.goalN = undefined; p.goalName = undefined; return; }
-  p.goalN = goal; p.goalName = name;
-  const gn = ROADS.nodes[goal];
-  if (Math.hypot(gn.x - p.x, gn.z - p.z) < 14) {
-    if (name === 'ev' && Math.hypot(p.x - g.pl.x, p.z - g.pl.z) > 30) { g.removePed(p); return; }   // eve girdi
-    if (name !== 'iş' && Math.hypot(p.x - g.pl.x, p.z - g.pl.z) > 25) { g.stats.venueVisits = (g.stats.venueVisits ?? 0) + 1; g.removePed(p); return; }   // kafeye/salona girdi
-    p.state = 'chat'; p.stateT = rand(15, 40); p.goalHold = rand(50, 100);
-  }
+  p.schedT = 1.2;
+  // Yol üstündeki hedefi pencere kapansa da (iş/ev) varana kadar korunur.
+  const cur = p.goalName === 'iş' || p.goalName === 'ziyaret' || p.goalName === 'ev' ? p.goalName : null;
+  const goal = routineGoal(sc, g.hour, cur);
+  if (!goal) { p.goalN = undefined; p.goalName = undefined; p.goalDoor = undefined; return; }
+  p.goalN = goal.door.node; p.goalName = goal.name; p.goalDoor = goal.door;
+}
+
+/** NPC'yi binaya sokar: model gizlenir, listede kalır; çıkışta kapıya döner. */
+function enterBuilding(g: Game, p: Ped, name: string, door: PedDoor) {
+  const h = g.hour, until = stayUntil(name === 'ziyaret' ? 'ziyaret' : name === 'iş' ? 'iş' : 'ev');
+  // Kalma süresi penceresi geçtiyse (ör. iş 17.5'i az önce geçtiyse) girme:
+  // sakin bir sonraki rutinine yürür (24 saat binada kalmaz).
+  const left = name === 'ziyaret' ? (until > h ? until - h : 0)
+    : name === 'iş' ? (until > h ? until - h : 0)
+      : (until > h ? until - h : 24 - h + until);
+  if (left <= 0.06) return;
+  p.inside = { from: h, until, doorX: door.x, doorZ: door.z, yaw: door.yaw };
+  p.state = 'idle';
+  p.vx = 0; p.vz = 0;
+  p.x = door.x; p.z = door.z; p.y = groundHeight(door.x, door.z);
+  p.goalN = undefined; p.goalName = undefined; p.goalDoor = undefined;
+  p.model.group.visible = false;
+  // Gölge/aksesuar güncellemesi de dursun: görünmeyen NPC çizim yapmasın.
+  p.gearOn = false;
+}
+
+/**
+ * Binadaki NPC: süre dolunca kapıdan çıkar, görünür olur ve rutine yeniden
+ * başlar. `until`, `from`'dan küçükse gece yarısını aşmıştır (sarmalı aralık).
+ */
+function exitBuilding(g: Game, p: Ped) {
+  const inn = p.inside!;
+  const h = g.hour;
+  const passed = inn.until > inn.from ? h >= inn.until : (h >= inn.until && h < inn.from);
+  if (!passed) return;
+  p.inside = undefined;
+  p.x = inn.doorX; p.z = inn.doorZ; p.y = groundHeight(inn.doorX, inn.doorZ);
+  if (inn.yaw !== undefined) p.yaw = inn.yaw;
+  p.state = 'walk';
+  p.schedT = 0;                 // rutini hemen yeniden değerlendir
+  p.goalHold = 0;
+  p.model.group.visible = true;
+  p.gearOn = undefined;         // aksesuar görünürlüğü mesafeye göre yeniden ölçülür
 }
 
 export function stepPed(g: Game, p: Ped, dt: number) {
@@ -148,6 +184,9 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     return;
   }
   p.phase += dt;
+  // Binada: model gizli, listede kalır. Süre dolunca kapıdan çıkıp rutine döner.
+  // (Eskiden hedefe varan NPC silinirdi; şehirde kalıcı sakin kalmıyordu.)
+  if (p.inside) { exitBuilding(g, p); return; }
   const dxp = pl.x - p.x, dzp = pl.z - p.z;
   const dp = Math.hypot(dxp, dzp) || 0.001;
   mv.x = 0; mv.z = 0; mv.s = 0;
@@ -425,18 +464,34 @@ export function stepPed(g: Game, p: Ped, dt: number) {
         if (g.weather && g.weather.k > 0.5 && p.stateT > 0.5) p.stateT = 0.5;
       } else if (p.state === 'walk' || p.state === 'flee') {
         if (p.state === 'walk' && p.kind === 'civ') updateRoutine(g, p, dt);
-        const [tx, tz, de] = pedTarget(p);
-        const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz) || 1;
-        if (de < 2.4) {
-          if (p.state === 'walk' && Math.random() < 0.16) { p.state = 'chat'; p.stateT = rand(3, 9); const r = Math.random(); p.idleKind = r < 0.35 ? 'phone' : r < 0.6 ? 'look' : r < 0.8 ? 'stretch' : 'talk'; p.lookYaw = p.yaw + (Math.random() < 0.5 ? 1 : -1) * rand(0.6, 2.4); }
-          pickPedNext(p);
+        const gd = p.state === 'walk' && p.kind === 'civ' ? p.goalDoor : undefined;
+        const gdd = gd ? Math.hypot(gd.x - p.x, gd.z - p.z) : Infinity;
+        if (gd && gdd < 26) {
+          // Gerçek bina kapısı: kaldırımdan kapıya doğrudan yürü, kapıda içeri gir.
+          if (gdd < 1.7) {
+            if (p.goalName !== 'iş') g.stats.venueVisits = (g.stats.venueVisits ?? 0) + 1;
+            enterBuilding(g, p, p.goalName ?? 'ev', gd);
+            if (p.inside) return;
+          } else {
+            const dx = gd.x - p.x, dz = gd.z - p.z, d = gdd || 0.001;
+            mv.x = dx / d; mv.z = dz / d;
+            mv.s = 1.5 * (g.weather && g.weather.k > 0.5 ? 1.6 : 1) * p.speedMul;
+          }
         } else {
-          mv.x = dx / d; mv.z = dz / d;
-          // bazı yayalar koşuya çıkar (hızlı yürüyüş), yağmurda herkes acele eder
-          const jog = p.kind === 'civ' && p.state === 'walk' && p.speedMul > 1.17;
-          mv.s = p.state === 'flee' ? 5.8 : jog ? 3.5 : 1.45 * (g.weather && g.weather.k > 0.5 ? 1.7 : 1) * p.speedMul;
-          // yakın geçerken selamlaşma (seyrek, aynı kişi 3,5 sn arayla)
-          if (p.kind === 'civ' && dp < 6.5 && p.barkT <= 0 && Math.random() < 0.005) bark(g, p, ['Selam!', 'İyi günler.', 'Merhaba.', 'Güzel gün, değil mi?'][Math.floor(Math.random() * 4)]);
+          const [tx, tz, de] = pedTarget(p);
+          const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz) || 1;
+          if (de < 2.4) {
+            // Sohbet molası semt kimliğine göre: kırsalda çok, merkezde az durup konuşur.
+            if (p.state === 'walk' && !p.goalDoor && Math.random() < 0.16 * styleOf(p.district).chat) { p.state = 'chat'; p.stateT = rand(3, 9); const r = Math.random(); p.idleKind = r < 0.35 ? 'phone' : r < 0.6 ? 'look' : r < 0.8 ? 'stretch' : 'talk'; p.lookYaw = p.yaw + (Math.random() < 0.5 ? 1 : -1) * rand(0.6, 2.4); }
+            pickPedNext(p);
+          } else {
+            mv.x = dx / d; mv.z = dz / d;
+            // bazı yayalar koşuya çıkar (hızlı yürüyüş), yağmurda herkes acele eder
+            const jog = p.kind === 'civ' && p.state === 'walk' && p.speedMul > 1.17;
+            mv.s = p.state === 'flee' ? 5.8 : jog ? 3.5 : 1.45 * (g.weather && g.weather.k > 0.5 ? 1.7 : 1) * p.speedMul;
+            // yakın geçerken selamlaşma (semt kimliğine göre sıklık; 3,5 sn arayla)
+            if (p.kind === 'civ' && dp < 6.5 && p.barkT <= 0 && Math.random() < 0.005 * styleOf(p.district).chat) bark(g, p, ['Selam!', 'İyi günler.', 'Merhaba.', 'Güzel gün, değil mi?'][Math.floor(Math.random() * 4)]);
+          }
         }
       }
     }

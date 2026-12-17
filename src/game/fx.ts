@@ -14,6 +14,89 @@ export function softTexture(inner = 'rgba(255,255,255,1)', outer = 'rgba(255,255
   return t;
 }
 
+/**
+ * İtfaiye hortumu: kaynaktan hedefe uzanan, hafifçe sarkan, salınan su
+ * şeritleri. Her şerit sabit bir yuva mesh'inde güncellenir (yeni geometri
+ * ayrılmaz); görünmeyen yuvalar gizlenir.
+ */
+export class WaterStreams {
+  private slots: { id: number | null; seen: boolean; mesh: THREE.Mesh; geo: THREE.BufferGeometry; pos: THREE.BufferAttribute }[] = [];
+  private readonly segments = 14;
+  private readonly sides = 7;
+  private readonly material = new THREE.MeshBasicMaterial({ color: 0x9be9ff, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+  private side = new THREE.Vector3();
+  private up = new THREE.Vector3();
+  private tangent = new THREE.Vector3();
+  private axis = new THREE.Vector3(0, 1, 0);
+  private prev = new THREE.Vector3();
+  private next = new THREE.Vector3();
+  private center = new THREE.Vector3();
+
+  constructor(private scene: THREE.Scene, count = 4) {
+    const indices: number[] = [];
+    const stride = this.sides + 1;
+    for (let i = 0; i < this.segments; i++) for (let j = 0; j < this.sides; j++) {
+      const a = i * stride + j, b = a + stride;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+    for (let i = 0; i < count; i++) {
+      const geo = new THREE.BufferGeometry();
+      const pos = new THREE.BufferAttribute(new Float32Array((this.segments + 1) * stride * 3), 3).setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('position', pos); geo.setIndex(indices);
+      const mesh = new THREE.Mesh(geo, this.material);
+      mesh.visible = false; mesh.frustumCulled = true; scene.add(mesh);
+      this.slots.push({ id: null, seen: false, mesh, geo, pos });
+    }
+  }
+
+  beginFrame() { for (const s of this.slots) s.seen = false; }
+
+  set(id: number, from: THREE.Vector3, to: THREE.Vector3, time: number) {
+    const slot = this.slots.find((s) => s.id === id) ?? this.slots.find((s) => !s.seen);
+    if (!slot) return;
+    slot.id = id; slot.seen = true; slot.mesh.visible = true;
+    const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
+    const length = Math.hypot(dx, dy, dz) || 0.01, sag = Math.min(1.25, Math.max(0.22, length * 0.035));
+    const point = (t: number, out: THREE.Vector3) => {
+      const wave = Math.sin(Math.PI * t);
+      return out.set(
+        from.x + dx * t + Math.sin(time * 15 + t * 18) * 0.035 * wave,
+        from.y + dy * t - sag * 4 * t * (1 - t) + Math.sin(time * 13 + t * 21) * 0.025 * wave,
+        from.z + dz * t + Math.cos(time * 14 + t * 17) * 0.035 * wave,
+      );
+    };
+    const p = slot.pos, stride = this.sides + 1;
+    for (let i = 0; i <= this.segments; i++) {
+      const t = i / this.segments;
+      point(Math.max(0, t - 0.01), this.prev); point(Math.min(1, t + 0.01), this.next); point(t, this.center);
+      this.tangent.subVectors(this.next, this.prev).normalize();
+      this.side.crossVectors(this.tangent, this.axis);
+      if (this.side.lengthSq() < 1e-5) this.side.set(1, 0, 0); else this.side.normalize();
+      this.up.crossVectors(this.side, this.tangent).normalize();
+      const radius = (0.145 - 0.045 * t) * (1 + Math.sin(time * 20 - t * 26) * 0.045);
+      for (let j = 0; j <= this.sides; j++) {
+        const a = (j / this.sides) * Math.PI * 2, k = (i * stride + j) * 3;
+        p.array[k] = this.center.x + radius * (Math.cos(a) * this.side.x + Math.sin(a) * this.up.x);
+        p.array[k + 1] = this.center.y + radius * (Math.cos(a) * this.side.y + Math.sin(a) * this.up.y);
+        p.array[k + 2] = this.center.z + radius * (Math.cos(a) * this.side.z + Math.sin(a) * this.up.z);
+      }
+    }
+    p.needsUpdate = true;
+    const bounds = slot.geo.boundingSphere ?? (slot.geo.boundingSphere = new THREE.Sphere());
+    bounds.center.set((from.x + to.x) / 2, (from.y + to.y) / 2 - sag * 0.5, (from.z + to.z) / 2);
+    bounds.radius = length * 0.55 + sag + 0.5;
+  }
+
+  endFrame() {
+    for (const s of this.slots) if (!s.seen) { s.id = null; s.mesh.visible = false; }
+  }
+
+  dispose() {
+    for (const s of this.slots) { this.scene.remove(s.mesh); s.geo.dispose(); }
+    this.material.dispose(); this.slots.length = 0;
+  }
+}
+
 interface Particle {
   s: THREE.Sprite; life: number; max: number; vx: number; vy: number; vz: number;
   s0: number; s1: number; a0: number; grav: number; drag: number; active: boolean;

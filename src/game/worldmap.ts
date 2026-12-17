@@ -120,6 +120,11 @@ export interface LocMap {
   garage: [number, number];
   motelSave: [number, number];
   club: [number, number];
+  /** İşletme binaları: kafe, restoran, berber, market (banka yukarıda). */
+  cafe: [number, number];
+  restaurant: [number, number];
+  barber: [number, number];
+  market: [number, number];
   pier: [number, number];
   seaGoal: [number, number];
 }
@@ -197,6 +202,104 @@ function findGas(avoid: [number, number][]): [number, number] {
   return best ?? roadside(roads.hubs[0].node, 40, 1);
 }
 
+export type BizId = 'bank' | 'cafe' | 'restaurant' | 'barber' | 'market';
+export interface BizSite { x: number; z: number; yaw: number }
+const bizSites = {} as Record<BizId, BizSite>;
+
+/**
+ * İşletme binası yeri: şehirde bir sokağa bakan, düz ve kuru zemin. Ön yüz
+ * (yerel z=0) yolun kaldırımından 1,6 m içeride; ön saha (otopark/servis) ile
+ * bina gövdesi bu noktanın gerisinde. Yerel +z binanın içine (yoldan uzağa),
+ * -z caddeye bakar. Yol+su boşluğu ve eğim denetlenir; diğer mekânlardan uzak.
+ */
+function findBizSite(avoid: [number, number][]): BizSite {
+  const city = roads.hubs[0];
+  const W = 18, D = 12, fore = 6.0;
+  let best: BizSite | null = null, bs = 1e9;
+  for (const e of roads.edges) {
+    if (!e.street || e.street === 'circle' || e.street === 'parkway' || e.street === 'service' || e.cls === RC.Highway || e.len < 60) continue;
+    for (let i = 3; i < e.xs.length - 3; i += 4) {
+      if (e.deck[i] || e.deck[i + 1]) continue;
+      const mx = e.xs[i], mz = e.zs[i];
+      const dc = Math.hypot(mx - city.x, mz - city.z);
+      if (dc > city.radius * 0.94 || dc < 60) continue;
+      const dx = e.xs[i + 1] - e.xs[i - 1], dz = e.zs[i + 1] - e.zs[i - 1], l = Math.hypot(dx, dz) || 1;
+      const tx = dx / l, tz = dz / l;
+      const dk = districtAt(roads.city?.districts ?? [], mx, mz);
+      const sw = sidewalkWidth(e.cls, e.street, dk?.kind);
+      const off = e.width * 0.5 + sw + 1.6 + fore;
+      for (const side of [1, -1]) {
+        const inx = -tz * side, inz = tx * side;          // yoldan içeri (binaya doğru)
+        const ux = tx * side, uz = tz * side;              // cephe boyunca (yerel +x)
+        const fx = mx + inx * off, fz = mz + inz * off;     // bina ön yüzü (harita işaretçisi burada)
+        const bx = fx + inx * (D / 2), bz = fz + inz * (D / 2);
+        if (!map.inBounds(fx, fz) || !map.inBounds(bx, bz)) continue;
+        if (avoid.some(([ax, az]) => Math.hypot(ax - fx, az - fz) < 58 || Math.hypot(ax - bx, az - bz) < 50)) continue;
+        let ok = true, lo = 1e9, hi = -1e9, hf = -1e9, clear = 1e9;
+        const um = W / 2 + 1.2;
+        for (const lx of [-um, -um / 2, -um / 4, 0, um / 4, um / 2, um]) {
+          for (const lz of [-fore, -fore * 0.55, -2.1, 0, D * 0.5, D + 1.2]) {
+            const px = fx + ux * lx + inx * lz, pz = fz + uz * lx + inz * lz;
+            if (!map.inBounds(px, pz) || map.isWater(px, pz)) { ok = false; break; }
+            const h = roads.groundAt(px, pz);
+            lo = Math.min(lo, h); hi = Math.max(hi, h);
+            if (lz <= -1.5 && Math.abs(lx) <= W / 2) hf = Math.max(hf, h);
+          }
+          if (!ok) break;
+        }
+        if (!ok || hi < 0.7 || hi - lo > 3.0 || hi - hf > 0.8) continue;
+        // Yol boşluğu: baktığı yolun kaldırımı yakın olabilir; başka yollar en az 4 m uzakta.
+        for (const lx of [-um, 0, um]) {
+          for (const lz of [-fore, 0, D * 0.5, D + 1.2]) {
+            const px = fx + ux * lx + inx * lz, pz = fz + uz * lx + inz * lz;
+            const hit = roads.nearest(px, pz, 34);
+            if (!hit) continue;
+            const ee = roads.edges[hit.edge];
+            const cl = hit.d - ee.width * 0.5 - (ee.deck[hit.i] ? 0.6 : 0);
+            clear = Math.min(clear, cl);
+            if (cl < (hit.edge === e.id ? 1.2 : 4.0)) { ok = false; break; }
+          }
+          if (!ok) break;
+        }
+        if (!ok) continue;
+        // Merkeze yakın, düz zemin ve bol yol boşluğu tercih edilir.
+        const score = dc * 0.3 + (hi - lo) * 12 + Math.max(0, 6 - clear) * 6;
+        if (score < bs) { bs = score; best = { x: fx, z: fz, yaw: Math.atan2(inx, inz) }; }
+      }
+    }
+  }
+  if (best) return best;
+  // Yedek: seçilen kavşak kenarlarında kuru, düz ve diğerlerinden uzak bir yer.
+  const picked2: number[] = [];
+  {
+    const nodes = roads.nodes;
+    const cityNodes = nodes.filter((n) => Math.hypot(n.x - city.x, n.z - city.z) < city.radius).sort((a, b) => Math.hypot(a.x - city.x, a.z - city.z) - Math.hypot(b.x - city.x, b.z - city.z));
+    for (const n of cityNodes) {
+      if (picked2.length >= 8) break;
+      if (n.edges.length < 2) continue;
+      if (picked2.every((p) => Math.hypot(nodes[p].x - n.x, nodes[p].z - n.z) > 85)) picked2.push(n.id);
+    }
+  }
+  for (const ni of picked2) {
+    for (const along of [22, 34, 48, 14]) for (const side of [1, -1]) {
+      const p = roadside(ni, along, side);
+      if (!map.inBounds(p[0], p[1]) || map.isWater(p[0], p[1])) continue;
+      if (roads.groundAt(p[0], p[1]) < 0.7) continue;
+      if (avoid.some(([ax, az]) => Math.hypot(ax - p[0], az - p[1]) < 38)) continue;
+      const hit = roads.nearest(p[0], p[1], 80);
+      if (!hit) continue;
+      const hx = hit.x - p[0], hz = hit.z - p[1], hl = Math.hypot(hx, hz) || 1;
+      return { x: p[0], z: p[1], yaw: Math.atan2(-hx / hl, -hz / hl) };
+    }
+  }
+  // Son çare: şehir merkezine yakın bir yol kenarı; yön en yakın yola göre verilir.
+  const p = roadside(city.node, 24, 1);
+  const hit = roads.nearest(p[0], p[1], 80);
+  let yaw = Math.PI;
+  if (hit) { const hx = hit.x - p[0], hz = hit.z - p[1], hl = Math.hypot(hx, hz) || 1; yaw = Math.atan2(-hx / hl, -hz / hl); }
+  return { x: p[0], z: p[1], yaw };
+}
+
 function computeLocs(): LocMap {
   const city = roads.hubs[0];
   const nodes = roads.nodes;
@@ -225,13 +328,34 @@ function computeLocs(): LocMap {
     const px = pier[0] + seaDir[0] * r, pz = pier[1] + seaDir[1] * r;
     if (map.isWater(px, pz) && map.heightAt(px, pz) < SEA_LEVEL - 3 && map.inBounds(px, pz)) { sg = [px, pz]; break; }
   }
-  const bank = at(0, 16, 1);
-  const bags: [number, number][] = [[bank[0] - 14, bank[1] - 8], [bank[0] + 14, bank[1] - 8], [bank[0] - 14, bank[1] + 8], [bank[0] + 14, bank[1] + 8]];
   const start = roadside(startNode, 20, 1);
+  const lale = roadside(startNode, 95, -1);
+  const car = roadside(startNode, 60, 1);
   const yardNode = otherHub(['plain', 'lake'], 1);
   const safeNode = otherHub(['coast', 'lake', 'mountain'], 2);
+  const yard = roadside(yardNode, 18, 1);
+  const caseP = roadside(yardNode, 18, -1);
+  const safe = roadside(safeNode, 22, 1);
+  const motelSave = roadside(safeNode, 22, -1);
   const dockPt: [number, number] = coast ? [coast.x - coast.dz * 90, coast.z + coast.dx * 90] : [pier[0] + 60, pier[1] + 60];
   const dockLand = findCoast(dockPt[0], dockPt[1]);
+  const dock = nearestLand(dockLand ? dockLand.x : dockPt[0], dockLand ? dockLand.z : dockPt[1]);
+  // İşletme binaları (banka, kafe, restoran, berber, market): şehirde gerçek
+  // binalar; her işletme için tek yer. Banka hedef plazası da bu kapıdır.
+  const bankSite = findBizSite([start, lale, car, dock, yard, caseP, safe, motelSave, pier, at(1), at(2), at(3), at(4), at(5), at(6), at(7)]);
+  bizSites.bank = bankSite;
+  const bank: [number, number] = [bankSite.x, bankSite.z];
+  // Soygun çantaları bankanın ön sahasında (yürünebilir, bina içinde değil).
+  const bca = Math.cos(bankSite.yaw), bsa = Math.sin(bankSite.yaw);
+  const bP = (lx: number, lz: number): [number, number] => [bankSite.x + lx * bca + lz * bsa, bankSite.z - lx * bsa + lz * bca];
+  const bags: [number, number][] = [bP(-7.4, -4.3), bP(7.4, -4.3), bP(-3.8, -4.6), bP(3.8, -4.6)];
+  const gas = findGas([start, bank, at(1), at(2), at(3), at(4), at(5), at(6), yard, safe, dock]);
+  const used: [number, number][] = [start, lale, car, bank, gas, dock, yard, caseP, safe, motelSave, pier, at(1), at(2), at(3), at(4), at(5), at(6), at(7)];
+  for (const id of ['cafe', 'restaurant', 'barber', 'market'] as const) {
+    const site = findBizSite(used);
+    bizSites[id] = site;
+    used.push([site.x, site.z]);
+  }
   const boats: [number, number][] = [];
   const lat: [number, number] = [-seaDir[1], seaDir[0]];
   for (const off of [0, 24, -24]) {
@@ -241,27 +365,30 @@ function computeLocs(): LocMap {
     }
   }
   while (boats.length < 3) boats.push([sg[0] + boats.length * 20, sg[1]]);
-  const gas = findGas([start, bank, at(1), at(2), at(3), at(4), at(5), at(6)]);
   return {
     gas,
     boats,
     boatYaw: Math.atan2(seaDir[0], seaDir[1]),
     start,
-    lale: roadside(startNode, 95, -1),
-    car: roadside(startNode, 60, 1),
-    dock: nearestLand(dockLand ? dockLand.x : dockPt[0], dockLand ? dockLand.z : dockPt[1]),
-    yard: roadside(yardNode, 18, 1),
-    caseP: roadside(yardNode, 18, -1),
+    lale,
+    car,
+    dock,
+    yard,
+    caseP,
     bank,
     bags,
-    safe: roadside(safeNode, 22, 1),
+    safe,
     hospital: at(1),
     police: at(2),
     gunshop: at(3),
     clothes: at(4),
     garage: at(5),
-    motelSave: roadside(safeNode, 22, -1),
+    motelSave,
     club: at(6),
+    cafe: [bizSites.cafe.x, bizSites.cafe.z],
+    restaurant: [bizSites.restaurant.x, bizSites.restaurant.z],
+    barber: [bizSites.barber.x, bizSites.barber.z],
+    market: [bizSites.market.x, bizSites.market.z],
     pier,
     seaGoal: sg,
   };
@@ -307,13 +434,16 @@ function computeRace(): RaceMap {
 }
 
 const locs = computeLocs();
+/** İşletme binalarının yeri ve yönü (bina ön yüzü + yerel +z yoldan uzağa). */
+export const BIZ = bizSites;
 const reserved: UrbanSite[] = [];
 for (const key of Object.keys(locs) as (keyof LocMap)[]) {
   const value = locs[key];
   if (typeof value === 'number' || key === 'seaGoal') continue;
   const v = value as unknown[];
   if (typeof v[0] !== 'number' || typeof v[1] !== 'number') continue;
-  reserved.push({ x: v[0], z: v[1], radius: key === 'gas' ? 23 : key === 'yard' || key === 'hospital' || key === 'police' ? 22 : 14 });
+  const bizKey = key === 'bank' || key === 'cafe' || key === 'restaurant' || key === 'barber' || key === 'market';
+  reserved.push({ x: v[0], z: v[1], radius: key === 'gas' ? 23 : key === 'yard' || key === 'hospital' || key === 'police' ? 22 : bizKey ? 21 : 14 });
 }
 for (const [x, z] of locs.bags) reserved.push({ x, z, radius: 5 });
 const parcels = planParcels(map, roads, reserved, WORLD_SEED);
