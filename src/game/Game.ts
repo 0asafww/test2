@@ -21,6 +21,7 @@ import {
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
+import { makeHumanA, loadAraAssets, araCount } from './aranpc';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
 import { Particles, Tracers, softTexture } from './fx';
@@ -523,6 +524,7 @@ export class Game {
     this.mapCanvas.height = Math.ceil(MAP_HALF * 2 * this.mapS * this.mapR);
     this.buildMapCanvas(); this.loadDisc(); this.loadOpts(); this.audio.loadVol();
     this.fx.prewarm(this.renderer, this.scene, this.camera);
+    loadAraAssets().catch(() => {});
 
     this.missions = buildMissions(this);
     this.loadGfx();
@@ -848,9 +850,9 @@ export class Game {
           : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
         else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
         else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
-        else if (female) model = makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
+        else if (female) model = (kind === 'civ' && araCount() > 0 ? makeHumanA(true) : null) ?? makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
         else if (kind === 'sunbather' || kind === 'swimmer') model = makeHumanQ('m_Beach', qo);
-        else model = makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
+        else model = (kind === 'civ' && araCount() > 0 ? makeHumanA(female) : null) ?? makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
       } else model = makeHuman({ ...opts, female });
     } catch (e) {
       console.warn('[ped] GLB model eksik, prosedürel yedek', kind, e);
@@ -858,7 +860,7 @@ export class Game {
     }
     if (kind === 'boss' && !model.anim) model.group.scale.setScalar(1.06);
     // GLB gövdeye yüz/kıyafet çeşitliliği: şapka, gözlük, sırt çantası.
-    if (glbReady() && model.anim) {
+    if (glbReady() && model.anim && !model.skinned) {
       const hat: 'cap' | 'beanie' | 'police' | 'none' = kind === 'cop' ? 'police'
         : kind === 'gang' ? (Math.random() < 0.4 ? 'beanie' : 'none')
         : kind === 'civ' ? (Math.random() < 0.3 ? (Math.random() < 0.6 ? 'cap' : 'beanie') : 'none')
