@@ -860,11 +860,11 @@ export class Game {
     try {
       if (glbReady()) {
         if (kind === 'ally' || kind === 'hostage' || kind === 'doc') model = makeHumanQ(kind === 'doc' ? 'w_Suit' : kind === 'ally' ? 'w_Casual' : 'w_Formal', { skin: kind === 'ally' ? 0xe0b08c : 0xd9a37e, hair: kind === 'ally' ? 0x3a1a10 : 0x2a1c12, tint: kind === 'doc' ? 0xf4f4f4 : undefined, scale: 0.96 });
-        else if (kind === 'cop') model = this.stars >= 4
+        else if (kind === 'cop') model = (araCount() > 0 ? makeHumanA(false, this.stars >= 4 ? 'swat' : 'cop') : null) ?? (this.stars >= 4
           ? makeHumanQ('m_Swat', { skin: qo.skin, hair: qo.hair, tint: 0x33405c, scale: 0.98 })
-          : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
-        else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
-        else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
+          : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 }));
+        else if (kind === 'boss') model = (araCount() > 0 ? makeHumanA(false, 'boss') : null) ?? makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
+        else if (kind === 'gang') model = (araCount() > 0 ? makeHumanA(false, 'gang') : null) ?? makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
         else if (female) model = (kind === 'civ' && araCount() > 0 ? makeHumanA(true) : null) ?? makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
         else if (kind === 'sunbather' || kind === 'swimmer') model = makeHumanQ('m_Beach', qo);
         else model = (kind === 'civ' && araCount() > 0 ? makeHumanA(female) : null) ?? makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
