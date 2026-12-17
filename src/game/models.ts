@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { patchBody } from './shaderfx';
 
 export type CarType = 'sport' | 'sedan' | 'suv' | 'police' | 'taxi' | 'van' | 'bus' | 'ambulance' | 'firetruck' | 'boat' | 'moto';
 export interface CarSpec { len: number; wid: number; maxSpeed: number; accel: number; hp: number; mass: number; wheelR: number }
@@ -368,7 +369,7 @@ const matCache = new Map<number, THREE.MeshStandardMaterial>();
 function mat(c: number, rough = 0.8) {
   const k = c * 10 + Math.round(rough * 9);
   let m = matCache.get(k);
-  if (!m) { m = new THREE.MeshStandardMaterial({ color: c, roughness: rough }); matCache.set(k, m); }
+  if (!m) { m = new THREE.MeshStandardMaterial({ color: c, roughness: rough }); patchBody(m); matCache.set(k, m); }
   return m;
 }
 const capGeo = new THREE.CapsuleGeometry(1, 1, 3, 8);
@@ -386,6 +387,7 @@ export interface HumanModel {
   elbowL?: THREE.Group; elbowR?: THREE.Group;
   guns: THREE.Group[];
   anim?: import('./glbmodels').GlbAnim;
+  skinned?: boolean;
 }
 function part(geo: THREE.BufferGeometry, m: THREE.Material, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0, shadow = true) {
   const me = new THREE.Mesh(geo, m);

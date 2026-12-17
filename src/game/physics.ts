@@ -78,7 +78,8 @@ export function onPier(x: number, z: number) { void x; void z; return false; }
 /** Bina içi (eğlence merkezi): haritanın dışında ayrı bir oda */
 export const INT = { x: 2000, z: 2000, hx: 23, hz: 16 };
 export const CAFE = { x: 2100, z: 2000, hx: 12, hz: 9 };
-export type VenueId = 'gun' | 'clothes' | 'home' | 'hospital' | 'bank' | 'restaurant' | 'market' | 'barber' | 'gym' | 'police' | 'club' | 'pizzeria';
+export type VenueId = 'gun' | 'clothes' | 'home' | 'hospital' | 'bank' | 'restaurant' | 'market' | 'barber' | 'gym' | 'police' | 'club' | 'pizzeria'
+  | 'firestation' | 'cityhall' | 'school' | 'mall' | 'busstation' | 'tow';
 export const VENUES: Record<VenueId, { x: number; z: number; hx: number; hz: number; title: string }> = {
   gun: { x: 2200, z: 2000, hx: 11, hz: 9, title: 'Silah & Mühimmat — tezgâhtan alışveriş yap.' },
   clothes: { x: 2300, z: 2000, hx: 11, hz: 9, title: 'Moda Butik — askıları gez, aynada dene.' },
@@ -92,11 +93,17 @@ export const VENUES: Record<VenueId, { x: number; z: number; hx: number; hz: num
   police: { x: 2500, z: 2000, hx: 13, hz: 10, title: 'Neon Karakol — gözaltı ve ifade.' },
   club: { x: 2500, z: 2400, hx: 16, hz: 12, title: 'Neon Club — dans et, iç, DJ’i dinle.' },
   pizzeria: { x: 2600, z: 2000, hx: 12, hz: 9, title: 'Pizza Napoli — sıcak pizza tezgahta hazır.' },
+  firestation: { x: 2200, z: 2600, hx: 12, hz: 9, title: 'Neon İtfaiye — nöbetçi masası ve araç hangarı.' },
+  cityhall: { x: 2300, z: 2600, hx: 12, hz: 9, title: 'Neon Belediyesi — hizmet masası.' },
+  school: { x: 2400, z: 2600, hx: 12, hz: 9, title: 'Neon İlköğretim Okulu — koridor ve kütüphane.' },
+  mall: { x: 2500, z: 2600, hx: 14, hz: 10, title: 'Coast Plaza — mağazalar ve yemek katı.' },
+  busstation: { x: 2600, z: 2600, hx: 13, hz: 9, title: 'Neon Otogar — bilet gişesi ve bekleme salonu.' },
+  tow: { x: 2700, z: 2600, hx: 11, hz: 9, title: 'Kıyı Çekici — otopark ve çekici ofisi.' },
 };
 const VENUE_LIST = Object.values(VENUES);
 export const inInterior = (x: number, z: number) => VENUE_LIST.some((v) => Math.abs(x - v.x) < v.hx + 2 && Math.abs(z - v.z) < v.hz + 2) || (Math.abs(x - INT.x) < INT.hx + 2 && Math.abs(z - INT.z) < INT.hz + 2) || (Math.abs(x - CAFE.x) < CAFE.hx + 2 && Math.abs(z - CAFE.z) < CAFE.hz + 2);
 /** İç mekan bölgesi (venue'lerin bulunduğu ayrı district): deniz/derin arazi görünmesin. */
-export const inInteriorDistrict = (x: number, z: number) => x > 1900 && x < 2650 && z > 1900 && z < 2650;
+export const inInteriorDistrict = (x: number, z: number) => x > 1900 && x < 2850 && z > 1900 && z < 2750;
 export function groundHeight(x: number, z: number, refY?: number) {
   if (inInterior(x, z)) return 0;
   if (inInteriorDistrict(x, z)) return 0;

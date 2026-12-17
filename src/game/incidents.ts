@@ -4,6 +4,7 @@ import type { Car, DutyKind, Ped } from './types';
 import { ROADS } from './roadgraph';
 import { groundHeight } from './physics';
 import { dutyCenter, type DutyCenter } from './life';
+import { nearestSite } from './sitemap';
 
 // Hortum uçları: her ecza için yeni vektör ayrılmaz (kare başına GC baskısı olmasın).
 const _nozzle = new THREE.Vector3(), _target = new THREE.Vector3();
@@ -133,16 +134,20 @@ export class IncidentManager {
     }
     if (this.list.some((q) => q.kind === kind && (q.status === 'yolda' || q.status === 'olay yerinde') && Math.hypot(q.x - pl.x, q.z - pl.z) < 40)) return 'Ekip zaten yolda.';
     const home = this.centerFor(kind, pl.x, pl.z);
-    let sx = home ? home.park[0] : pl.x + 120, sz = home ? home.park[1] : pl.z;
+    const siteId = kind === 'ambulance' ? 'hospital' : kind === 'police' ? 'police' : 'firestation';
+    const site = nearestSite(siteId, pl.x, pl.z);
+    const bay = site?.bays[0];
+    let sx = bay ? bay.x : home ? home.park[0] : pl.x + 120, sz = bay ? bay.z : home ? home.park[1] : pl.z;
+    let syaw = bay ? bay.yaw : 0;
     const type: Car['type'] = kind === 'police' ? 'police' : kind === 'ambulance' ? 'ambulance' : kind === 'fuel' ? 'van' : 'taxi';
     let car: Car | null = null;
     if (kind === 'ambulance' || kind === 'police') {
       const ct = kind === 'ambulance' ? 'ambulance' : 'police';
-      car = g.cars.find((c) => c.type === ct && c.mode === 'idle' && c.driver === 'none' && !c.dead && (!home || Math.hypot(c.x - home.park[0], c.z - home.park[1]) < 30)) ?? null;
+      car = g.cars.find((c) => c.type === ct && c.mode === 'idle' && c.driver === 'none' && !c.dead && Math.hypot(c.x - sx, c.z - sz) < 30) ?? null;
       if (car) { car.keep = true; car.hand = false; car.vx = 0; car.vz = 0; }
     }
-    if (kind === 'taxi') { sx = pl.x + (Math.random() < 0.5 ? -1 : 1) * 130; sz = pl.z + 40; }
-    if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : kind === 'fuel' ? 0xe8e8ec : 0xf4f6f8, sx, sz, 0, 'ai', 'dispatch', true);
+    if (kind === 'taxi') { sx = pl.x + (Math.random() < 0.5 ? -1 : 1) * 130; sz = pl.z + 40; syaw = 0; }
+    if (!car) car = g.spawnCar(type, kind === 'taxi' ? 0xf2c230 : kind === 'police' ? 0x15151a : kind === 'fuel' ? 0xe8e8ec : 0xf4f6f8, sx, sz, syaw, 'ai', 'dispatch', true);
     const inc: Incident = { id: this.nid++, kind, label: kind === 'police' ? 'Polis' : kind === 'ambulance' ? 'Ambulans' : kind === 'fuel' ? 'Yol Yardımı' : 'Taksi', status: 'yolda', x: pl.x, z: pl.z, car, t: 0, stage: 0, crew: [], home };
     car.driver = 'ai'; car.mode = 'dispatch'; car.dest = { x: pl.x, z: pl.z }; car.keep = true;
     ROADS.place(car);
@@ -153,10 +158,12 @@ export class IncidentManager {
 
   private dispatchFire(x: number, z: number, fireId: number): string {
     const g = this.g, home = dutyCenter('fire', g.spots, x, z);
-    const sx = home ? home.park[0] : x + 160, sz = home ? home.park[1] : z;
-    let car = g.cars.find((c) => c.type === 'firetruck' && c.mode === 'idle' && c.driver === 'none' && !c.dead && (!home || Math.hypot(c.x - home.park[0], c.z - home.park[1]) < 30)) ?? null;
+    const site = nearestSite('firestation', x, z) ?? nearestSite('hospital', x, z);
+    const bay = site?.bays[0];
+    const sx = bay ? bay.x : home ? home.park[0] : x + 160, sz = bay ? bay.z : home ? home.park[1] : z;
+    let car = g.cars.find((c) => c.type === 'firetruck' && c.mode === 'idle' && c.driver === 'none' && !c.dead && Math.hypot(c.x - sx, c.z - sz) < 30) ?? null;
     if (car) { car.keep = true; car.hand = false; car.vx = 0; car.vz = 0; }
-    else car = g.spawnCar('firetruck', 0xd8262c, sx, sz, home ? home.yaw : 0, 'ai', 'dispatch', true);
+    else car = g.spawnCar('firetruck', 0xd8262c, sx, sz, bay ? bay.yaw : 0, 'ai', 'dispatch', true);
     car.dest = { x, z }; car.driver = 'ai'; car.mode = 'dispatch'; car.keep = true;
     ROADS.place(car);
     const inc: Incident = { id: this.nid++, kind: 'fire', label: 'İtfaiye', status: 'yolda', x, z, car, t: 0, stage: 0, crew: [], fireId, home };

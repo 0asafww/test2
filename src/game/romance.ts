@@ -26,8 +26,8 @@ export class Romance {
   constructor(private g: Game) {}
 
   init() {
-    const home = this.g.spotById('home');
-    const x = (home ? home.x : -346) - 7, z = (home ? home.z : -234) + 9;
+    const home = this.g.currentHouseDoor();
+    const x = home.x - 7, z = home.z + 9;
     try {
       const p = this.g.spawnPed('civ', x, z, { keep: true, female: true, name: NAMES[0], yaw: Math.PI * 0.5 });
       p.state = 'idle'; p.homeX = x; p.homeZ = z;

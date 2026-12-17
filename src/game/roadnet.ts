@@ -19,6 +19,8 @@ export function signalPhase(s: Signal, group: number, time: number) {
   const t = (time + s.offset + (group ? 12 : 0)) % 24;
   return t < 9 ? 2 : t < 11 ? 1 : 0;
 }
+export interface Zebra { x: number; z: number; nx: number; nz: number; h: number }
+
 export interface RoadHit { d: number; edge: number; i: number; x: number; z: number; y: number }
 interface SegRec {
   ei: number; i: number; ax: number; az: number; bx: number; bz: number;
@@ -268,6 +270,28 @@ export class RoadNet {
    * sıçrayan yükseklik kalmaz. Köprü ve üst geçit güverteleri atlanır:
    * altındaki zemin doğal kalır.
    */
+  private zebraList: Zebra[] | null = null;
+
+  get zebras(): Zebra[] {
+    if (this.zebraList) return this.zebraList;
+    const out: Zebra[] = [];
+    for (const nd of this.nodes) {
+      if (nd.edges.length < 3) continue;
+      for (const ei of nd.edges) {
+        const e = this.edges[ei];
+        if (e.cls === RC.Highway || e.street === 'circle') continue;
+        const u = e.a === nd.id ? 0 : e.xs.length - 1;
+        const v = e.a === nd.id ? Math.min(e.xs.length - 1, 2) : Math.max(0, e.xs.length - 3);
+        let dx = e.xs[v] - e.xs[u], dz = e.zs[v] - e.zs[u];
+        const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+        const half = e.width / 2, c = half + 2.3;
+        out.push({ x: nd.x + dx * c, z: nd.z + dz * c, nx: dz, nz: -dx, h: half });
+      }
+    }
+    this.zebraList = out;
+    return out;
+  }
+
   profileAt(x: number, z: number, maxR = PROFILE_REACH): RoadProfile | null {
     const ci = Math.floor(x / 16), cj = Math.floor(z / 16);
     const rings = Math.min(6, Math.ceil(maxR / 16));

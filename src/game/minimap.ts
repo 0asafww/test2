@@ -1,7 +1,8 @@
 // Harita: keşif sisi, tam harita, waypoint/GPS rotası ve minimap çizimi.
 // Game.ts'den çıkarıldı; Game metotları buradaki işlevlere ince sarmalayıcıyla devreder.
 import type { Game } from './Game';
-import { clamp, inBounds, VENUES, INT, CAFE } from './physics';
+import * as THREE from 'three';
+import { clamp, inBounds, groundHeight, VENUES, INT, CAFE } from './physics';
 import { WM, hubNameOf } from './worldmap';
 import { MAP_HALF, MAP_N, Surface, SEA_LEVEL } from './mapgen';
 import { RC, DECK } from './roadnet';
@@ -150,7 +151,7 @@ export function buildMapCanvas(gm: Game) {
   const R = gm.mapR, s = gm.mapS * R, c = gm.mapCanvas, g = c.getContext('2d')!;
   const ox = MIN - 60, oz = MIN;
   const X = (x: number) => (x - ox) * s, Z = (z: number) => (z - oz) * s;
-  const map = WM.map, n = MAP_N, half = map.half, cell = (2 * half) / (n - 1);
+  const map = WM.map, n = (MAP_N - 1) * 2 + 1, half = map.half, cell = (2 * half) / (n - 1);
   const sea = g.createLinearGradient(0, 0, c.width, 0); sea.addColorStop(0, '#5aa3d6'); sea.addColorStop(0.5, '#86c1e8'); sea.addColorStop(1, '#6db4e0');
   g.fillStyle = sea; g.fillRect(0, 0, c.width, c.height);
   const tex = document.createElement('canvas'); tex.width = n; tex.height = n;
@@ -196,12 +197,7 @@ export function buildMapCanvas(gm: Game) {
   stroke('#ffffff', 3.2, (_k, d) => d === DECK.Bridge);
   g.fillStyle = '#4c6455'; g.font = `bold ${14 * s}px Rajdhani, sans-serif`; g.textAlign = 'center';
   WM.roads.hubs.forEach((h, i) => g.fillText(hubNameOf(i).toUpperCase(), X(h.x), Z(h.z - h.radius * 0.7)));
-  // Minimap her tick büyük haritayı çekmesin: yarı çözünürlüklü kopya bir kez üretilir.
-  gm.miniCanvas.width = Math.max(64, Math.round(c.width / 2));
-  gm.miniCanvas.height = Math.max(64, Math.round(c.height / 2));
-  const mg = gm.miniCanvas.getContext('2d')!;
-  mg.imageSmoothingEnabled = true;
-  mg.drawImage(c, 0, 0, gm.miniCanvas.width, gm.miniCanvas.height);
+  gm.miniCanvas = c;
 }
 export function toMini(gm: Game, x: number, z: number, cx: number, cy: number, zoom: number, th: number): [number, number] {
   const dx = (x - gm.targetPos.x) * gm.mapS * zoom, dz = (z - gm.targetPos.z) * gm.mapS * zoom;
@@ -325,11 +321,18 @@ export function drawMinimap(gm: Game) {
 }
 // sahneye eklenen işaret ışınlarını güncelle (her kare)
 export function updateBeams(gm: Game) {
-  if (gm.waypoint) { gm.wpBeam.visible = true; gm.wpBeam.position.set(gm.waypoint[0], 45, gm.waypoint[1]); const w = 1 + Math.sin(gm.time * 3 + 1) * 0.08; gm.wpBeam.scale.set(w, 1, w); } else gm.wpBeam.visible = false;
+  // Işın yükseklikleri Game.ts'teki MARK_BEAM_H / WP_BEAM_H ile aynı: 18 m ve 26 m.
+  if (gm.waypoint) {
+    const [wx, wz] = gm.waypoint; gm.wpBeam.visible = true;
+    gm.wpBeam.position.set(wx, groundHeight(wx, wz) + 13, wz);
+    const w = 1 + Math.sin(gm.time * 3 + 1) * 0.07; gm.wpBeam.scale.set(w, 1, w);
+    const um = (gm.wpBeam.material as THREE.ShaderMaterial).uniforms; if (um?.uTime) um.uTime.value = gm.time;
+  } else gm.wpBeam.visible = false;
   gm.beams.forEach((b, i) => {
     const m = gm.markers[i];
-    if (!m) { b.visible = false; return; }
-    b.visible = true; b.position.set(m[0], 45, m[1]);
-    const s = 1 + Math.sin(gm.time * 3) * 0.08; b.scale.set(s, 1, s);
+    if (!m || Math.hypot(m[0] - gm.pl.x, m[1] - gm.pl.z) > 650) { b.visible = false; return; }
+    b.visible = true; b.position.set(m[0], groundHeight(m[0], m[1]) + 9, m[1]);
+    const s = 1 + Math.sin(gm.time * 3 + i) * 0.07; b.scale.set(s, 1, s);
+    const um = (b.material as THREE.ShaderMaterial).uniforms; if (um?.uTime) um.uTime.value = gm.time;
   });
 }

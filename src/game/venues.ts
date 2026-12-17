@@ -3,10 +3,12 @@ import { WM } from './worldmap';
 import * as THREE from 'three';
 import type { Game } from './Game';
 import { VENUES, type VenueId } from './physics';
+import { buildCivicExterior } from './architecture';
+import { SITES, siteByVenue } from './sitemap';
 import { ROOMS } from './venuedef';
 import { cloneProp, makeHumanQ } from './glbmodels';
 import type { HumanModel } from './models';
-import { HOUSES, houseDoor } from './housing';
+import { HOUSES } from './housing';
 
 function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, rep: [number, number]) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
@@ -17,7 +19,18 @@ const std = (color: number, rough = 0.7, metal = 0) => new THREE.MeshStandardMat
 export class Venues {
   group = new THREE.Group();
   current: VenueId | null = null;
-  private ret = { x: 0, z: 0 };
+  private ret = { x: 0, z: 0, yaw: 0 };
+  /** Evden çıkışta gerçek ev kapısı; diğer mekânlarda binanın kendi kapısı kullanılır. */
+  private retFor(id: VenueId) {
+    if (id === 'home') {
+      const hd = this.g.currentHouseDoor();
+      return { x: hd.x, z: hd.z, yaw: hd.yaw };
+    }
+    const s = siteByVenue(id);
+    if (s) return { x: s.x, z: s.z, yaw: s.doorYaw };
+    const ps = this.g.spotById(id);
+    return ps ? { x: ps.x, z: ps.z, yaw: 0 } : { x: this.g.player.x, z: this.g.player.z, yaw: 0 };
+  }
   private lights: Record<string, THREE.PointLight[]> = {};
   private mannequins: HumanModel[] = [];
   private posterMat: THREE.MeshBasicMaterial | null = null;
@@ -25,13 +38,44 @@ export class Venues {
   private homeWall: THREE.MeshStandardMaterial | null = null;
   private homePaint: THREE.MeshStandardMaterial | null = null;
   private homeFloor: THREE.MeshStandardMaterial | null = null;
-  /** İşletme binalarının dış kapıları: çıkış oyuncuyu binanın kapısına bırakır. */
-  private doors = new Map<VenueId, { x: number; z: number; yaw: number }>();
-  setDoor(id: VenueId, x: number, z: number, yaw: number) { this.doors.set(id, { x, z, yaw }); }
-
   constructor(private g: Game) {
     (Object.keys(VENUES) as VenueId[]).forEach((id) => this.build(id));
+    this.buildExteriors();
     g.scene.add(this.group);
+  }
+
+  /** Şehir plandaki her yapının dış cephesi, otoparkı ve gerçek giriş kapısı.
+   *  Nokta, bina ve iç mekân aynı Site kaydından gelir; haritada işaretsiz bina kalmaz. */
+  private buildExteriors() {
+    const mats = this.g.world.open.archMats;
+    const asphalt = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.92, metalness: 0.02 });
+    const paintM = new THREE.MeshBasicMaterial({ color: 0xd8d5c8, toneMapped: false });
+    for (const sp of SITES) {
+      try {
+        const grp = buildCivicExterior({ kind: sp.kind, x: sp.cx, z: sp.cz, w: sp.w, d: sp.d, h: sp.floors * 3.4, ang: sp.ang, y0: sp.y0, title: sp.title, color: sp.color }, mats);
+        this.group.add(grp);
+        const ca = Math.cos(sp.ang), sa = Math.sin(sp.ang);
+        const hx = Math.abs((sp.w / 2) * ca) + Math.abs((sp.d / 2) * sa);
+        const hz = Math.abs((sp.w / 2) * sa) + Math.abs((sp.d / 2) * ca);
+        this.g.col.addBox({
+          minX: sp.cx - hx, maxX: sp.cx + hx, minZ: sp.cz - hz, maxZ: sp.cz + hz, h: sp.top,
+          rotation: { x: sp.cx, z: sp.cz, c: ca, s: sa, w: sp.w / 2, d: sp.d / 2, base: sp.y0 },
+        });
+        // Otopark / araç girişi: kapı önünde asfalt apron ve park çizgileri.
+        const pz = sp.d / 2 + 1.9;
+        const apron = new THREE.Mesh(new THREE.PlaneGeometry(sp.w * 0.96, 4.0).rotateX(-Math.PI / 2), asphalt);
+        apron.position.set(sp.cx + sa * pz, sp.y0 + 0.05, sp.cz + ca * pz); apron.rotation.y = sp.ang; apron.receiveShadow = true; this.group.add(apron);
+        for (const b of sp.bays) {
+          const line = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 3.4).rotateX(-Math.PI / 2), paintM);
+          const gx = b.x - sp.cx, gz = b.z - sp.cz;
+          line.position.set(b.x + 1.4 * Math.sin(b.yaw), WM.roads.groundAt(b.x, b.z) + 0.08, b.z + 1.4 * Math.cos(b.yaw));
+          line.rotation.y = b.yaw; this.group.add(line); void gx; void gz;
+        }
+        // Kapı önü lambası: gündüz de kapının yerini belli eder.
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.22), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe2b0).multiplyScalar(1.3), toneMapped: false }));
+        lamp.position.set(sp.x, sp.y0 + 3.9, sp.z); this.group.add(lamp);
+      } catch { /* dış cephe hatası oyunu düşürmesin */ }
+    }
   }
   get inside() { return this.current !== null; }
   update(dt: number) {
@@ -76,6 +120,12 @@ export class Venues {
   private spawnStaff(id: VenueId, X: number, Z: number) {
     const spec: Partial<Record<VenueId, { file: string; at: [number, number] }>> = {
       hospital: { file: 'w_Suit', at: [0, -6.4] },
+      firestation: { file: 'm_Worker', at: [2, -5.6] },
+      cityhall: { file: 'w_Suit', at: [-2.4, -5.6] },
+      school: { file: 'w_Formal', at: [0, -5.8] },
+      mall: { file: 'w_Casual', at: [-5, -5.4] },
+      busstation: { file: 'm_Suit', at: [-3, -5.6] },
+      tow: { file: 'm_Worker', at: [1.6, -5.4] },
       bank: { file: 'm_Suit', at: [-5, -5.6] },
       restaurant: { file: 'm_Worker', at: [-2, -7.6] },
       market: { file: 'w_Worker', at: [5, 6.8] },
@@ -101,7 +151,7 @@ export class Venues {
     this.forceExit();                       // eski mekânın ışığı ve iç mekan bayrağı kapanır
     this.g.cafe?.forceExit();
     this.g.interior?.forceExit();
-    this.ret = ps ? { x: ps.x, z: ps.z + 2 } : { x: V.x, z: V.z + V.hz + 2.6 };
+    this.ret = ps ? { x: ps.x, z: ps.z, yaw: 0 } : { x: V.x, z: V.z + V.hz + 2.6, yaw: 0 };
     // Hücrenin ortası: ranza (10.6/-3.4), tuvalet (5.6/-7.6) ve parmaklıklardan uzak.
     g.teleportPlayer(V.x + 7.0, V.z - 5.0, -Math.PI / 2);
     g.pl.vx = 0; g.pl.vz = 0; g.pl.vy = 0;
@@ -124,7 +174,7 @@ export class Venues {
   enter(id: VenueId) {
     const g = this.g, V = VENUES[id];
     if (this.current && this.current !== id) this.forceExit();
-    this.ret = { x: g.player.x, z: g.player.z };
+    this.ret = this.retFor(id);
     const overlay = document.createElement('div');
     overlay.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;transition:opacity 0.22s ease;z-index:99999;pointer-events:none;';
     document.body.appendChild(overlay);
@@ -148,7 +198,7 @@ export class Venues {
     const g = this.g, V = VENUES[id];
     // Dışarı çıkış noktası: şehirdeki mekân giriş kapısı (su/derin araziye ışınlanmayı önler).
     // Yeni oyunda çıkış noktası şehir merkezine (deniz/derin arazi değil).
-    this.ret = { x: WM.locs.start[0], z: WM.locs.start[1] };
+    this.ret = this.retFor(id);
     g.teleportPlayer(V.x - 2.0, V.z + V.hz - 4.2, Math.PI);
     this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
     for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
@@ -162,15 +212,11 @@ export class Venues {
     document.body.appendChild(overlay);
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
-      let rx = this.ret.x, rz = this.ret.z, ryaw = 0, exact = false;
-      if (id === 'police') { const ps = this.g.spotById('police'); if (ps) { rx = ps.x; rz = ps.z + 2; } }
-      // Evin çıkışı sokağa açılır: kendi kapının önü, sokağa bakan yön (kayma yok).
-      if (id === 'home' && this.g.ownedHouse >= 0) { const d = houseDoor(this.g.ownedHouse); rx = d.x; rz = d.z; ryaw = d.yaw; exact = true; }
-      // İşletme binasının kapısı: çıkış sokağa bakan kapı önüne bırakır.
-      const door = this.doors.get(id);
-      if (door) { rx = door.x; rz = door.z; ryaw = door.yaw; exact = true; }
-      const [sx, sz] = exact ? [rx, rz] : this.g.snapFree(rx, rz + 3);
-      this.g.teleportPlayer(sx, sz, ryaw);
+      // Çıkış her zaman girilen yapının kendi kapısına olur (şehir içi mekânlarda
+      // içerideyken "en yakın" nokta başka mahallenin karakolunu seçebiliyordu).
+      const rx = this.ret.x, rz = this.ret.z;
+      const [sx, sz] = this.g.snapFree(rx, rz, 1.4);
+      this.g.teleportPlayer(sx, sz, this.ret.yaw);
       this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
       for (const l of this.lights[id]) l.intensity = 0;
       requestAnimationFrame(() => { overlay.style.opacity = '0'; });
@@ -181,7 +227,7 @@ export class Venues {
   /** E ile kullanılan noktalar. true = işlendi. */
   use(sid: string): boolean {
     const g = this.g;
-    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym', 'police', 'club', 'pizzeria'];
+    const enterIds: VenueId[] = ['gun', 'clothes', 'home', 'hospital', 'bank', 'restaurant', 'market', 'barber', 'gym', 'police', 'club', 'pizzeria', 'firestation', 'cityhall', 'school', 'mall', 'busstation', 'tow'];
     const vid = enterIds.find((v) => v === sid);
     if (vid) { this.enter(vid); return true; }
     if (sid === 'pizza_counter') {

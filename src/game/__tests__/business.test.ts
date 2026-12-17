@@ -8,6 +8,7 @@ import { BIZ, WM } from '../worldmap';
 import { CAFE, VENUES } from '../physics';
 import { ROOMS } from '../venuedef';
 import { buildSpots } from '../world';
+import { siteByVenue } from '../sitemap';
 
 const ids = Object.keys(BIZ_SPECS) as (keyof typeof BIZ_SPECS)[];
 const roadDist = (p: [number, number]) => WM.roads.nearest(p[0], p[1], 200, false)?.d ?? 999;
@@ -19,7 +20,20 @@ describe('işletme binaları', () => {
     for (const id of ['bank', 'cafe', 'restaurant', 'barber', 'market'] as const) expect(ids).toContain(id);
     // Eski yol kenarı işaretçileri kalktı: aynı işletme için ikinci mekân yok.
     const worldSpots = buildSpots();
-    for (const id of ids) expect(worldSpots.filter((s) => s.id === id), id).toHaveLength(0);
+    // Kafe kendi binasıdır; harita işaretçisi Businesses'tan gelir (Site'da yok).
+    expect(worldSpots.filter((s) => s.id === 'cafe')).toHaveLength(0);
+    // Bank/restoran/berber/market şehir planındaki Site yapısının kapısıdır:
+    // harita işaretçisi tam bir kez, sitenin kapı noktasında ve çıkış yönü aynı.
+    for (const id of ['bank', 'restaurant', 'barber', 'market'] as const) {
+      const site = siteByVenue(id);
+      expect(site, id).toBeTruthy();
+      const sp = worldSpots.filter((s) => s.id === id);
+      expect(sp, id).toHaveLength(1);
+      expect(Math.hypot(sp[0].x - site!.x, sp[0].z - site!.z), id).toBe(0);
+      expect(Math.hypot(site!.x - BIZ[id].x, site!.z - BIZ[id].z), id).toBe(0);
+      const da = site!.doorYaw - bizDoor(id).exit.yaw;
+      expect(Math.abs(Math.atan2(Math.sin(da), Math.cos(da))), id).toBeLessThan(1e-6);
+    }
     // Bina yerleri şehir planındaki mekân kayıtlarıyla aynı (banka hedefi dahil).
     for (const id of ids) {
       const site = BIZ[id];

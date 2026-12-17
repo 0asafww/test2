@@ -135,7 +135,9 @@ export class Businesses {
   private texMats: THREE.MeshBasicMaterial[] = [];
 
   constructor(private g: Game) {
-    for (const id of Object.keys(BIZ_SPECS) as BizId[]) this.build(id);
+    // Bank/restoran/berber/market binaları şehir planındaki Site kayıtlarından
+    // (Venues.buildExteriors) gelir; burada yalnız kafenin kendi binası kurulur.
+    this.build('cafe');
     g.scene.add(this.group);
   }
 
@@ -402,7 +404,6 @@ export class Businesses {
     const door = bizDoor(id);
     this.g.spots.push({ id, x: door.spot[0], z: door.spot[1], r: id === 'bank' ? 2.6 : 2.4, label: sp.label, color: sp.color, icon: sp.icon });
     if (id === 'cafe') this.g.cafe.setDoor(door.exit.x, door.exit.z, door.exit.yaw);
-    else this.g.venues.setDoor(sp.venue as VenueId, door.exit.x, door.exit.z, door.exit.yaw);
   }
 
   dispose() {

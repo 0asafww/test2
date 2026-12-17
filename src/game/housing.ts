@@ -232,3 +232,22 @@ export const houseSpotLabel = (i: number, owned: boolean) => owned ? `Evin · ${
 export const houseSpotColor = (owned: boolean) => owned ? '#ffd9a0' : '#5ef2a5';
 
 export const houseName = (i: number) => HOUSES[i]?.name ?? 'Ev';
+
+/** Fiziksel şehirdeki gerçek ev binasından kapı noktası üretir.
+ *  Dış cephe, kapı, iç mekân ve harita işareti aynı binayı gösterir. */
+export interface HouseBuildingLike { x: number; z: number; w: number; d: number; ang: number; kind: string; seed: number }
+export function houseDoorFrom(blds: readonly HouseBuildingLike[], roads: { nearest(x: number, z: number, r: number): { x: number; z: number; d: number } | null }, i: number): { x: number; z: number; yaw: number } | null {
+  const pool = blds.filter((b) => b.kind === 'house' || b.kind === 'villa' || b.kind === 'duplex');
+  if (!pool.length) return null;
+  // Evler karıştırılmadan sabit bir sırayla seçilir: her ilan farklı bir binaya düşer.
+  const ordered = pool.slice().sort((a, b) => a.seed - b.seed || a.x - b.x || a.z - b.z);
+  const b = ordered[((i % ordered.length) + ordered.length) % ordered.length];
+  const hit = roads.nearest(b.x, b.z, 40);
+  let dx = 0, dz = 1;
+  if (hit) {
+    const l = Math.hypot(hit.x - b.x, hit.z - b.z);
+    if (l > 0.6) { dx = (hit.x - b.x) / l; dz = (hit.z - b.z) / l; }
+  }
+  const off = Math.max(b.w, b.d) * 0.5 + 1.9;
+  return { x: b.x + dx * off, z: b.z + dz * off, yaw: Math.atan2(-dx, -dz) };
+}

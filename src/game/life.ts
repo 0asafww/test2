@@ -6,10 +6,12 @@ import { ROADS } from './roadgraph';
 import { WM } from './worldmap';
 import { houseDoor, houseSites } from './housing';
 import { BIZ_SPECS, bizDoor } from './business';
+import { siteByVenue } from './sitemap';
+import type { VenueId } from './physics';
 import type { DutyKind, PedDoor } from './types';
 
 /** Gerçek bina kapısı olan işyeri/mekân noktaları. */
-export const WORK_IDS = ['bank', 'cafe', 'restaurant', 'barber', 'market', 'pizzeria', 'hospital', 'police', 'gun', 'clothes', 'garage', 'club', 'firestation'] as const;
+export const WORK_IDS = ['bank', 'cafe', 'restaurant', 'barber', 'market', 'pizzeria', 'hospital', 'police', 'gun', 'clothes', 'garage', 'club', 'firestation', 'gym', 'cityhall', 'school', 'mall', 'busstation', 'tow'] as const;
 /** Sakinin uğradığı (akşam ziyaret ettiği) mekân kapıları. */
 export const VISIT_IDS = ['cafe', 'restaurant', 'market', 'club', 'pizzeria', 'barber', 'bank'] as const;
 
@@ -62,6 +64,11 @@ export function doorSets(spots: readonly { id: string; x: number; z: number }[])
       const id = s.id as keyof typeof BIZ_SPECS;
       yaw = bizDoor(id).exit.yaw;
       name = DOOR_NAME[id] ?? BIZ_SPECS[id].name;
+    } else {
+      // Şehir planındaki hizmet yapısı (kütüphane, otogar, belediye...): kapı yönü
+      // ve adı Site kaydından gelir.
+      const site = siteByVenue(s.id as VenueId);
+      if (site) { yaw = site.doorYaw; name = site.title; }
     }
     const door: PedDoor = { id: s.id, name, x: s.x, z: s.z, yaw, node };
     if (isWork) works.push(door);

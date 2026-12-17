@@ -22,6 +22,7 @@ import {
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
+import { makeHumanA, loadAraAssets, araCount } from './aranpc';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
 import { Particles, Tracers, softTexture, WaterStreams } from './fx';
@@ -109,6 +110,7 @@ import { Houses } from './houses';
 import { Businesses } from './business';
 import { doorSets, pickSched, insideAt, isDoorSpot, type DoorSets } from './life';
 import { districtKindAt, styleOf, trafficType, pedTrait } from './districtstyle';
+import { SITES, siteByVenue } from './sitemap';
 import { Ledger } from './economy';
 import { money as fmtMoney } from '../ui/format';
 import { nextWantedLevel } from './wanted';
@@ -119,6 +121,50 @@ function disposeTree(o: THREE.Object3D, geo = true) {
     const mat = m.material as THREE.Material | THREE.Material[] | undefined;
     if (!mat) return;
     if (m.isSprite || geo) { if (geo && m.geometry) m.geometry.dispose(); for (const mm of Array.isArray(mat) ? mat : [mat]) mm.dispose(); }
+  });
+}
+
+// ---- Etkileşim halkası + işaret ışını: tek quad/tek silindir, shader animasyonu (ek çizim çağrısı yok).
+const SPOT_RING_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+const MARK_BEAM_H = 18, WP_BEAM_H = 26;
+function spotRingMaterial(color: THREE.Color) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uColor: { value: color }, uTime: { value: 0 }, uPhase: { value: 0 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uTime, uPhase; varying vec2 vUv;
+      void main(){
+        vec2 p=(vUv-0.5)*2.0; float r=length(p); float a=atan(p.y,p.x);
+        float ang=a+uTime*0.55+uPhase;
+        // dönen kesikli dış halka
+        float dash=smoothstep(0.25,0.75,0.5+0.5*sin(ang*8.0));
+        float outer=smoothstep(0.86,0.90,r)*smoothstep(0.97,0.93,r);
+        float inner=smoothstep(0.68,0.72,r)*smoothstep(0.77,0.73,r);
+        // dışa doğru genişleyen nabız
+        float ph=fract(uTime*0.5+uPhase*0.37);
+        float pr=0.66+ph*0.30; float pulse=smoothstep(pr-0.035,pr,r)*smoothstep(pr+0.035,pr,r)*(1.0-ph);
+        float alpha=outer*(0.35+0.65*dash)*0.95 + inner*0.6 + pulse*0.55;
+        if(alpha<0.01) discard;
+        gl_FragColor=vec4(uColor*(1.0+alpha*0.7), alpha);
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+  });
+}
+function beamFxMaterial(hex: number) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(hex) } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; vec4 m=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*m; }`,
+    fragmentShader: `
+      uniform float uTime; uniform vec3 uColor; varying vec2 vUv;
+      void main(){
+        float ends=smoothstep(0.0,0.10,vUv.y)*(1.0-smoothstep(0.72,1.0,vUv.y));
+        float fade=1.0-0.55*vUv.y;
+        float flow=0.72+0.28*sin(vUv.y*26.0-uTime*4.0);
+        float a=ends*fade*flow*0.6;
+        if(a<0.005) discard;
+        gl_FragColor=vec4(uColor*(1.15+0.5*ends), a);
+      }`,
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
   });
 }
 
@@ -342,7 +388,7 @@ export class Game {
   fogCanvas: HTMLCanvasElement | null = null;
   fogCount = -1;
   mapCtx: CanvasRenderingContext2D | null = null;
-  mapS = 0.6; mapR = 0.6;
+  mapS = 0.6; mapR = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 1.1 : 1.6;
   pointerLocked = false;
   private disposed = false;
   private raycasterDir = new THREE.Vector3();
@@ -448,20 +494,23 @@ export class Game {
     };
     this.hud = this.makeHud();
 
-    // görev işaretleri
-    const bg = new THREE.CylinderGeometry(1.1, 1.1, 90, 20, 1, true);
+    // görev işaretleri: kısa, yere oturan, yukarı doğru sönümlenen ışınlar
+    const bgMark = new THREE.CylinderGeometry(0.55, 0.85, MARK_BEAM_H, 12, 1, true);
+    const markMat = beamFxMaterial(0xffc040);
     for (let i = 0; i < 6; i++) {
-      const m = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 1.7, 0.2), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
-      m.visible = false; this.scene.add(m); this.beams.push(m);
+      const m = new THREE.Mesh(bgMark, markMat);
+      m.visible = false; m.frustumCulled = false; this.scene.add(m); this.beams.push(m);
     }
-    this.wpBeam = new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.4, 0.35, 0.3), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
-    this.wpBeam.visible = false; this.scene.add(this.wpBeam);
+    this.wpBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.95, WP_BEAM_H, 14, 1, true), beamFxMaterial(0xff4a40));
+    this.wpBeam.visible = false; this.wpBeam.frustumCulled = false; this.scene.add(this.wpBeam);
 
     // minimap harita
     this.mapCanvas = document.createElement('canvas');
     this.mapCanvas.width = Math.ceil((MAP_HALF * 2 + 120) * this.mapS * this.mapR);
     this.mapCanvas.height = Math.ceil(MAP_HALF * 2 * this.mapS * this.mapR);
     this.buildMapCanvas(); this.loadDisc(); this.loadOpts(); this.audio.loadVol();
+    this.fx.prewarm(this.renderer, this.scene, this.camera);
+    loadAraAssets().catch(() => {});
 
     this.missions = buildMissions(this);
     this.loadGfx();
@@ -588,8 +637,13 @@ export class Game {
     this.emitHud(true);
   }
 
-  /** Yeni oyun kendi evinde başlar; ilk görev kapının hemen dışında bekler.
-   *  Satın alınmış ev varsa oyun her açılışta o evin kapısında başlar. */
+  /** Satın alınan (ya da başlangıç) evin gerçek şehir binasındaki kapısı. */
+  currentHouseDoor(): { x: number; z: number; yaw: number } {
+    return this.houseDoorFor(this.ownedHouse >= 0 ? this.ownedHouse : 0);
+  }
+  houseDoorFor(i: number): { x: number; z: number; yaw: number } {
+    return houseDoor(i);
+  }
   startAtHome() {
     if (this.ownedHouse >= 0) {
       const d = houseDoor(this.ownedHouse);
@@ -639,11 +693,12 @@ export class Game {
       const mesh = this.spotMeshes[k];
       if (mesh) {
         const col = new THREE.Color(sp.color).multiplyScalar(2.2);
-        for (const ch of mesh.children) {
-          const mm = ch as THREE.Mesh;
-          const mat = (Array.isArray(mm.material) ? mm.material[0] : mm.material) as THREE.MeshBasicMaterial | undefined;
-          if (mat?.color) mat.color.copy(col);
-        }
+        mesh.traverse((o) => {
+          const mm = o as THREE.Mesh;
+          const mat = (Array.isArray(mm.material) ? mm.material[0] : mm.material) as THREE.Material & { color?: THREE.Color; uniforms?: { uColor?: { value: THREE.Color } } };
+          if (mat?.uniforms?.uColor) mat.uniforms.uColor.value.copy(col);
+          else if (mat?.color) mat.color.copy(col);
+        });
       }
     }
     this.houses?.refresh();
@@ -810,9 +865,9 @@ export class Game {
           : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
         else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
         else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
-        else if (female) model = makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
+        else if (female) model = (kind === 'civ' && araCount() > 0 ? makeHumanA(true) : null) ?? makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
         else if (kind === 'sunbather' || kind === 'swimmer') model = makeHumanQ('m_Beach', qo);
-        else model = makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
+        else model = (kind === 'civ' && araCount() > 0 ? makeHumanA(female) : null) ?? makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
       } else model = makeHuman({ ...opts, female });
     } catch (e) {
       console.warn('[ped] GLB model eksik, prosedürel yedek', kind, e);
@@ -820,7 +875,7 @@ export class Game {
     }
     if (kind === 'boss' && !model.anim) model.group.scale.setScalar(1.06);
     // GLB gövdeye yüz/kıyafet çeşitliliği: şapka, gözlük, sırt çantası.
-    if (glbReady() && model.anim) {
+    if (glbReady() && model.anim && !model.skinned) {
       const hat: 'cap' | 'beanie' | 'police' | 'none' = kind === 'cop' ? 'police'
         : kind === 'gang' ? (Math.random() < 0.4 ? 'beanie' : 'none')
         : kind === 'civ' ? (Math.random() < 0.3 ? (Math.random() < 0.6 ? 'cap' : 'beanie') : 'none')
@@ -915,8 +970,8 @@ export class Game {
     this.interior = new Interior(this); this.cafe = new Cafe(this); this.venues = new Venues(this);
     // Satılık evlerin gerçek binaları (parsel, duvar, kapı, çit, bahçe, tabela).
     this.houses = new Houses(this);
-    // Kafe/restoran, berber, market ve banka: şehirdeki gerçek binalar; kapı
-    // noktası (harita işaretçisi) ve iç mekâna giriş aynı binadan gelir.
+    // Kafe kendi binasıdır; bank/restoran/berber/market binası şehir planındaki
+    // Site kaydından (Venues.buildExteriors) gelir — her işletme için tek bina.
     this.businesses = new Businesses(this);
     // Her evin dış kapısı bir etkileşim noktasıdır: sahip olunan evin içine
     // girilir, satılık evler ilanda kalır (satın alma emlakçıdan).
@@ -928,14 +983,16 @@ export class Game {
     this.spots.push({ id: 'realtor', x: LOC.safe[0] + 11, z: LOC.safe[1] + 4, r: 2.6, label: 'Neon Emlak · ev satın al', color: '#5ef2a5', icon: '⌂' });
     this.applyHouseState();
     for (const sp of this.spots) {
-      const col = new THREE.Color(sp.color).multiplyScalar(2.2);
-      const g = new THREE.Group();
-      const ring = new THREE.Mesh(new THREE.RingGeometry(sp.r - 0.35, sp.r, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85, toneMapped: false, depthWrite: false, side: THREE.DoubleSide }));
-      ring.position.y = 0.35;
-      const beam = new THREE.Mesh(new THREE.CylinderGeometry(sp.r * 0.8, sp.r * 0.8, 14, 20, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, fog: false }));
-      beam.position.y = 7;
-      if (['bowl', 'hoop', 'dart', 'exit'].includes(sp.id) || sp.id.includes('_')) beam.visible = false;
-      g.add(ring, beam); g.position.set(sp.x, 0.15, sp.z);
+      // İç mekân/etkinlik noktaları dışarıda halka çizmez; dünya noktaları tek shader'lı halkayla işaretlenir.
+      if (['bowl', 'hoop', 'dart', 'exit'].includes(sp.id) || sp.id.includes('_')) continue;
+      const col = new THREE.Color(sp.color).lerp(new THREE.Color(0xffffff), 0.25);
+      const mat = spotRingMaterial(col);
+      mat.uniforms.uPhase.value = (this.spotMeshes.length * 1.37) % 6.283;
+      const g = new THREE.Mesh(SPOT_RING_GEO, mat);
+      const R = sp.r * 0.86; // eski halkadan biraz daha küçük
+      g.scale.set(R * 2, 1, R * 2);
+      g.position.set(sp.x, groundHeight(sp.x, sp.z) + 0.06, sp.z);
+      g.renderOrder = 3;
       this.scene.add(g); this.spotMeshes.push(g);
     }
     for (let i = 0; i < Math.min(12, this.gfx.traffic); i++) this.spawnTraffic(90, 320);
@@ -955,19 +1012,21 @@ export class Game {
     for (let i = 0; i < 16; i++) { const e = WM.roads.edges[Math.floor(rnd() * WM.roads.edges.length)]; const k = Math.floor(rnd() * e.xs.length); this.pkgPos.push([e.xs[k] + 5, e.zs[k] + 5]); }
     this.pkgPos.forEach(([x, z], i) => { if (!this.packagesFound.has(i)) this.spawnPickup('package', x, z, i, true); });
     // hizmet binaları çevresi
-    const hs = this.spotById('hospital'), ps = this.spotById('police');
-    if (hs) {
-      this.spawnCar('ambulance', 0xf4f6f8, hs.x - 15, hs.z - 3, 0, 'none', 'idle', true);
-      this.spawnCar('ambulance', 0xf4f6f8, hs.x + 15, hs.z - 3, 0, 'none', 'idle', true);
-    }
-    if (ps) { this.spawnCar('police', 0x15151a, ps.x - 15, ps.z - 3, 0, 'none', 'idle', true); this.spawnCar('police', 0x15151a, ps.x + 15, ps.z - 3, 0, 'none', 'idle', true); }
-    const fs = this.spotById('firestation');
-    if (fs) {
-      this.spawnCar('firetruck', 0xd8262c, fs.x - 13, fs.z - 3, 0, 'none', 'idle', true);
-      this.spawnCar('firetruck', 0xd8262c, fs.x + 13, fs.z - 3, 0, 'none', 'idle', true);
-    }
+    // Hizmet araçları ve görevliler gerçek yapıların otopark/kapı noktalarında bekler.
+    const hs = siteByVenue('hospital'), ps = siteByVenue('police'), fs = siteByVenue('firestation');
+    if (hs) hs.bays.slice(0, 2).forEach((b) => this.spawnCar('ambulance', 0xf4f6f8, b.x, b.z, b.yaw, 'none', 'idle', true));
+    if (ps) ps.bays.slice(0, 2).forEach((b) => this.spawnCar('police', 0x15151a, b.x, b.z, b.yaw, 'none', 'idle', true));
+    if (fs) fs.bays.slice(0, 2).forEach((b) => this.spawnCar('firetruck', 0xd8262c, b.x, b.z, b.yaw, 'none', 'idle', true));
     // Polis, sağlık görevlisi ve itfaiyeci kendi merkezlerinde nöbette bekler.
     this.incidents.initDuty();
+    // Diğer mahalle/kasabaların karakol / sağlık ocağı / itfaiye noktaları da
+    // gerçek birer yapıya sahip: kendi otoparkında bir araç nöbette durur.
+    for (const s of SITES) {
+      if (s.hub === 0) continue;
+      if (s.id === 'police') this.spawnCar('police', 0x15151a, s.bays[0].x, s.bays[0].z, s.bays[0].yaw, 'none', 'idle', true);
+      if (s.id === 'firestation') this.spawnCar('firetruck', 0xd8262c, s.bays[0].x, s.bays[0].z, s.bays[0].yaw, 'none', 'idle', true);
+      if (s.id === 'hospital') this.spawnCar('ambulance', 0xf4f6f8, s.bays[0].x, s.bays[0].z, s.bays[0].yaw, 'none', 'idle', true);
+    }
     // iskele tekneleri
     this.spawnCar('boat', 0xf4f6fa, LOC.boats[1][0], LOC.boats[1][1], LOC.boatYaw, 'none', 'idle', true);
     this.spawnCar('boat', 0xd22030, LOC.boats[2][0], LOC.boats[2][1], LOC.boatYaw, 'none', 'idle', true);
@@ -1042,7 +1101,11 @@ export class Game {
     const dk = districtKindAt(WM.roads.city?.districts ?? [], r.x, r.z);
     const type: CarType = trafficType(dk, Math.random());
     const color = type === 'taxi' ? 0xf0b020 : type === 'police' ? 0x15151a : pick(CAR_COLORS);
-    if (Math.random() < 0.2 && type !== 'police') return this.spawnCar(type, color, r.x, r.z, r.yaw, 'none', 'idle');
+    if (Math.random() < 0.2 && type !== 'police') {
+      const e = WM.roads.edges[r.edge];
+      const q = ROADS.spotOff(r.edge, r.i, r.dir, Math.max(2.2, e.width * 0.5 - 1.3));
+      return this.spawnCar(type, color, q.x, q.z, q.yaw, 'none', 'idle');
+    }
     const c = this.spawnCar(type, color, r.x, r.z, r.yaw, 'ai', 'traffic');
     ROADS.adopt(c, r);
     const sp = rand(5, 10); c.vx = Math.sin(r.yaw) * sp; c.vz = Math.cos(r.yaw) * sp;
@@ -1115,6 +1178,11 @@ export class Game {
     this.camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
     this.updateLights(dt);
     this.updateBeams();
+    // Etkileşim halkaları: tek ortak zaman değeri (shader animasyonu, CPU'da ek iş yok).
+    for (const sm of this.spotMeshes) {
+      const m = (sm as THREE.Mesh).material as THREE.ShaderMaterial | undefined;
+      if (m && m.uniforms?.uTime) m.uniforms.uTime.value = this.clockT;
+    }
     this.world.update(dt, this.clockT, this.camera, this.worldTarget.set(this.pl.x, 0, this.pl.z));
     if (this.csm) {
       this.csm.lightDirection.copy(this.world.sunDir).negate();
@@ -1160,7 +1228,7 @@ export class Game {
     if (this.hudT > 0.12) { this.hudT = 0; this.emitHud(); }
     this.updateGps(dt);
     this.mmT += dt;
-    if (this.mode === 'playing' && this.mmT > 0.15) { this.mmT = 0; this.drawMinimap(); }
+    if (this.mode === 'playing' && this.mmT > 0.05) { this.mmT = 0; this.drawMinimap(); }
   }
   private mmT = 0;
   private wasInside = false;
@@ -2838,7 +2906,7 @@ export class Game {
     // Semt kimliği yoğunluğu: merkezde kalabalık trafik ve yaya, kırsalda seyrek.
     const dst = styleOf(districtKindAt(WM.roads.city?.districts ?? [], pl.x, pl.z));
     if (this.spawnT <= 0 && normal < Math.round(this.gfx.traffic * dst.traffic)) { this.spawnT = 0.7; this.spawnTraffic(110, 260); }
-    if (this.stars === 0 && this.spawnT <= 0 && Math.random() < 0.02) this.spawnTraffic(120, 260);
+    if (this.stars === 0 && this.spawnT <= 0 && normal < this.gfx.traffic && Math.random() < 0.02) { this.spawnT = 0.7; this.spawnTraffic(120, 260); }
     if (this.pedSpawnT <= 0 && civs < Math.round(this.gfx.peds * dst.peds * ((this.hour >= 23 || this.hour < 5) ? 0.4 : (this.hour >= 21.5 || this.hour < 6.5) ? 0.65 : 1))) { this.pedSpawnT = 0.5; this.spawnAmbientPed(55, 160); }
     if (this.stars === 0 && Math.random() < 0.004 && idleCops < 2) this.spawnAmbientCop(90, 170);
     for (let i = this.cars.length - 1; i >= 0; i--) {
