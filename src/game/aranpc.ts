@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { HumanModel } from './models';
+import { makeGun, type HumanModel } from './models';
 import type { GlbAnim } from './glbmodels';
 
 export type AraRole = 'civ' | 'cop' | 'swat' | 'gang' | 'boss';
@@ -41,8 +41,11 @@ export async function loadAraAssets() {
       const clips = new Map<string, THREE.AnimationClip>();
       for (const c of gltf.animations) {
         const n = c.name.toLowerCase();
-        const armedKey = /^(pistol|rifle) idle/.test(n) ? 'a_idle' : /^(pistol|rifle) aim/.test(n) ? 'a_aim' : /^(pistol|rifle) walk/.test(n) ? 'a_walk' : /^(pistol|rifle) run/.test(n) ? 'a_run' : null;
-        clips.set(armedKey ?? n, c);
+        const am = /^(pistol|rifle) (idle|aim|walk|run)/.exec(n);
+        if (am) {
+          clips.set('a_' + am[2], c);
+          if (am[1] === 'rifle') clips.set('r_' + am[2], c);
+        } else clips.set(n, c);
       }
       const box = new THREE.Box3().setFromObject(gltf.scene);
       const height = Math.max(0.5, box.max.y - box.min.y);
@@ -53,15 +56,23 @@ export async function loadAraAssets() {
   }
 }
 
-export function makeHumanA(female: boolean, role: AraRole = 'civ'): HumanModel | null {
+const MALE_NAMES = (e: Entry) => !e.female && e.role === 'civ';
+
+export function araPlayerReady() {
+  return LOADED.some(MALE_NAMES) && LOADED.some((e) => e.role === 'cop' && e.clips.has('a_idle')) && LOADED.some((e) => e.role === 'swat' && e.clips.has('r_idle'));
+}
+
+export function makeHumanA(female: boolean, role: AraRole = 'civ', playerIndex = -1): HumanModel | null {
+  const player = playerIndex >= 0;
   const byRole = LOADED.filter((e) => e.role === role);
   const pool = role === 'civ' ? byRole.filter((e) => e.female === female) : byRole;
   const list = pool.length ? pool : role === 'civ' ? byRole : [];
   if (!list.length) return null;
-  const e = list[Math.floor(Math.random() * list.length)];
+  const males = LOADED.filter(MALE_NAMES);
+  const e = player ? males[playerIndex % males.length] : list[Math.floor(Math.random() * list.length)];
   const armed = role !== 'civ';
   const root = SkeletonUtils.clone(e.scene) as THREE.Group;
-  const target = (armed ? (role === 'boss' ? 1.84 : 1.8) : female ? 1.66 : 1.78) * (0.96 + Math.random() * 0.08);
+  const target = player ? 1.78 : (armed ? (role === 'boss' ? 1.84 : 1.8) : female ? 1.66 : 1.78) * (0.96 + Math.random() * 0.08);
   const holder = new THREE.Group();
   holder.scale.setScalar(target / e.height);
   holder.add(root);
@@ -74,13 +85,38 @@ export function makeHumanA(female: boolean, role: AraRole = 'civ'): HumanModel |
   const mixer = new THREE.AnimationMixer(root);
   const act = new Map<string, THREE.AnimationAction>();
   for (const [name, clip] of e.clips) act.set(name, mixer.clipAction(clip));
+  if (player) {
+    const cop = LOADED.find((x) => x.role === 'cop' && x.clips.has('a_idle'));
+    const swat = LOADED.find((x) => x.role === 'swat' && x.clips.has('r_idle'));
+    for (const k of ['a_idle', 'a_aim', 'a_walk', 'a_run']) { const c = cop?.clips.get(k); if (c) act.set(k, mixer.clipAction(c)); }
+    for (const k of ['r_idle', 'r_aim', 'r_walk', 'r_run']) { const c = swat?.clips.get(k); if (c) act.set(k, mixer.clipAction(c)); }
+  }
+  const guns: THREE.Group[] = [new THREE.Group(), new THREE.Group(), new THREE.Group(), new THREE.Group(), new THREE.Group()];
+  if (player) {
+    const hand = root.getObjectByName('RightHand');
+    if (hand) {
+      for (let i = 1; i < 5; i++) {
+        const sock = new THREE.Group();
+        sock.scale.setScalar(e.height / target);
+        sock.rotation.set(-Math.PI / 2, 0, 0);
+        sock.position.set(0, 0.06, 0);
+        sock.add(makeGun(i));
+        sock.visible = false;
+        hand.add(sock);
+        guns[i] = sock;
+      }
+    }
+  }
   let cur: THREE.AnimationAction | null = null, want = 'idle', ts = 1;
   const anim: GlbAnim = {
     pose: 'none', pitch: 0, air: false,
     play(c, s) { want = c === 'dance' ? 'idle' : c; ts = s; },
     update(dt) {
       let name = anim.pose === 'cower' || anim.pose === 'sit' ? 'crouch idle' : anim.pose === 'phone' && !armed ? 'phone call' : want;
-      if (armed && name === want) name = anim.pose === 'aim' ? 'a_aim' : anim.pose === 'up' ? 'idle' : 'a_' + want;
+      if (player) {
+        const w = guns.findIndex((gn, i) => i > 0 && gn.visible);
+        if (w > 0 && name === want) name = (w >= 2 ? 'r_' : 'a_') + (anim.pose === 'aim' ? 'aim' : want);
+      } else if (armed && name === want) name = anim.pose === 'aim' ? 'a_aim' : anim.pose === 'up' ? 'idle' : 'a_' + want;
       const next = act.get(name) ?? act.get(want) ?? act.get('idle');
       if (!next) return;
       if (next !== cur) {
@@ -93,5 +129,5 @@ export function makeHumanA(female: boolean, role: AraRole = 'civ'): HumanModel |
     },
   };
   const g = () => new THREE.Group();
-  return { group, rig, legL: g(), legR: g(), armL: g(), armR: g(), guns: [g(), g(), g(), g(), g()], anim, skinned: true };
+  return { group, rig, legL: g(), legR: g(), armL: g(), armR: g(), guns: player ? guns : [g(), g(), g(), g(), g()], anim, skinned: true };
 }

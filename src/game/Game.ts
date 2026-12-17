@@ -22,7 +22,7 @@ import {
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
-import { makeHumanA, loadAraAssets, araCount } from './aranpc';
+import { makeHumanA, loadAraAssets, araCount, araPlayerReady } from './aranpc';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
 import { Particles, Tracers, softTexture, WaterStreams } from './fx';
@@ -1246,7 +1246,7 @@ export class Game {
     const pl = this.pl;
     this.hour = advanceDayHour(this.hour, dt, this.opts.dayRate);
     this.hourT += dt;
-    if (this.hourT > 0.25) { this.hourT = 0; this.world.setHour(this.hour); this.world.updateEnv(); }
+    if (this.hourT > 0.25) { this.hourT = 0; this.world.setHour(this.hour); this.world.updateEnv(); if (!this.araPlayer) this.trySwapPlayerAra(); }
     this.hitT = Math.max(0, this.hitT - dt); this.hurt = Math.max(0, this.hurt - dt * 0.9); this.flashT = Math.max(0, this.flashT - dt);
     if (!this.opts.shake) this.shake = 0;
     this.shake = Math.max(0, this.shake - dt * 2.2); this.camKick = damp(this.camKick, 0, 9, dt);
@@ -1837,7 +1837,17 @@ export class Game {
     const pl = this.pl, day = Math.floor(this.hour / 24); this.hour = (this.hour % 24 >= 8 ? day + 1 : day) * 24 + 8;
     this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.clearWanted(); this.saveGame(true); this.toast('İyi uyudun · can doldu · oyun kaydedildi');
   }
+  private araPlayer = false;
+  private trySwapPlayerAra(i = this.outfit) {
+    if (!araPlayerReady()) return false;
+    const m = makeHumanA(false, 'civ', i);
+    if (!m) return false;
+    this.scene.remove(this.pl.model.group);
+    this.scene.add(m.group); this.applyCSM(m.group); this.pl.model = m; this.outfit = i; this.araPlayer = true;
+    return true;
+  }
   applyOutfit(i: number) {
+    if (this.araPlayer && this.trySwapPlayerAra(i)) return;
     this.scene.remove(this.pl.model.group);
     const m = glbReady() ? makeHumanQ(OUTFITS[i].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman(OUTFITS[i].o); this.scene.add(m.group); this.applyCSM(m.group); this.pl.model = m; this.outfit = i;
   }
