@@ -12,6 +12,7 @@ import { sidewalkWidth } from './urbanlayout';
 import { districtKindAt } from './districtstyle';
 import type { Parcel } from './urbanparcels';
 import { groundHeight, rand, clamp } from './physics';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { propGeo, propMaterial } from './streetprops';
 import type { Car, Ped } from './types';
 import { ROADS } from './roadgraph';
@@ -133,9 +134,46 @@ export class Jobs {
     this.buildDepots();
     this.buildCargo();
     this.buildTowYard();
+    this.mergeStatic();
     const stops: [number, number][] = this.stops.map((s) => [s.road[0], s.road[1]]);
     this.taxiPark = jobPark('taxi', stops);
     this.garbagePark = jobPark('garbage', this.taxiPark ? [...stops, [this.taxiPark.x, this.taxiPark.z]] : stops);
+  }
+
+  /**
+   * Sabit meslek yapılarını (duraklar, pizza şubeleri, depolar, kargo, çekici)
+   * materyal + öznitelik düzeni başına tek geometride birleştirir. Görünüm ve
+   * çarpışmalar aynı kalır; yüzlerce küçük kutu yerine ~materyal sayısı kadar
+   * çizim çağrısı yapılır. Çalışırken oluşan/silinebilen parçalar (ganimet,
+   * koliler, çöp poşetleri, elde taşınan kutu) birleştirmenin dışında kalır.
+   */
+  private mergeStatic() {
+    interface Grp { mat: THREE.Material; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }
+    const grp = new Map<string, Grp>();
+    for (const ch of this.group.children) {
+      const m = ch as THREE.Mesh;
+      if (!m.isMesh || m.userData.dyn) continue;
+      const geo = m.geometry;
+      const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material;
+      const sig = Object.keys(geo.attributes).sort().join(',') + (geo.index ? ':i' : ':n');
+      const key = mat.uuid + '|' + sig;
+      let gr = grp.get(key);
+      if (!gr) grp.set(key, (gr = { mat, cast: m.castShadow, receive: m.receiveShadow, geos: [], meshes: [] }));
+      m.updateMatrix();
+      gr.geos.push(geo.clone().applyMatrix4(m.matrix));
+      gr.meshes.push(m);
+    }
+    for (const gr of grp.values()) {
+      if (gr.meshes.length < 2) { for (const g of gr.geos) g.dispose(); continue; }
+      const merged = mergeGeometries(gr.geos, false);
+      for (const g of gr.geos) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      for (const m of gr.meshes) { this.group.remove(m); m.geometry.dispose(); }
+      const mesh = new THREE.Mesh(merged, gr.mat);
+      mesh.castShadow = gr.cast; mesh.receiveShadow = gr.receive; mesh.matrixAutoUpdate = false;
+      this.group.add(mesh);
+    }
   }
 
   // ---------------------------------------------------------------- kalıcı seviye
@@ -419,6 +457,7 @@ export class Jobs {
         this.lbox(s, lx, D - 1.3, 2.0, 0.13, 0.85, y + 1.15, yaw, 0x5c646c);
         const [cx2, cz2] = P(lx, D - 2.2);
         const mesh = this.box(0.8, 0.8, 0.8, cx2, y + 0.5, cz2, yaw + i * 0.35, i % 2 ? 0xb08a4a : 0x8a6a3a);
+        mesh.userData.dyn = true;   // ganimet: alınınca gizlenir, birleştirmeye girmez
         loot.push({ mesh, x: cx2, z: cz2, price: 45 + Math.floor(Math.random() * 1255), taken: false });
       }
       // ---- ön köşede güvenlik kulübesi ve variller

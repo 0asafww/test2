@@ -2095,6 +2095,7 @@ export class Game {
       this.alertPeds(c.x, c.z, 25);
     }
     c.driver = 'player'; c.mode = 'idle'; c.hand = false;
+    c.model.group.visible = true;
     this.inCar = c; this.camMode = this.camMode === 2 ? 0 : this.camMode;
     this.audio.door({ x: c.x, y: c.y + 0.8, z: c.z });
     this.mouse.delete(2);
@@ -2892,6 +2893,15 @@ export class Game {
     if (this.shadowCullT <= 0) {
       this.shadowCullT = 0.4;
       for (const c of this.cars) setShadow(c.model.group, !c.dead && Math.hypot(c.x - pl.x, c.z - pl.z) < 70);
+      // Uzak araçları hiç çizme: istasyon otoparklarındaki onlarca nöbetçi aracı
+      // (police/ambulance/firetruck) ve uzak trafik görünmeyecek kadar uzaktayken
+      // bütün gövde mesh'leri çiziliyordu. Sınır aracın türüne göre seçilir.
+      for (const c of this.cars) {
+        if (c === this.inCar) { c.model.group.visible = true; continue; }
+        const d = Math.hypot(c.x - pl.x, c.z - pl.z);
+        const lim = c.mode === 'dispatch' ? 340 : c.driver === 'none' ? 230 : 300;
+        c.model.group.visible = d < lim;
+      }
       // Etkileşim halkaları/ışık sütunları: uzaktaki spotlar çizilmez (~26 spot × 2-3 mesh)
       for (const sm of this.spotMeshes) sm.visible = Math.hypot(sm.position.x - pl.x, sm.position.z - pl.z) < 95;
     }
