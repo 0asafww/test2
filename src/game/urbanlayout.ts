@@ -146,6 +146,19 @@ export function surveyCity(map: MapData, center: PlanPoint, seed: number): CityP
     }
     return false;
   };
+  const tight = (pts: PlanPoint[], a: number, b: number) => {
+    const ang = (o: PlanPoint, q: PlanPoint) => Math.atan2(q.z - o.z, q.x - o.x);
+    const diff = (x: number, y: number) => { const d = Math.abs(x - y) % (Math.PI * 2); return d > Math.PI ? Math.PI * 2 - d : d; };
+    const k = Math.min(3, pts.length - 1);
+    const heads: [number, number][] = [[a, ang(pts[0], pts[k])], [b, ang(pts[pts.length - 1], pts[pts.length - 1 - k])]];
+    for (const [n, an] of heads) for (const st of streets) {
+      if (st.a !== n && st.b !== n) continue;
+      const m = Math.min(3, st.points.length - 1);
+      const sa = st.a === n ? ang(st.points[0], st.points[m]) : ang(st.points[st.points.length - 1], st.points[st.points.length - 1 - m]);
+      if (diff(sa, an) < 0.7) return true;
+    }
+    return false;
+  };
   const add = (a: number, b: number, kind: StreetKind, bend: number, long = false) => {
     const p = anchors[a], q = anchors[b], len = dist(p, q);
     if (len < 24 || len > (long ? 620 : 215)) return false;
@@ -155,7 +168,7 @@ export function surveyCity(map: MapData, center: PlanPoint, seed: number): CityP
         const t = i / n, off = 4 * t * (1 - t) * bend * f / len;
         return { x: p.x + (q.x - p.x) * t - (q.z - p.z) * off, z: p.z + (q.z - p.z) * t + (q.x - p.x) * off };
       });
-      if (!valid(points, kind) || crosses(points, a, b)) continue;
+      if (!valid(points, kind) || crosses(points, a, b) || tight(points, a, b)) continue;
       const crossesCircle = roundabout && points.slice(1, -1).some((s) => dist(s, roundabout!) < roundabout!.radius - 0.15);
       if (crossesCircle) continue;
       streets.push({ a, b, kind, points });
