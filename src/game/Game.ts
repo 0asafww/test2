@@ -1436,7 +1436,7 @@ export class Game {
     const ox = pl.x, oz = pl.z;
     pl.x += pl.vx * dt; pl.z += pl.vz * dt;
     const pt = { x: pl.x, z: pl.z }; const hit = { nx: 0, nz: 0, pen: 0 };
-    if (resolveCircle(this.col, pt, 0.4, hit)) { pl.x = pt.x; pl.z = pt.z; }
+    if (resolveCircle(this.col, pt, 0.4, hit, pl.y)) { pl.x = pt.x; pl.z = pt.z; }
     // Yaya NPC'lerin içinden geçme: hafif itme (kare başına tek, ucuz döngü).
     for (const p of this.peds) {
       if (p.state === 'dead' || p.riding) continue;
