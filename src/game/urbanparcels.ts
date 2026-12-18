@@ -183,7 +183,9 @@ export function planParcels(map: MapData, roads: RoadNet, reserved: readonly Urb
       const a1 = offset(a0, tangent, inward, len * (local() * 0.18 - 0.05), pd), b1 = offset(b0, tangent, inward, -len * (local() * 0.18 - 0.05), pd * (0.87 + local() * 0.23));
       const poly = [a0, b0, b1, a1], keys = cells(poly);
       if (!available(poly, keys, use)) continue;
-      const parcel: Parcel = { id: parcels.length, district: d, use, edge: e.id, side, polygon: poly, center: mix(face, mix(a1, b1, 0.5), 0.5), face, tangent, inward, frontage: len, depth: pd, seed: salt ^ seed };
+      const center = mix(face, mix(a1, b1, 0.5), 0.5);
+      if (d.kind !== 'coast' && d.kind !== 'village' && districtAt(districts, center.x, center.z)?.id !== d.id) continue;
+      const parcel: Parcel = { id: parcels.length, district: d, use, edge: e.id, side, polygon: poly, center, face, tangent, inward, frontage: len, depth: pd, seed: salt ^ seed };
       parcels.push(parcel);
       if (use === 'forsale') homes++;
       for (const k of keys) { const list = occupied.get(k); if (list) list.push(parcel); else occupied.set(k, [parcel]); }
