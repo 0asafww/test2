@@ -11,7 +11,7 @@ import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
 import { JOB_PARCEL_USES, HOME_PARCEL_USES, parcelDist } from './urbanparcels';
 import { houseSites } from './housing';
-import { districtKindAt, styleOf, EMPTY_PARCEL_USES, roadEnds, sidewalkCorners } from './districtstyle';
+import { districtKindAt, styleOf, EMPTY_PARCEL_USES, roadEnds, sidewalkCorners, type SidewalkCorner } from './districtstyle';
 import { UrbanBatch, drawParcel } from './urbanrender';
 import { SignalSystem } from './signals';
 import { siteBlocks } from './sitemap';
@@ -471,6 +471,65 @@ export class OpenWorld {
   private river: THREE.Mesh | null = null;
   /** Sokak lambası çarpışmaları: chunk yeniden kurulunca yinelenmesin. */
   private lampCols = new Set<number>();
+  /** Chunk indeksleri: detailFor tüm dünyayı taramaz, yalnız kendi hücresini okur. */
+  private edgeChunks = new Map<number, (typeof WM.roads.edges)[number][]>();
+  private nodeChunks = new Map<number, (typeof WM.roads.nodes)[number][]>();
+  private cornerChunks = new Map<number, SidewalkCorner[]>();
+  private endChunks = new Map<number, (typeof WM.roads.nodes)[number][]>();
+  private parcelChunks = new Map<number, (typeof WM.parcels)[number][]>();
+  private seatChunks = new Map<number, Seat[]>();
+  private parkChunks = new Map<number, ParkSite[]>();
+  private chunkKeyAt(x: number, z: number) {
+    const ci = Math.floor((x + HALF) / CH), cj = Math.floor((z + HALF) / CH);
+    return ci < 0 || cj < 0 || ci >= NCH || cj >= NCH ? -1 : ci * 64 + cj;
+  }
+  private pushChunk<T>(map: Map<number, T[]>, k: number, v: T) {
+    if (k < 0) return;
+    const a = map.get(k); if (a) a.push(v); else map.set(k, [v]);
+  }
+  /** Dünya bir kez taranır: yol, düğüm, köşe, uç, parsel, bank ve parklar chunk'a yazılır. */
+  private buildChunkIndex() {
+    const { roads } = WM;
+    for (const e of roads.edges) {
+      const seen = new Set<number>();
+      const put = (x: number, z: number) => {
+        const k = this.chunkKeyAt(x, z);
+        if (k < 0 || seen.has(k)) return;
+        seen.add(k); this.pushChunk(this.edgeChunks, k, e);
+      };
+      for (let i = 0; i + 1 < e.xs.length; i++) {
+        put(e.xs[i], e.zs[i]);
+        put(e.xs[i + 1], e.zs[i + 1]);
+        put((e.xs[i] + e.xs[i + 1]) / 2, (e.zs[i] + e.zs[i + 1]) / 2);
+      }
+    }
+    for (const nd of roads.nodes) this.pushChunk(this.nodeChunks, this.chunkKeyAt(nd.x, nd.z), nd);
+    for (const c of sidewalkCorners(roads.nodes, roads.edges)) this.pushChunk(this.cornerChunks, this.chunkKeyAt(c.x, c.z), c);
+    for (const nd of roadEnds(roads.nodes, roads.edges)) this.pushChunk(this.endChunks, this.chunkKeyAt(nd.x, nd.z), nd);
+    for (const p of WM.parcels) {
+      let xa = Infinity, xb = -Infinity, za = Infinity, zb = -Infinity;
+      for (const q of p.polygon) { xa = Math.min(xa, q.x); xb = Math.max(xb, q.x); za = Math.min(za, q.z); zb = Math.max(zb, q.z); }
+      const ci0 = Math.max(0, Math.floor((xa + HALF) / CH)), ci1 = Math.min(NCH - 1, Math.floor((xb + HALF) / CH));
+      const cj0 = Math.max(0, Math.floor((za + HALF) / CH)), cj1 = Math.min(NCH - 1, Math.floor((zb + HALF) / CH));
+      for (let ci = ci0; ci <= ci1; ci++) for (let cj = cj0; cj <= cj1; cj++) this.pushChunk(this.parcelChunks, ci * 64 + cj, p);
+    }
+    for (const s of this.seats) {
+      // Bank komşu chunk sınırında da çizilir (önceki 2 m'lik pay aynen korunur).
+      const ci = Math.floor((s.x + HALF) / CH), cj = Math.floor((s.z + HALF) / CH);
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+        const ki = ci + di, kj = cj + dj;
+        if (ki < 0 || kj < 0 || ki >= NCH || kj >= NCH) continue;
+        const cx0 = -HALF + ki * CH, cz0 = -HALF + kj * CH;
+        if (s.x < cx0 - 2 || s.x > cx0 + CH + 2 || s.z < cz0 - 2 || s.z > cz0 + CH + 2) continue;
+        this.pushChunk(this.seatChunks, ki * 64 + kj, s);
+      }
+    }
+    for (const p of this.parks) {
+      const ci0 = Math.max(0, Math.floor((p.x - p.hw + HALF) / CH)), ci1 = Math.min(NCH - 1, Math.floor((p.x + p.hw + HALF) / CH));
+      const cj0 = Math.max(0, Math.floor((p.z - p.hd + HALF) / CH)), cj1 = Math.min(NCH - 1, Math.floor((p.z + p.hd + HALF) / CH));
+      for (let ci = ci0; ci <= ci1; ci++) for (let cj = cj0; cj <= cj1; cj++) this.pushChunk(this.parkChunks, ci * 64 + cj, p);
+    }
+  }
   /** Semt adı tabelası malzemeleri: ad başına bir doku (renk semt kimliğinden). */
   private signMats = new Map<string, THREE.MeshBasicMaterial>();
   /** Semt adı tabelası: semtin zemin/yazı rengiyle (ad başına bir kez üretilir). */
@@ -623,6 +682,7 @@ export class OpenWorld {
     }
     this.parks = this.findParks();
     this.seats = this.makeSeats();
+    this.buildChunkIndex();
     for (let cj = 0; cj < NCH; cj++) for (let ci = 0; ci < NCH; ci++) {
       this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null, bg: null, blod: -1, nb: 0, nt: 0 });
     }
@@ -879,7 +939,8 @@ export class OpenWorld {
     const lampPts: [number, number, number, number, number][] = [];
     // Semt adı tabelaları: kapı önlerinde, semtin renginde.
     const signPts: { x: number; y: number; z: number; rot: number; name: string; kind: DistrictKind }[] = [];
-    for (const e of roads.edges) {
+    const ck = ch.ci * 64 + ch.cj;
+    for (const e of this.edgeChunks.get(ck) ?? []) {
       const dk = districtKindAt(cityDistricts, e.xs[e.xs.length >> 1], e.zs[e.zs.length >> 1]);
       const st = styleOf(dk);
       const swD = e.cls === RC.Highway ? 0 : sidewalkWidth(e.cls, e.street, dk ?? undefined);
@@ -944,7 +1005,7 @@ export class OpenWorld {
       m.receiveShadow = true; m.matrixAutoUpdate = false;
       g.add(m);
     }
-    for (const nd of roads.nodes) {
+    for (const nd of this.nodeChunks.get(ck) ?? []) {
       if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1 || nd.edges.length < 2) continue;
       let w = 0;
       for (const ei of nd.edges) w = Math.max(w, roads.edges[ei].width);
@@ -1001,7 +1062,7 @@ export class OpenWorld {
       }
       return out;
     };
-    for (const c of sidewalkCorners(roads.nodes, roads.edges)) {
+    for (const c of this.cornerChunks.get(ck) ?? []) {
       if (c.x < x0 || c.x >= x1 || c.z < z0 || c.z >= z1) continue;
       const ea = roads.edges[c.a], eb = roads.edges[c.b];
       const ba = kaldirimYonu(ea, c.node), bb = kaldirimYonu(eb, c.node);
@@ -1030,7 +1091,7 @@ export class OpenWorld {
       g.add(m);
     }
     // ---- boşta biten yol ucu (çıkmaz sokak olmayan): dönüş başı (asfalt kapak).
-    for (const nd of roadEnds(roads.nodes, roads.edges)) {
+    for (const nd of this.endChunks.get(ck) ?? []) {
       if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1) continue;
       const e = roads.edges[nd.edges[0]];
       const cap = new THREE.CircleGeometry(e.width / 2 + 0.6, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + ROAD_LIFT + 0.004, nd.z);
@@ -1041,7 +1102,7 @@ export class OpenWorld {
     }
     // ---- semt adı tabelaları: kavşak köşesinde direkli levha (yakın LOD).
     if (blod <= 1) {
-      for (const nd of roads.nodes) {
+      for (const nd of this.nodeChunks.get(ck) ?? []) {
         if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1 || nd.edges.length < 2) continue;
         const dd = districtAt(cityDistricts, nd.x, nd.z);
         if (!dd || Math.hypot(dd.x - nd.x, dd.z - nd.z) > dd.radius) continue;
@@ -1069,7 +1130,7 @@ export class OpenWorld {
     if (blod <= 1) {
       const pb = new UrbanBatch();
       let any = false;
-      for (const p of WM.parcels) {
+      for (const p of this.parcelChunks.get(ck) ?? []) {
         if (!EMPTY_PARCEL_USES.has(p.use)) continue;
         let xa = Infinity, xb = -Infinity, za = Infinity, zb = -Infinity;
         for (const q of p.polygon) { xa = Math.min(xa, q.x); xb = Math.max(xb, q.x); za = Math.min(za, q.z); zb = Math.max(zb, q.z); }
@@ -1200,6 +1261,8 @@ export class OpenWorld {
       // merkez seyrek ağaç, kırsal/lüks bol ağaç, sanayi neredeyse boş.
       densityAt: (x, z) => styleOf(districtKindAt(cityDistricts, x, z)).trees,
       walkAt: (cls, street, x, z) => sidewalkWidth(cls, street, districtKindAt(cityDistricts, x, z) ?? undefined),
+      // Cadde ağaçları yalnız chunk'a komşu kenarlardan dikilir (dünya taraması yok).
+      edges: this.edgeChunks.get(ch.ci * 64 + ch.cj) ?? [],
     });
     if (res.mesh) {
       g.add(res.mesh);
@@ -1215,7 +1278,7 @@ export class OpenWorld {
     // ---- sokak mobilyası: kaldırım/tepe bankları ve çöp kutuları
     const benches: { x: number; z: number; y: number; yaw: number }[] = [];
     const bins: { x: number; z: number; y: number; yaw: number }[] = [];
-    for (const s of this.seats) {
+    for (const s of this.seatChunks.get(ch.ci * 64 + ch.cj) ?? []) {
       if (s.park) continue;
       if (s.x < x0 - 2 || s.x > x0 + CH + 2 || s.z < z0 - 2 || s.z > z0 + CH + 2) continue;
       benches.push({ x: s.x, z: s.z, y: s.y, yaw: s.yaw });
@@ -1239,7 +1302,7 @@ export class OpenWorld {
     }
 
     // ---- parklar
-    for (const p of this.parks) {
+    for (const p of this.parkChunks.get(ch.ci * 64 + ch.cj) ?? []) {
       if (p.x + p.hw < x0 || p.x - p.hw > x0 + CH || p.z + p.hd < z0 || p.z - p.hd > z0 + CH) continue;
       const pk = buildParkGeometry(p.x, p.z, p.hw, p.hd, p.y, p.seed, (qx, qz) => roads.groundAt(qx, qz));
       const mesh = new THREE.Mesh(pk.geometry(), vegMaterial());

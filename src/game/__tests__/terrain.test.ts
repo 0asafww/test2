@@ -132,4 +132,39 @@ describe('arazi örgüsü (gerçek üçgenler)', () => {
     }
     expect(found).toBeGreaterThan(0);
   });
+
+  it('komşu chunk sınırında yükseklik ve normaller aynı (çatlak/basamak yok)', () => {
+    const c = chunkOf(0, 0);
+    // Kenar çizgisi: sol chunk'ın x = x0+CH sınırı = sağ chunk'ın x = x0 sınırı.
+    const bx = c.x0 + CH;
+    for (const lod of [1, 2, 3]) {
+      const a = build(c.x0, c.z0, lod), b = build(bx, c.z0, lod);
+      // Aynı (x,z) köşesi eteğin altına (y-6) ve asfalt altına indirilen kopyalarla
+      // birden çok kez geçebilir: yüzey yüksekliği en büyük y'dir.
+      const edge = (d: TerrainMeshData) => {
+        const m = new Map<number, { y: number; nx: number; ny: number; nz: number }>();
+        for (let i = 0; i < d.pos.length / 3; i++) {
+          const x = d.pos[i * 3], y = d.pos[i * 3 + 1], z = d.pos[i * 3 + 2];
+          if (Math.abs(x - bx) > 1e-3 || z < c.z0 - 1e-3 || z > c.z0 + CH + 1e-3) continue;
+          const k = Math.round(z * 100);
+          const old = m.get(k);
+          if (!old || y > old.y) m.set(k, { y, nx: d.nor[i * 3], ny: d.nor[i * 3 + 1], nz: d.nor[i * 3 + 2] });
+        }
+        return m;
+      };
+      const ea = edge(a), eb = edge(b);
+      expect(ea.size).toBeGreaterThan(3);
+      let shared = 0;
+      for (const [k, va] of ea) {
+        const vb = eb.get(k);
+        // Yol yakınında bir taraf 4 m'ye bölünüp diğer taraf bölünmeyebilir:
+        // ortak köşelerin yükseklik ve normalleri birebir aynı olmalı.
+        if (!vb) continue;
+        shared++;
+        expect(Math.abs(va.y - vb.y), `lod ${lod} y z ${k / 100}`).toBeLessThan(1e-5);
+        expect(Math.abs(va.nx - vb.nx) + Math.abs(va.ny - vb.ny) + Math.abs(va.nz - vb.nz), `lod ${lod} normal z ${k / 100}`).toBeLessThan(1e-5);
+      }
+      expect(shared, `lod ${lod}`).toBeGreaterThan(3);
+    }
+  });
 });

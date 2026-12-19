@@ -46,6 +46,8 @@ export interface VegCtx {
   densityAt?: (x: number, z: number) => number;
   /** Semt kimliği: kaldırım genişliği (cadde ağaçları kaldırım dışına dikilir). */
   walkAt?: (cls: number, street: StreetKind | undefined, x: number, z: number) => number;
+  /** Yalnız bu chunk'a komşu yol kenarları (dünya çapında tarama yok). */
+  edges?: VegRoads['edges'];
 }
 
 // ---------------------------------------------------------------- mesh kurucu
@@ -404,7 +406,7 @@ export function buildVegetation(ctx: VegCtx): VegResult {
 
   // ---- cadde ağaçları: kaldırım dışına eşit aralıkla, bakımlı
   const streetEvery = 30;
-  for (const e of roads.edges) {
+  for (const e of ctx.edges ?? roads.edges) {
     if (e.cls === 2) continue;
     for (let i = 2; i < e.xs.length - 2; i++) {
       const x = e.xs[i], z = e.zs[i];

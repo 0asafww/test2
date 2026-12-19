@@ -50,10 +50,15 @@ import { DEFAULT_BINDS, setBind as inSetBind, resetBinds as inResetBinds, setOpt
 export { WEAPONS, GFX_PRESETS, type Gfx, type QualityPreset };
 
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, speed: { value: 0 }, hurt: { value: 0 }, dead: { value: 0 }, lite: { value: 0 } },
+  uniforms: {
+    tDiffuse: { value: null }, time: { value: 0 }, speed: { value: 0 }, hurt: { value: 0 }, dead: { value: 0 }, lite: { value: 0 },
+    // Piksel boyutu uniform olarak gelir: textureSize(tDiffuse,0) bazı GLSL
+    // sürümlerinde derlenmez ve composer'ı (bloom/AO/SSR dahil) düşürürdü.
+    uPx: { value: new THREE.Vector2(1 / 1920, 1 / 1080) },
+  },
   vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
   fragmentShader: `
-    varying vec2 vUv; uniform sampler2D tDiffuse; uniform float time,speed,hurt,dead,lite;
+    varying vec2 vUv; uniform sampler2D tDiffuse; uniform float time,speed,hurt,dead,lite; uniform vec2 uPx;
     float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
     void main(){
       vec2 uv=vUv; vec2 c=uv-0.5; float r2=dot(c,c);
@@ -63,7 +68,7 @@ const GradeShader = {
       else { col.r=texture2D(tDiffuse,uv+c*ca).r; col.g=texture2D(tDiffuse,uv).g; col.b=texture2D(tDiffuse,uv-c*ca).b; }
       if(speed>0.05&&lite<0.5){ vec3 acc=col; for(int i=1;i<5;i++){ acc+=texture2D(tDiffuse,uv-c*float(i)*0.013*speed).rgb; } col=acc/5.0; }
       // keskinleştirme (CAS benzeri): komşu ortalamasından fark
-      vec2 px=vec2(1.0)/vec2(textureSize(tDiffuse,0));
+      vec2 px=uPx;
       vec3 nb=(texture2D(tDiffuse,uv+vec2(px.x,0.)).rgb+texture2D(tDiffuse,uv-vec2(px.x,0.)).rgb+texture2D(tDiffuse,uv+vec2(0.,px.y)).rgb+texture2D(tDiffuse,uv-vec2(0.,px.y)).rgb)*0.25;
       col+=clamp(col-nb,-0.12,0.12)*0.55;
       float l=dot(col,vec3(0.299,0.587,0.114));
@@ -431,12 +436,15 @@ export class Game {
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.3, 0.55, 1.35);
       this.composer.addPass(this.bloom);
-      this.composer.addPass(new OutputPass());
       this.grade = new ShaderPass(GradeShader);
       this.smaa = new SMAAPass();
       this.smaa.enabled = false;
       this.composer.addPass(this.smaa);
       this.composer.addPass(this.grade);
+      this.composer.addPass(new OutputPass());
+      // Renk yönetimi en sonda: OutputPass tone mapping + sRGB dönüşümünü
+      // yapar; sonrasındaki geçişler çıktı dönüşümünden sonra çalışmaz.
+      this.orderPasses();
       // GTAO/SSR/godrays/FXAA burada KURULMAZ: kullanıcının gerçek ayarı
       // loadGfx → applyGfx → ensurePasses'ta okunur. Ön ayar düşükse pahalı
       // geçiş hiç oluşturulmaz (bellek + sürücü); sonradan açılırsa eklenir.
@@ -2562,25 +2570,44 @@ export class Game {
    * ayarlar kurulur; kullanıcı sonradan AO/SSR/godrays/FXAA açarsa geçiş burada
    * eklenir. Geçiş sırası korunur (bloom/Output'tan sonra, grade'den önce).
    */
+  /**
+   * Geçiş sırası: RenderPass → GTAO/SSR → Bloom → Godrays → SMAA/FXAA →
+   * Grade → OutputPass. Renk dönüşümü (OutputPass) en sonda kalır.
+   */
+  private orderPasses() {
+    const c = this.composer; if (!c) return;
+    const rank = (p: import('three/examples/jsm/postprocessing/Pass.js').Pass) => {
+      if (p instanceof RenderPass) return 0;
+      if (p === this.gtao) return 1;
+      if (p === this.ssr) return 2;
+      if (p === this.godraysPass) return 3;
+      if (p === this.bloom) return 4;
+      if (p === this.smaa || p === this.fxaa) return 5;
+      if (p === this.grade) return 6;
+      if (p instanceof OutputPass) return 7;
+      return 8;
+    };
+    c.passes.sort((a, b) => rank(a) - rank(b));
+  }
   ensurePasses() {
     const c = this.composer;
     if (!this.composerOk || !c || !this.grade) return;
     const pw = Math.max(1, Math.round(this.composerSize.w)), ph = Math.max(1, Math.round(this.composerSize.h));
-    const before = (p: import('three/examples/jsm/postprocessing/Pass.js').Pass) => {
-      const i = c.passes.indexOf(this.grade!);
-      if (i >= 0) c.passes.splice(i, 0, p); else c.addPass(p);
-    };
-    if (this.gfx.godrays && !this.godraysPass) { this.godraysPass = new GodraysPass(); this.godraysPass.enabled = false; before(this.godraysPass); this.godraysPass.setSize(pw, ph); }
+    if (this.gfx.godrays && !this.godraysPass) {
+      this.godraysPass = new GodraysPass(); this.godraysPass.enabled = false;
+      c.addPass(this.godraysPass); this.godraysPass.setSize(pw, ph);
+    }
     if (this.gfx.ao && !this.gtao) {
       this.gtao = new GTAOPass(this.scene, this.camera, pw, ph); this.gtao.enabled = false;
-      c.passes.splice(1, 0, this.gtao);   // RenderPass'ten hemen sonra
+      c.addPass(this.gtao);
     }
     if (this.gfx.ssr && !this.ssr) {
       this.ssr = new SSRPass({ renderer: this.renderer, scene: this.scene, camera: this.camera, width: pw, height: ph, selects: null, groundReflector: null });
       this.ssr.enabled = false;
-      c.passes.splice(1, 0, this.ssr);
+      c.addPass(this.ssr);
     }
-    if (this.gfx.msaa === 0 && !this.gfx.smaa && !this.fxaa) { this.fxaa = new FXAAPass(); this.fxaa.enabled = false; before(this.fxaa); this.fxaa.setSize(pw, ph); }
+    if (this.gfx.msaa === 0 && !this.gfx.smaa && !this.fxaa) { this.fxaa = new FXAAPass(); this.fxaa.enabled = false; c.addPass(this.fxaa); this.fxaa.setSize(pw, ph); }
+    this.orderPasses();
   }
   /** Composer'ın piksel boyutu (ensurePasses boyutlandırma için okur). */
   composerSize = { w: 1, h: 1 };

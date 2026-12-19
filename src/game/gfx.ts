@@ -64,6 +64,8 @@ export function applyGfx(g: Game) {
   // Composer'ın gerçek piksel boyutu: tembel kurulan geçişler bununla boyutlanır.
   const pw = Math.max(1, Math.round(w * pr)), ph = Math.max(1, Math.round(h * pr));
   g.composerSize.w = pw; g.composerSize.h = ph;
+  // Grade shader'ına gerçek piksel boyutu: textureSize yerine uniform.
+  if (g.grade) (g.grade.uniforms.uPx.value as THREE.Vector2).set(1 / pw, 1 / ph);
   // Kullanıcı sonradan AO/SSR/godrays/FXAA açarsa geçişler burada (tembel) kurulur.
   g.ensurePasses();
   if (g.bloom) g.bloom.enabled = gf.bloom;
