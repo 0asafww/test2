@@ -5,7 +5,8 @@ import { WM, inlandDistAt, BIZ } from './worldmap';
 import { districtAt, sidewalkWidth, type DistrictKind } from './urbanlayout';
 import { SEA_LEVEL, Surface } from './mapgen';
 import { DECK, RC, ROAD_LIFT, SIDEWALK_LIFT, SHOULDER_FLAT, SHOULDER_RAMP, TERRAIN_SHELF, ROAD_MESH_RES, terrainHeight, type REdge } from './roadnet';
-import type { Colliders } from './physics';
+import { boxContains, type Colliders } from './physics';
+import { buildTrails } from './trails';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
@@ -485,6 +486,7 @@ export class OpenWorld {
   private noiseTex: THREE.DataTexture;
   private roadMat: THREE.MeshStandardMaterial;
   private walkMat: THREE.MeshStandardMaterial;
+  private trailMat: THREE.MeshStandardMaterial | null = null;
   private structMat: THREE.MeshStandardMaterial;
   private plainMat: THREE.MeshStandardMaterial;
   private wallMat: THREE.MeshStandardMaterial;
@@ -1265,6 +1267,7 @@ export class OpenWorld {
       ch.nb = bl.length;
     }
     this.addVegetation(ch, g, roads, map);
+    this.addTrails(ch, g, roads, map);
     this.group.add(g);
     this.stats.detailChunks++;
     return g;
@@ -1373,6 +1376,84 @@ export class OpenWorld {
   }
 
   treeScale = 1;
+
+  private trailMaterial() {
+    if (this.trailMat) return this.trailMat;
+    const tex = canvasTexture(64, 128, (c) => {
+      const img = c.createImageData(64, 128);
+      for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) {
+        const u = (x + 0.5) / 64 * 2 - 1;
+        const edge = 1 - Math.pow(Math.abs(u), 2.4);
+        const n = fbm(x * 0.21 + 3.1, y * 0.17 + 7.7, 3);
+        const k = 0.78 + n * 0.42;
+        const i = (y * 64 + x) * 4;
+        img.data[i] = Math.min(255, 142 * k);
+        img.data[i + 1] = Math.min(255, 112 * k);
+        img.data[i + 2] = Math.min(255, 78 * k);
+        const speck = fbm(x * 0.9 + 40, y * 0.9 + 11, 2) > 0.62 ? 0.78 : 1;
+        img.data[i] *= speck; img.data[i + 1] *= speck; img.data[i + 2] *= speck;
+        img.data[i + 3] = Math.max(0, Math.min(255, edge * 330 - 40));
+      }
+      c.putImageData(img, 0, 0);
+    });
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    this.trailMat = new THREE.MeshStandardMaterial({
+      map: tex, roughness: 1, metalness: 0, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
+    });
+    return this.trailMat;
+  }
+
+  private addTrails(ch: Chunk, g: THREE.Group, roads: typeof WM.roads, map: typeof WM.map) {
+    const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH;
+    const districts = roads.city?.districts ?? [];
+    const inPark = (x: number, z: number) => this.parks.some((p) => Math.abs(x - p.x) < p.hw + 4 && Math.abs(z - p.z) < p.hd + 4);
+    const open = (x: number, z: number) => {
+      const sf = map.surfaceAt(x, z);
+      return (sf === Surface.Grass || sf === Surface.Forest || sf === Surface.Sand) && districtKindAt(districts, x, z) === null && !inPark(x, z);
+    };
+    const trails = buildTrails({
+      x0, z0, size: CH, seed: ch.ci * 4099 + ch.cj * 1223 + 17, roads,
+      isWater: (x, z) => map.isWater(x, z) || !map.inBounds(x, z) || !open(x, z),
+      slopeAt: (x, z) => map.slopeAt(x, z),
+      blocked: (x, z, pad) => {
+        if (this.nearBuilding(ch, x, z, pad + 3)) return true;
+        for (const b of this.col.nearBoxes(x, z, pad + 4)) if (!b.rail && boxContains(b, x, z, pad)) return true;
+        for (const c of this.col.nearCircs(x, z, pad + 3)) if (Math.hypot(c.x - x, c.z - z) < c.r + pad) return true;
+        return false;
+      },
+    });
+    if (!trails.length) return;
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (const t of trails) {
+      const base = pos.length / 3;
+      let run = 0;
+      for (let i = 0; i < t.length; i++) {
+        const a = t[Math.max(0, i - 1)], b = t[Math.min(t.length - 1, i + 1)];
+        const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1;
+        const nx = -dz / l, nz = dx / l;
+        const w = 0.62 + 0.14 * Math.sin(i * 0.7 + ch.ci);
+        if (i) run += Math.hypot(t[i].x - t[i - 1].x, t[i].z - t[i - 1].z);
+        for (const sgn of [-1, 1]) {
+          const px = t[i].x + nx * w * sgn, pz = t[i].z + nz * w * sgn;
+          pos.push(px, roads.groundAt(px, pz) + 0.07, pz);
+          uv.push(sgn < 0 ? 0 : 1, run / 4);
+        }
+        if (i) {
+          const k = base + i * 2;
+          idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, this.trailMaterial());
+    m.matrixAutoUpdate = false; m.frustumCulled = true; m.renderOrder = 1;
+    g.add(m);
+  }
 
   private nearBuilding(ch: Chunk, x: number, z: number, pad = 2.5) {
     // İşletme binaları (kafe/restoran, berber, market, banka) ve ön sahaları:
@@ -1507,6 +1588,7 @@ export class OpenWorld {
     this.scene.remove(this.group);
     if (this.farRoads) { this.farRoads.geometry.dispose(); this.farRoads = null; }
     for (const m of [this.terrainMat, this.roadMat, this.walkMat, this.structMat, this.plainMat, this.wallMat, this.roofMat]) m.dispose();
+    if (this.trailMat) { this.trailMat.map?.dispose(); this.trailMat.dispose(); }
     this.noiseTex.dispose();
     disposeArchMaterials(this.archMats);
     this.lampGeo.dispose();
