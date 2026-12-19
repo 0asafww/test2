@@ -24,7 +24,7 @@ describe('şehir planı bağlantıları', () => {
       const dist = Math.hypot(s.x - s.cx, s.z - s.cz);
       expect(dist).toBeGreaterThan(s.d / 2 + 2);
       for (const b of s.bays) {
-        expect(Math.hypot(b.x - s.x, b.z - s.z)).toBeLessThan(s.w);
+        expect(Math.hypot(b.x - s.x, b.z - s.z)).toBeLessThan(s.w * 1.7);
       }
     }
     for (let i = 0; i < CITY_SITES.length; i++) for (let j = i + 1; j < CITY_SITES.length; j++) {

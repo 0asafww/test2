@@ -110,7 +110,7 @@ import { Houses } from './houses';
 import { Businesses } from './business';
 import { doorSets, pickSched, insideAt, isDoorSpot, type DoorSets } from './life';
 import { districtKindAt, styleOf, trafficType, pedTrait } from './districtstyle';
-import { SITES, siteByVenue } from './sitemap';
+import { SITES, siteByVenue, roadsideSpot } from './sitemap';
 import { Ledger } from './economy';
 import { money as fmtMoney } from '../ui/format';
 import { nextWantedLevel } from './wanted';
@@ -999,7 +999,7 @@ export class Game {
     for (let i = 0; i < Math.min(20, this.gfx.peds); i++) this.spawnAmbientPed(45, 220);
     for (let i = 0; i < 2; i++) this.spawnAmbientCop(60, 200);
     // park halinde motosikletler (binilebilir)
-    const bikeSpots: [number, number][] = [[LOC.safe[0] + 12, LOC.safe[1] + 6]];
+    const bikeSpots: [number, number][] = [roadsideSpot(LOC.safe[0] + 12, LOC.safe[1] + 6, [])].map((q, i) => q ? [q.x, q.z] as [number, number] : [LOC.safe[0] + 12, LOC.safe[1] + 6 + i] as [number, number]);
     for (const [bx, bz] of bikeSpots) { const c = this.spawnCar('moto', pick([0xc0392b, 0x1f2937, 0x0e7490, 0xd4a017]), bx, bz, rand(0, 6.28), 'none', 'idle', true); c.hand = true; c.brake = 0.6; }
     this.romance = new Romance(this); this.romance.init();
     const hp: [number, number][] = [cityRoadside(2, 30, 1), cityRoadside(9, 30, -1), cityRoadside(15, 30, 1), hubRoadside(1, 20, 1), hubRoadside(2, 20, -1), hubRoadside(3, 20, 1), hubRoadside(4, 20, -1)];
@@ -1031,9 +1031,13 @@ export class Game {
     this.spawnCar('boat', 0xf4f6fa, LOC.boats[1][0], LOC.boats[1][1], LOC.boatYaw, 'none', 'idle', true);
     this.spawnCar('boat', 0xd22030, LOC.boats[2][0], LOC.boats[2][1], LOC.boatYaw, 'none', 'idle', true);
     // motosikletler: merkez yol ve sahil kenarında park halinde
-    this.spawnCar('moto', 0xff3fa4, 7.5, 24, Math.PI / 2, 'none', 'idle', true);
-    this.spawnCar('moto', 0x38e8ff, 7.5, 34, Math.PI / 2, 'none', 'idle', true);
-    this.spawnCar('moto', 0xffd23f, -8.5, 62, -Math.PI / 2, 'none', 'idle', true);
+    const parkedMotos: [number, number, number, number][] = [[7.5, 24, 0xff3fa4, Math.PI / 2], [7.5, 34, 0x38e8ff, Math.PI / 2], [-8.5, 62, 0xffd23f, -Math.PI / 2]];
+    const motoTaken: { x: number; z: number }[] = [];
+    for (const [mx, mz, mc, my] of parkedMotos) {
+      const sp = roadsideSpot(mx, mz, motoTaken);
+      if (sp) motoTaken.push(sp);
+      this.spawnCar('moto', mc, sp ? sp.x : mx, sp ? sp.z : mz, sp ? sp.yaw : my, 'none', 'idle', true);
+    }
     // plaj yaşamı (dokunmatikte azaltılmış: her biri ~8 iskeletli çizim)
     for (let i = 0; i < (this.isTouch ? 4 : 8); i++) { const z = -250 + rnd() * 330 + (rnd() < 0.5 ? 0 : 0); this.spawnPed('sunbather', -382 + rnd() * 14, i % 2 ? z : z + 170, { keep: true }); }
     for (let i = 0; i < (this.isTouch ? 3 : 6); i++) this.spawnPed('swimmer', -412 + rnd() * 4, -200 + rnd() * 400, { keep: true });
