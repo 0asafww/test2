@@ -840,6 +840,27 @@ const CIVIC_STYLE: Record<CivicKind, { row: number; col: number; sign: string; a
 
 /** Hizmet binası dış cephesi: cephe atlası + tabela + giriş sundurması + çatı.
  *  Collider'ı çağıran taraf ekler; iç mekâna giriş kapıdaki halkadan olur. */
+/** Hizmet binası dış cephe parçaları: aynı renk/parametreli materyaller paylaşılır.
+ *  Böylece bütün dış cepheler materyal başına tek geometride birleştirilebilir (çizim çağrısı düşer). */
+const extStdCache = new Map<string, THREE.MeshStandardMaterial>();
+function extStd(c: number, rough = 0.65, metal = 0.15, emissive?: number, ei = 0) {
+  const key = `${c}|${rough}|${metal}|${emissive ?? -1}|${ei}`;
+  let m = extStdCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal });
+    if (emissive !== undefined) { m.emissive.setHex(emissive); m.emissiveIntensity = ei; }
+    extStdCache.set(key, m);
+  }
+  return m;
+}
+const extBasicCache = new Map<string, THREE.MeshBasicMaterial>();
+function extBasic(c: number, mul = 1) {
+  const key = `${c}|${mul}`;
+  let m = extBasicCache.get(key);
+  if (!m) { m = new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(mul), toneMapped: false }); extBasicCache.set(key, m); }
+  return m;
+}
+
 export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials): THREE.Group {
   const { w, d, h, y0 } = spec;
   const st = CIVIC_STYLE[spec.kind];
@@ -863,18 +884,18 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
   // çatı + korkuluk + renkli bant
   const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.35, d + 0.5), mats.towerRoof);
   roof.position.y = top + 0.16; roof.receiveShadow = true; G.add(roof);
-  const bandMat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.5, metalness: 0.25 });
+  const bandMat = extStd(spec.color, 0.5, 0.25);
   const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.32, 0.16), bandMat); band.position.set(0, y0 + floorH - 0.16, d / 2 + 0.1); G.add(band);
-  const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.55, 0.22), mats.trim.clone()); parapet.material.vertexColors = false; parapet.material.color.set(0xb9bec4); (parapet.material as THREE.MeshStandardMaterial).roughness = 0.7; parapet.position.set(0, top + 0.6, d / 2); G.add(parapet);
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.55, 0.22), extStd(0xb9bec4, 0.7, 0.22)); parapet.position.set(0, top + 0.6, d / 2); G.add(parapet);
   // giriş: koyu cam kapı, söveler, sundurma, basamak
-  const dark = new THREE.MeshStandardMaterial({ color: 0x18232e, roughness: 0.25, metalness: 0.55, emissive: 0x2a1c0c, emissiveIntensity: 0.25 });
-  const frame = new THREE.MeshStandardMaterial({ color: 0x9aa3ac, roughness: 0.4, metalness: 0.6 });
+  const dark = extStd(0x18232e, 0.25, 0.55, 0x2a1c0c, 0.25);
+  const frame = extStd(0x9aa3ac, 0.4, 0.6);
   const doorW = 3.0, doorH = 2.75, dz = d / 2 + 0.14;
   const door = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.16), dark); door.position.set(0, y0 + doorH / 2, dz); G.add(door);
   for (const sx of [-1, 1]) { const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.22, doorH + 0.2, 0.3), frame); jamb.position.set(sx * (doorW / 2 + 0.1), y0 + doorH / 2, dz); G.add(jamb); }
   const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.45, 0.24, 0.32), frame); lintel.position.set(0, y0 + doorH + 0.1, dz); G.add(lintel);
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(Math.min(w - 1.5, 8.5), 0.22, 2.2), bandMat.clone()); canopy.position.set(0, y0 + doorH + 0.55, dz + 1.0); canopy.castShadow = true; G.add(canopy);
-  const step = new THREE.Mesh(new THREE.BoxGeometry(doorW + 1.8, 0.16, 1.1), mats.towerRoof.clone()); step.position.set(0, y0 + 0.08, dz + 0.45); G.add(step);
+  const canopy = new THREE.Mesh(new THREE.BoxGeometry(Math.min(w - 1.5, 8.5), 0.22, 2.2), bandMat); canopy.position.set(0, y0 + doorH + 0.55, dz + 1.0); canopy.castShadow = true; G.add(canopy);
+  const step = new THREE.Mesh(new THREE.BoxGeometry(doorW + 1.8, 0.16, 1.1), extStd(0x565b62, 0.9, 0.08)); step.position.set(0, y0 + 0.08, dz + 0.45); G.add(step);
   // tabela: koyu pano + parlak yazı (gece de okunur)
   const st2 = document.createElement('canvas'); st2.width = 1024; st2.height = 160;
   const sg = st2.getContext('2d')!;
@@ -888,16 +909,16 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
   const signW = Math.min(w - 1.2, 10.5);
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(signW, signW * 160 / 1024), signMat);
   sign.position.set(0, y0 + floorH + 0.8, d / 2 + 0.24); G.add(sign);
-  const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.3, signW * 160 / 1024 + 0.3, 0.18), new THREE.MeshStandardMaterial({ color: 0x141a22, roughness: 0.6, metalness: 0.3 }));
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW + 0.3, signW * 160 / 1024 + 0.3, 0.18), extStd(0x141a22, 0.6, 0.3));
   signBack.position.set(0, y0 + floorH + 0.8, d / 2 + 0.13); G.add(signBack);
   // renkli LED şerit (gece parlar)
-  const ledMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(st.glow).multiplyScalar(1.8), toneMapped: false });
+  const ledMat = extBasic(st.glow, 1.8);
   const led = new THREE.Mesh(new THREE.BoxGeometry(w - 0.8, 0.12, 0.12), ledMat); led.position.set(0, top - 0.12, d / 2 + 0.14); G.add(led);
   // tipin simgesi: çatıda ışıklı işaret
-  const emblemMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(st.glow).multiplyScalar(2.0), toneMapped: false });
+  const emblemMat = extBasic(st.glow, 2.0);
   if (spec.kind === 'police') {
     for (const [sx, cc] of [[-0.55, 0xff3040], [0.55, 0x3060ff]] as [number, number][]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.34, 0.36), new THREE.MeshBasicMaterial({ color: cc, toneMapped: false }));
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.34, 0.36), extBasic(cc));
       bar.position.set(sx, y0 + floorH + 1.55, d / 2 + 0.2); G.add(bar);
     }
     const base = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.16, 0.5), frame); base.position.set(0, y0 + floorH + 1.32, d / 2 + 0.2); G.add(base);
@@ -908,14 +929,14 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
     const bar = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.22, 0.22), emblemMat); bar.position.set(0, y0 + floorH + 1.5, d / 2 + 0.2); G.add(bar);
   }
   // çatı kliması / su deposu
-  const box2 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.3, 2.0), mats.towerRoof.clone()); box2.position.set(w * 0.24, top + 0.95, -d * 0.16); G.add(box2);
+  const box2 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.3, 2.0), extStd(0x565b62, 0.9, 0.08)); box2.position.set(w * 0.24, top + 0.95, -d * 0.16); G.add(box2);
 
   // ---- yapı tipine özgü mimari: her bina aynı kutunun farklı adı değil.
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, ry = 0) => {
     const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; G.add(m); return m;
   };
-  const paint = (c: number, rough = 0.65, metal = 0.15) => new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal });
-  const glassM = new THREE.MeshStandardMaterial({ color: 0x8fc4e8, roughness: 0.12, metalness: 0.55, emissive: 0x1a3048, emissiveIntensity: 0.35 });
+  const paint = (c: number, rough = 0.65, metal = 0.15) => extStd(c, rough, metal);
+  const glassM = extStd(0x8fc4e8, 0.12, 0.55, 0x1a3048, 0.35);
   const white = paint(0xe8ecef, 0.7, 0.05), steel = paint(0x9aa3ac, 0.4, 0.6), darkM = paint(0x1c232c, 0.5, 0.3);
   const frontZ = d / 2;
   if (spec.kind === 'firestation') {
@@ -932,7 +953,7 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
     add(new THREE.BoxGeometry(w + 0.3, 0.35, 0.3), red, 0, y0 + floorH * 2 + 0.1, frontZ + 0.12);
   } else if (spec.kind === 'hospital') {
     // Acil servis sundurması, kırmızı haç ve ambulans girişi.
-    const redM = new THREE.MeshBasicMaterial({ color: 0xff3048, toneMapped: false });
+    const redM = extBasic(0xff3048);
     add(new THREE.BoxGeometry(1.1, 0.34, 0.24), redM, -w * 0.28, y0 + floorH + 1.9, frontZ + 0.22);
     add(new THREE.BoxGeometry(0.34, 1.1, 0.24), redM, -w * 0.28, y0 + floorH + 1.9, frontZ + 0.22);
     add(new THREE.BoxGeometry(7.5, 0.28, 4.2), white, w * 0.26, y0 + 3.35, frontZ + 2.0);
@@ -973,14 +994,14 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
     for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(0.22, floorH * 2.2, 0.22), steel, i * w * 0.075, y0 + floorH * 1.1, frontZ + 2.25);
     add(new THREE.BoxGeometry(w * 0.5, 0.35, d * 0.42), paint(0x9fb8c8, 0.3, 0.4), 0, top + 0.35, -d * 0.1);
     add(new THREE.BoxGeometry(1.4, 6.5, 0.5), paint(0x2a3440, 0.5, 0.3), -w * 0.42, y0 + 3.25, frontZ + 4.2);
-    add(new THREE.BoxGeometry(1.1, 2.4, 0.1), new THREE.MeshBasicMaterial({ color: 0x7dd3fc, toneMapped: false }), -w * 0.42, y0 + 5.2, frontZ + 4.47);
+    add(new THREE.BoxGeometry(1.1, 2.4, 0.1), extBasic(0x7dd3fc), -w * 0.42, y0 + 5.2, frontZ + 4.47);
   } else if (spec.kind === 'busstation') {
     // Uzun peron kanopisi, otobüs körüklü kapılar ve sefer panosu.
     add(new THREE.BoxGeometry(w * 0.92, 0.3, 5.2), paint(0x2f6a8a, 0.5, 0.3), 0, y0 + 4.1, frontZ + 2.4);
     for (let i = -3; i <= 3; i++) add(new THREE.BoxGeometry(0.26, 4.1, 0.26), steel, i * w * 0.13, y0 + 2.05, frontZ + 4.6);
     for (let i = -2; i <= 2; i++) add(new THREE.BoxGeometry(2.6, 2.5, 0.16), glassM, i * w * 0.17, y0 + 1.3, frontZ + 0.16);
     add(new THREE.BoxGeometry(3.6, 2.2, 0.16), darkM, w * 0.34, y0 + 2.0, frontZ + 0.2);
-    add(new THREE.BoxGeometry(3.2, 1.8, 0.06), new THREE.MeshBasicMaterial({ color: 0x38e8ff, toneMapped: false }), w * 0.34, y0 + 2.0, frontZ + 0.3);
+    add(new THREE.BoxGeometry(3.2, 1.8, 0.06), extBasic(0x38e8ff), w * 0.34, y0 + 2.0, frontZ + 0.3);
   } else if (spec.kind === 'garage' || spec.kind === 'tow') {
     // İki kepenkli tamir körüğü, lastik yığını ve çekici vinci.
     for (const sx of [-1, 1]) {
@@ -1000,8 +1021,8 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
     add(new THREE.BoxGeometry(w * 0.72, 1.9, 0.14), glassM, 0, y0 + 1.55, frontZ + 0.16);
     for (let i = -3; i <= 3; i++) add(new THREE.BoxGeometry(0.12, 1.9, 0.18), white, i * w * 0.1, y0 + 1.55, frontZ + 0.2);
     if (spec.kind === 'barber') {
-      add(new THREE.CylinderGeometry(0.16, 0.16, 1.1, 10), new THREE.MeshBasicMaterial({ color: 0x4a8cff, toneMapped: false }), -w * 0.42, y0 + 2.2, frontZ + 0.3);
-      add(new THREE.CylinderGeometry(0.16, 0.16, 1.1, 10), new THREE.MeshBasicMaterial({ color: 0xff4a5a, toneMapped: false }), -w * 0.42, y0 + 2.2, frontZ + 0.3).position.y = y0 + 2.2;
+      add(new THREE.CylinderGeometry(0.16, 0.16, 1.1, 10), extBasic(0x4a8cff), -w * 0.42, y0 + 2.2, frontZ + 0.3);
+      add(new THREE.CylinderGeometry(0.16, 0.16, 1.1, 10), extBasic(0xff4a5a), -w * 0.42, y0 + 2.2, frontZ + 0.3).position.y = y0 + 2.2;
     }
     if (spec.kind === 'pizzeria') add(new THREE.BoxGeometry(2.2, 0.9, 0.5), paint(0x8a3a28, 0.6, 0.1), w * 0.32, y0 + 2.6, frontZ + 0.5);
   }

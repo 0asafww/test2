@@ -10,6 +10,7 @@ import { cloneProp, makeHumanQ } from './glbmodels';
 import type { HumanModel } from './models';
 import { HOUSES } from './housing';
 import { makeExitDoor } from './exitdoor';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, rep: [number, number]) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
@@ -20,6 +21,12 @@ const std = (color: number, rough = 0.7, metal = 0) => new THREE.MeshStandardMat
 export class Venues {
   group = new THREE.Group();
   current: VenueId | null = null;
+  /** İç mekân grupları: yalnız oyuncu içerideyken görünür (dışarıdayken boşuna çizilmesin). */
+  private interiors = new Map<VenueId, THREE.Group>();
+  private setCurrent(id: VenueId | null) {
+    this.current = id;
+    for (const [k, grp] of this.interiors) grp.visible = k === id;
+  }
   /** Çıkış karartması sürerken ikinci kez çıkış başlamasın (karartma takılmasın). */
   private leaving = false;
   private ret = { x: 0, z: 0, yaw: 0 };
@@ -53,6 +60,7 @@ export class Venues {
     const mats = this.g.world.open.archMats;
     const asphalt = new THREE.MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.92, metalness: 0.02 });
     const paintM = new THREE.MeshBasicMaterial({ color: 0xd8d5c8, toneMapped: false });
+    const lampM = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe2b0).multiplyScalar(1.3), toneMapped: false });
     for (const sp of SITES) {
       try {
         const grp = buildCivicExterior({ kind: sp.kind, x: sp.cx, z: sp.cz, w: sp.w, d: sp.d, h: sp.floors * 3.4, ang: sp.ang, y0: sp.y0, title: sp.title, color: sp.color }, mats);
@@ -75,9 +83,44 @@ export class Venues {
           line.rotation.y = b.yaw; this.group.add(line); void gx; void gz;
         }
         // Kapı önü lambası: gündüz de kapının yerini belli eder.
-        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.22), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe2b0).multiplyScalar(1.3), toneMapped: false }));
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.22), lampM);
         lamp.position.set(sp.x, sp.y0 + 3.9, sp.z); this.group.add(lamp);
       } catch { /* dış cephe hatası oyunu düşürmesin */ }
+    }
+    this.mergeExteriors();
+  }
+  /** Dış cepheler (bina kabukları, otopark apronu, çizgiler, kapı lambaları) sabittir:
+   *  materyal başına tek geometride birleştirilir. Görünüm aynı kalır, çizim çağrısı
+   *  yüzlerce küçük mesh yerine ~materyal sayısına iner. İç mekân grupları ayrı kalır. */
+  private mergeExteriors() {
+    const inner = new Set<THREE.Object3D>(this.interiors.values());
+    const roots = this.group.children.filter((ch) => !inner.has(ch));
+    if (!roots.length) return;
+    this.group.updateMatrixWorld(true);
+    interface Grp { mat: THREE.Material; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[] }
+    const grp = new Map<string, Grp>();
+    for (const root of roots) {
+      root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const geo = m.geometry as THREE.BufferGeometry;
+        const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material;
+        const sig = Object.keys(geo.attributes).sort().join(',') + (geo.index ? ':i' : ':n');
+        const key = mat.uuid + '|' + sig;
+        let g = grp.get(key);
+        if (!g) grp.set(key, (g = { mat, cast: m.castShadow, receive: m.receiveShadow, geos: [] }));
+        g.geos.push(geo.clone().applyMatrix4(m.matrixWorld));
+      });
+    }
+    for (const root of roots) this.group.remove(root);
+    for (const g of grp.values()) {
+      const merged = g.geos.length === 1 ? g.geos[0] : mergeGeometries(g.geos, false);
+      if (merged !== g.geos[0]) for (const q of g.geos) q.dispose();
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, g.mat);
+      mesh.castShadow = g.cast; mesh.receiveShadow = g.receive; mesh.matrixAutoUpdate = false;
+      this.group.add(mesh);
     }
   }
   get inside() { return this.current !== null; }
@@ -115,7 +158,7 @@ export class Venues {
         m.group.rotation.y = Math.atan2(-dx, -dz) + Math.PI;
         m.anim?.play('idle', 1); m.anim?.update(0.1);
         m.group.visible = false;
-        this.group.add(m.group);
+        (this.interiors.get('club') ?? this.group).add(m.group);
         this.dancers.push({ m, x: X + dx, z: Z + dz, ph: k * 1.3 + i * 0.2, sp: 0.85 + (k % 3) * 0.12 });
       } catch { /* model yoksa pist boş kalır */ }
     });
@@ -143,7 +186,7 @@ export class Venues {
       m.group.position.set(X + s.at[0], 0.04, Z + s.at[1]);
       m.group.rotation.y = 0;
       m.anim!.play('idle', 1); m.anim!.update(0.05);
-      this.group.add(m.group);
+      (this.interiors.get(id) ?? this.group).add(m.group);
       this.staff.push({ id, m });
     } catch { /* model yoksa mekan boş kalsın */ }
   }
@@ -158,13 +201,13 @@ export class Venues {
     // Hücrenin ortası: ranza (10.6/-3.4), tuvalet (5.6/-7.6) ve parmaklıklardan uzak.
     g.teleportPlayer(V.x + 7.0, V.z - 5.0, -Math.PI / 2);
     g.pl.vx = 0; g.pl.vz = 0; g.pl.vy = 0;
-    this.current = 'police'; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
+    this.setCurrent('police'); g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
     for (const l of this.lights.police ?? []) l.intensity = 3.4;
   }
   /** Işınlama ile mekândan çıkıldı: çıkış noktasına dokunmadan yalnız iç mekan durumunu kapat. */
   forceExit() {
     const id = this.current; if (!id) return;
-    this.current = null; this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
+    this.setCurrent(null); this.g.world.indoor = false; this.g.scene.environmentIntensity = 1; this.g.world.updateEnv(true);
     for (const l of this.lights[id] ?? []) l.intensity = 0;
   }
   /** Ev iç mekânını evin paletine boyar (duvar/bölme/zemin); eski evin rengi kalmaz. */
@@ -185,7 +228,7 @@ export class Venues {
     requestAnimationFrame(() => { overlay.style.opacity = '1'; });
     setTimeout(() => {
       g.teleportPlayer(V.x, V.z + V.hz - 2.6, Math.PI);
-      this.current = id; g.world.indoor = true; g.scene.environmentIntensity = id === 'club' ? 0.6 : 0.38; g.world.updateEnv(true);
+      this.setCurrent(id); g.world.indoor = true; g.scene.environmentIntensity = id === 'club' ? 0.6 : 0.38; g.world.updateEnv(true);
       for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : id === 'club' ? 14 : 3.4;
       if (id === 'home') {
         // Ev içi, sahip olunan evin paletiyle boyanır (dış görünüşle aynı ev).
@@ -205,7 +248,7 @@ export class Venues {
     this.leaving = false;
     this.ret = this.retFor(id);
     g.teleportPlayer(V.x - 2.0, V.z + V.hz - 4.2, Math.PI);
-    this.current = id; g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
+    this.setCurrent(id); g.world.indoor = true; g.scene.environmentIntensity = 0.38; g.world.updateEnv(true);
     for (const l of this.lights[id]) l.intensity = id === 'home' ? 2.6 : 3.4;
     if (id === 'home') this.styleHome(g.ownedHouse >= 0 ? HOUSES[g.ownedHouse].palette : null);
   }
@@ -228,7 +271,7 @@ export class Venues {
         const tx = rx + Math.sin(ryaw) * out, tz = rz + Math.cos(ryaw) * out;
         const [sx, sz] = g.snapFree(tx, tz, 1.0);
         g.teleportPlayer(sx, sz, ryaw);
-        this.current = null; g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true);
+        this.setCurrent(null); g.world.indoor = false; g.scene.environmentIntensity = 1; g.world.updateEnv(true);
         for (const l of this.lights[id] ?? []) l.intensity = 0;
         g.snapCamera();
       } catch {
@@ -236,7 +279,7 @@ export class Venues {
         // sokağa bırakılır, iç mekân bayrağı kapanır.
         try {
           this.forceExit();
-          this.current = null;
+          this.setCurrent(null);
           const [fx, fz] = g.snapFree(WM.locs.start[0], WM.locs.start[1], 1.2);
           g.teleportPlayer(fx, fz, 0);
           g.snapCamera();
@@ -393,7 +436,7 @@ export class Venues {
   }
 
   private build(id: VenueId) {
-    const g = this.g, V = VENUES[id], G = new THREE.Group(); this.group.add(G);
+    const g = this.g, V = VENUES[id], G = new THREE.Group(); G.visible = false; this.interiors.set(id, G); this.group.add(G);
     const { x: X, z: Z, hx, hz } = V, H = 3.6, col = g.col;
     const def = ROOMS[id];
     const floorT = def

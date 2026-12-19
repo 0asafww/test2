@@ -21,6 +21,32 @@ function interleave(keys: string[]) {
   return out;
 }
 
+// MakeHuman varsayılan pozu hafif öne çökmüş (kambur) duruyor: baş önde, kollar öne/dışa
+// açık. Klip karelerine kemiğin ebeveyn uzayında sabit düzeltme uygulanır — gövde ve
+// baş dik, kollar yanda düz durur (tüm animasyonlarda geçerli, kare başına maliyet yok).
+const UPRIGHT: Record<string, [number, number, number]> = {
+  Spine: [-0.03, 0, 0], Spine2: [-0.05, 0, 0], Neck: [-0.14, 0, 0], Head: [0.18, 0, 0],
+  LeftArm: [0, 0, -0.10], RightArm: [0, 0, 0.10], LeftForeArm: [0.40, 0, 0], RightForeArm: [0.40, 0, 0],
+};
+function fixPosture(scene: THREE.Object3D, clips: THREE.AnimationClip[]) {
+  scene.updateMatrixWorld(true);
+  const dq = new Map<string, THREE.Quaternion>();
+  const parentW = new THREE.Quaternion(), dw = new THREE.Quaternion(), e = new THREE.Euler();
+  for (const [name, [x, y, z]] of Object.entries(UPRIGHT)) {
+    const b = scene.getObjectByName(name); if (!b || !b.parent) continue;
+    b.parent.getWorldQuaternion(parentW);
+    dw.setFromEuler(e.set(x, y, z, 'XYZ'));
+    dq.set(name, parentW.clone().invert().multiply(dw).multiply(parentW));
+  }
+  const t = new THREE.Quaternion();
+  for (const clip of clips) for (const tr of clip.tracks) {
+    const m = /^([^.]+)\.quaternion$/.exec(tr.name); if (!m) continue;
+    const q = dq.get(m[1]); if (!q) continue;
+    const v = tr.values;
+    for (let i = 0; i < v.length; i += 4) { t.set(v[i], v[i + 1], v[i + 2], v[i + 3]).premultiply(q).normalize(); v[i] = t.x; v[i + 1] = t.y; v[i + 2] = t.z; v[i + 3] = t.w; }
+  }
+}
+
 export async function loadAraAssets() {
   if (started) return;
   started = true;
@@ -30,6 +56,7 @@ export async function loadAraAssets() {
       const url = await URLS[key]();
       const gltf = await loader.loadAsync(url);
       const name = key.split('/').pop()!.replace('.glb', '');
+      fixPosture(gltf.scene, gltf.animations);
       const clips = new Map<string, THREE.AnimationClip>();
       for (const c of gltf.animations) clips.set(c.name.toLowerCase(), c);
       const box = new THREE.Box3().setFromObject(gltf.scene);
