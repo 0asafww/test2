@@ -49,7 +49,76 @@ function siteAngles(seed: SiteSeed) {
   return { dx, dz };
 }
 
-function makeSite(seed: SiteSeed, hub: number): Site {
+const corridorGap = (x: number, z: number) => {
+  const p = WM.roads.profileAt(x, z, 60);
+  return p ? p.d - p.edge : 99;
+};
+
+function footprintGap(cx: number, cz: number, w: number, d: number, ang: number) {
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  let m = 99;
+  for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1], [-1, 0], [1, 0], [0, 0]]) {
+    const lx = u * w / 2, lz = v * d / 2;
+    m = Math.min(m, corridorGap(cx + lx * ca + lz * sa, cz - lx * sa + lz * ca));
+  }
+  return m;
+}
+
+export function roadsideSpot(bx: number, bz: number, taken: { x: number; z: number }[] = []): SiteBay | null {
+  const hit = WM.roads.nearest(bx, bz, 60, true);
+  if (!hit) return null;
+  const e = WM.roads.edges[hit.edge];
+  const i = Math.min(hit.i, e.xs.length - 2);
+  let tx = e.xs[i + 1] - e.xs[i], tz = e.zs[i + 1] - e.zs[i];
+  const tl = Math.hypot(tx, tz) || 1;
+  tx /= tl; tz /= tl;
+  const side = ((bx - hit.x) * -tz + (bz - hit.z) * tx) >= 0 ? 1 : -1;
+  const off = side * Math.max(2.2, e.width * 0.5 - 1.3);
+  let x = hit.x - tz * off, z = hit.z + tx * off;
+  for (let k = 0; k < 6 && taken.some((t) => Math.hypot(t.x - x, t.z - z) < 5.2); k++) {
+    x += tx * 5.4; z += tz * 5.4;
+  }
+  if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < 4.6)) return null;
+  return { x, z, yaw: Math.atan2(tx, tz) };
+}
+
+function siteFits(sd: SiteSeed, ax: number, az: number) {
+  const probe = { ...sd, x: ax, z: az };
+  const { dx, dz } = siteAngles(probe);
+  const front = Math.max(3.2, sd.d / 2 + 4.4);
+  const cx = ax + dx * front, cz = az + dz * front;
+  const ang = Math.atan2(-dx, -dz);
+  if (footprintGap(cx, cz, sd.w + 2, sd.d + 2, ang) < 2) return false;
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  let lo = 1e9, hi = -1e9;
+  for (const [lx, lz] of [[0, 0], [sd.w / 2, sd.d / 2], [-sd.w / 2, sd.d / 2], [sd.w / 2, -sd.d / 2], [-sd.w / 2, -sd.d / 2]]) {
+    const px = cx + lx * ca + lz * sa, pz = cz - lx * sa + lz * ca;
+    if (WM.map.isWater(px, pz)) return false;
+    const h = WM.roads.groundAt(px, pz);
+    if (h < 1.6) return false;
+    lo = Math.min(lo, h); hi = Math.max(hi, h);
+  }
+  if (hi - lo > 3.6) return false;
+  const half = Math.hypot(sd.w, sd.d) / 2;
+  for (const b of WM.buildings) if (Math.hypot(b.x - cx, b.z - cz) < Math.hypot(b.w, b.d) / 2 + half + 1) return false;
+  for (const o of sites) if (Math.hypot(o.cx - cx, o.cz - cz) < Math.hypot(o.w, o.d) / 2 + half + 2) return false;
+  for (const h of houseSites()) if (Math.hypot(h.x - cx, h.z - cz) < h.r + half + 1) return false;
+  const door = WM.roads.nearest(ax, az, 30);
+  return !!door && door.d < 18;
+}
+
+function makeSite(rawSeed: SiteSeed, hub: number, optional = false, fixed = false): Site | null {
+  let seed = rawSeed;
+  let found = fixed;
+  search: if (!fixed) for (let r = 0; r <= 64; r += 2) {
+    const n = r === 0 ? 1 : 20;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const ax = rawSeed.x + Math.cos(a) * r, az = rawSeed.z + Math.sin(a) * r;
+      if (siteFits(rawSeed, ax, az)) { seed = { ...rawSeed, x: ax, z: az }; found = true; break search; }
+    }
+  }
+  if (!found && optional) return null;
   const { dx, dz } = siteAngles(seed);
   const front = Math.max(3.2, seed.d / 2 + 4.4);
   const cx = seed.x + dx * front, cz = seed.z + dz * front;
@@ -64,7 +133,6 @@ function makeSite(seed: SiteSeed, hub: number): Site {
   const y0 = hi - 0.3;
   const top = y0 + seed.floors * 3.4;
   const doorYaw = ang;
-  // Yerel sağ/sol ekseni: binanın ön cephesi boyunca park yerleri.
   const rx = ca, rz = -sa;
   const bays: SiteBay[] = [];
   const bayYaw = Math.atan2(dx, dz);
@@ -73,7 +141,7 @@ function makeSite(seed: SiteSeed, hub: number): Site {
     const off = side > 0 ? lateral + 1.6 + i * 3.1 : -(lateral + 1.6 + i * 3.1);
     const bx = seed.x + rx * off + dx * (1.2 + i * 0.2);
     const bz = seed.z + rz * off + dz * (1.2 + i * 0.2);
-    bays.push({ x: bx, z: bz, yaw: bayYaw });
+    bays.push(roadsideSpot(bx, bz, bays) ?? { x: bx, z: bz, yaw: bayYaw });
   }
   return {
     id: seed.id, venue: seed.venue, title: seed.title, sub: seed.sub, kind: seed.kind, hub,
@@ -102,7 +170,7 @@ const core: SiteSeed[] = [
   { id: 'club', venue: 'club', title: 'Neon Club', sub: 'Müzik · dans · bar', kind: 'club', x: L.club[0], z: L.club[1], w: 19, d: 13, floors: 2, color: 0x7a3f8a, label: 'Gece Kulübü', accent: '#ff3fa4', icon: '♪' },
   { id: 'garage', title: 'Neon Oto Tamir & Çekici', sub: 'Bakım · tamir · yol yardımı', kind: 'garage', x: L.garage[0], z: L.garage[1], w: 20, d: 12, floors: 2, color: 0x7f8a94, label: 'Oto Tamir & Çekici', accent: '#ffd23f', icon: '⚙' },
 ];
-for (const s of core) sites.push(makeSite(s, 0));
+for (const s of core) { const m = makeSite(s, 0); if (m) sites.push(m); }
 
 // Yeni şehir yapıları: mevcut noktalardan uzak, yola bağlı parsellerde sabitlenir.
 const extraSpecs: Omit<SiteSeed, 'x' | 'z'>[] = [
@@ -129,7 +197,7 @@ const bizSpots = Object.values(BIZ);
 for (const sp of extraSpecs) {
   // İşletme binası (restoran/market/berber) kendi şehir planı yerinde sabit:
   // BIZ ile aynı nokta olduğundan harita işaretçisi, bina ve kapı üst üste binmez.
-  if (sp.at) { sites.push(makeSite({ ...sp, x: sp.at[0], z: sp.at[1] }, 0)); continue; }
+  if (sp.at) { const m = makeSite({ ...sp, x: sp.at[0], z: sp.at[1] }, 0, false, true); if (m) sites.push(m); continue; }
   let placed: [number, number] | null = null;
   for (let n = 0; n < candidates.length; n++) {
     const p = candidates[(ci + n * 7) % candidates.length];
@@ -155,9 +223,11 @@ for (const sp of extraSpecs) {
     if (bizSpots.some((b) => Math.hypot(b.x - bx, b.z - bz) < rh + 6)) continue;
     if (houseSites().some((h) => Math.hypot(h.x - p[0], h.z - p[1]) < h.r + rh + 6)) continue;
     if (houseSites().some((h) => Math.hypot(h.x - bx, h.z - bz) < h.r + rh + 4)) continue;
-    placed = p; ci += n + 1; break;
+    const m = makeSite({ ...sp, x: p[0], z: p[1] }, 0, true);
+    if (!m) continue;
+    sites.push(m); ci += n + 1; placed = p; break;
   }
-  if (placed) sites.push(makeSite({ ...sp, x: placed[0], z: placed[1] }, 0));
+  void placed;
 }
 
 // ---- Diğer kasabaların kendi karakolu, sağlık ocağı, itfaiyesi ve tamircisi.
@@ -172,13 +242,15 @@ WM.roads.hubs.forEach((hb, i) => {
   ];
   for (const q of list) {
     let placed: [number, number] | null = null;
-    for (const along of [q.along, q.along + 10, q.along + 20, q.along + 32, q.along + 46, q.along + 62, q.along + 82, q.along + 105]) for (const side of [q.side, -q.side]) {
+    spots: for (const along of [q.along, q.along + 10, q.along + 20, q.along + 32, q.along + 46, q.along + 62, q.along + 82, q.along + 105, q.along + 130, q.along + 160, q.along + 195]) for (const side of [q.side, -q.side]) {
       const [x, z] = hubRoadside(i, along, side);
       if (WM.map.isWater(x, z) || WM.map.heightAt(x, z) < 1.8) continue;
       if (!farEnough(sites, x, z, 6)) continue;
-      placed = [x, z]; break;
+      const m = makeSite({ ...q, sub: 'Mahalle hizmet noktası', x, z }, i, true);
+      if (!m) continue;
+      sites.push(m); placed = [x, z]; break spots;
     }
-    if (placed) sites.push(makeSite({ ...q, sub: 'Mahalle hizmet noktası', x: placed[0], z: placed[1] }, i));
+    void placed;
   }
 });
 void hubCursor;
