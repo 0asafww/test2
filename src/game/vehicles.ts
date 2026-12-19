@@ -163,7 +163,7 @@ function stepBoat(g: Game, c: Car, dt: number) {
   for (const o of circlesOf(c)) {
     pt.x = c.x + fx2 * o; pt.z = c.z + fz2 * o;
     const px0 = pt.x, pz0 = pt.z;
-    if (resolveCircle(g.col, pt, c.halfW - 0.05, hit)) { c.x += pt.x - px0; c.z += pt.z - pz0; c.vx *= 0.6; c.vz *= 0.6; }
+    if (resolveCircle(g.col, pt, c.halfW - 0.05, hit, c.y)) { c.x += pt.x - px0; c.z += pt.z - pz0; c.vx *= 0.6; c.vz *= 0.6; }
   }
   const bob = Math.sin(g.time * 1.7 + c.id) * 0.06;
   c.y = WATER_Y - 0.12 + bob;
@@ -299,7 +299,7 @@ export function stepCar(g: Game, c: Car, dt: number) {
   for (const o of circlesOf(c)) {
     pt.x = c.x + fx2 * o; pt.z = c.z + fz2 * o;
     const ox = pt.x, oz = pt.z;
-    if (resolveCircle(g.col, pt, c.halfW - 0.05, hit)) {
+    if (resolveCircle(g.col, pt, c.halfW - 0.05, hit, c.y)) {
       c.x += pt.x - ox; c.z += pt.z - oz;
       const imp = -(c.vx * hit.nx + c.vz * hit.nz);
       if (imp > 0) {

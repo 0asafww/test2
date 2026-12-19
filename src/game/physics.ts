@@ -126,7 +126,7 @@ export function areaName(x: number, z: number) {
 }
 
 // ---- Çarpışma ----
-export interface Box { minX: number; maxX: number; minZ: number; maxZ: number; h: number; rotation?: { x: number; z: number; c: number; s: number; w: number; d: number; base: number } }
+export interface Box { minX: number; maxX: number; minZ: number; maxZ: number; h: number; rail?: boolean; rotation?: { x: number; z: number; c: number; s: number; w: number; d: number; base: number } }
 export function boxContains(b: Box, x: number, z: number, pad = 0) {
   const a = b.rotation;
   if (!a) return x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad;
@@ -181,10 +181,11 @@ export class Colliders {
 }
 
 export interface Hit { nx: number; nz: number; pen: number }
-export function resolveCircle(col: Colliders, p: { x: number; z: number }, r: number, res: Hit) {
+export function resolveCircle(col: Colliders, p: { x: number; z: number }, r: number, res: Hit, y?: number) {
   res.pen = 0; res.nx = 0; res.nz = 0;
   for (const b of col.nearBoxes(p.x, p.z, r + 1)) {
     const a = b.rotation;
+    if (b.rail && (y === undefined || y < (a?.base ?? 0) - 1.4 || y > b.h + 0.5)) continue;
     const lx = a ? (p.x - a.x) * a.c - (p.z - a.z) * a.s : p.x;
     const lz = a ? (p.x - a.x) * a.s + (p.z - a.z) * a.c : p.z;
     const minX = a ? -a.w : b.minX, maxX = a ? a.w : b.maxX, minZ = a ? -a.d : b.minZ, maxZ = a ? a.d : b.maxZ;

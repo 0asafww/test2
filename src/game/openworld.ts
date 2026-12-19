@@ -5,7 +5,8 @@ import { WM, inlandDistAt, BIZ } from './worldmap';
 import { districtAt, sidewalkWidth, type DistrictKind } from './urbanlayout';
 import { SEA_LEVEL, Surface } from './mapgen';
 import { DECK, RC, ROAD_LIFT, SIDEWALK_LIFT, SHOULDER_FLAT, SHOULDER_RAMP, TERRAIN_SHELF, ROAD_MESH_RES, terrainHeight, type REdge } from './roadnet';
-import type { Colliders } from './physics';
+import { boxContains, type Colliders } from './physics';
+import { buildTrails } from './trails';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
@@ -279,6 +280,38 @@ function ribbon(e: REdge, i0: number, i1: number, off0: number, off1: number, li
   }
 }
 
+const bandRange = (k: number): [number, number] => [k * 0.125 + 0.012, k * 0.125 + 0.113];
+const PLAIN_BAND = 3;
+function roadBand(e: REdge): number {
+  if (e.cls === RC.Highway) return 0;
+  if (e.street === 'circle') return PLAIN_BAND;
+  const h = (Math.imul(e.id + 7, 2654435761) >>> 0) % 100;
+  if (e.street === 'promenade') return 7;
+  if (e.street === 'close') return 6;
+  if (e.street === 'service') return 5;
+  if (e.cls === RC.Arterial || e.street === 'boulevard') return h < 28 ? 4 : 1;
+  if (e.street === 'collector') return h < 40 ? 4 : 1;
+  if (e.street === 'lane') return h < 18 ? 6 : h < 45 ? 4 : 2;
+  return h < 35 ? 4 : h < 50 ? 6 : 2;
+}
+function roadRibbon(e: REdge, i0: number, i1: number, lift: number, pos: number[], uv: number[], col: number[], idx: number[], tint: [number, number, number]) {
+  const lane = e.width / 2, arc = arcLengths(e), total = arc[arc.length - 1];
+  const za = WM.roads.nodes[e.a].edges.length >= 3 ? lane + 6 : 0, zb = WM.roads.nodes[e.b].edges.length >= 3 ? lane + 6 : 0;
+  const band = bandRange(roadBand(e)), plain = bandRange(PLAIN_BAND);
+  let m0 = i0, m1 = i1;
+  while (m0 < i1 && arc[m0] < za) m0++;
+  while (m1 > m0 && arc[m1] > total - zb) m1--;
+  if (m1 <= m0) { ribbon(e, i0, i1, -lane, lane, lift, pos, uv, col, idx, tint, plain, 8, 0); return; }
+  if (m0 > i0) ribbon(e, i0, m0, -lane, lane, lift, pos, uv, col, idx, tint, plain, 8, 0);
+  ribbon(e, m0, m1, -lane, lane, lift, pos, uv, col, idx, tint, band, 8, 0);
+  if (m1 < i1) ribbon(e, m1, i1, -lane, lane, lift, pos, uv, col, idx, tint, plain, 8, 0);
+}
+function scaleUV(g: THREE.BufferGeometry, su: number, sv: number) {
+  const uv = g.attributes.uv;
+  for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * su, uv.getY(k) * sv);
+  return g;
+}
+
 /**
  * Bordür dikey yüzü: kaplamanın kenarını araziye dik bir şeritle bağlar.
  * Yatay bir şerit alçak kamera açısında görünmediği için asfalt zemine
@@ -293,7 +326,7 @@ function curbFace(e: REdge, i0: number, i1: number, off: number, lo: number, hi:
     const nx = dz / l, nz = -dx / l;
     const x = e.xs[i] + nx * off, z = e.zs[i] + nz * off, y = e.ys[i];
     pos.push(x, y + hi, z, x, y + lo, z);
-    uv.push(0, 0, 0, 0);
+    uv.push(0.25, 0.25, 0.25, 0.25);
     for (let k = 0; k < 2; k++) col.push(tint[0], tint[1], tint[2]);
   }
   for (let k = 0; k < i1 - i0; k++) {
@@ -452,6 +485,9 @@ export class OpenWorld {
   private terrainMat: THREE.MeshStandardMaterial;
   private noiseTex: THREE.DataTexture;
   private roadMat: THREE.MeshStandardMaterial;
+  private walkMat: THREE.MeshStandardMaterial;
+  private trailMat: THREE.MeshStandardMaterial | null = null;
+  private structMat: THREE.MeshStandardMaterial;
   private plainMat: THREE.MeshStandardMaterial;
   private wallMat: THREE.MeshStandardMaterial;
   private roofMat: THREE.MeshStandardMaterial;
@@ -524,23 +560,23 @@ export class OpenWorld {
     this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.96, metalness: 0 });
     this.noiseTex = createNoiseTexture(256);
     patchTerrain(this.terrainMat, this.noiseTex);
-    const asphalt = canvasTexture(384, 256, (g) => {
-      g.fillStyle = '#282a2e'; g.fillRect(0, 0, 384, 256);
+    const asphalt = canvasTexture(1024, 256, (g) => {
+      g.fillStyle = '#282a2e'; g.fillRect(0, 0, 1024, 256);
       // İnce agrega + hafif yama/tekerlek izi: düz gri yerine gerçek asfalt dokusu.
-      for (let i = 0; i < 16000; i++) {
+      for (let i = 0; i < 42000; i++) {
         const v = 32 + Math.floor(Math.random() * 34);
         g.fillStyle = `rgba(${v},${v},${v + 2},0.7)`;
-        g.fillRect(Math.random() * 384, Math.random() * 256, 1 + Math.random() * 1.6, 1 + Math.random() * 1.6);
+        g.fillRect(Math.random() * 1024, Math.random() * 256, 1 + Math.random() * 1.6, 1 + Math.random() * 1.6);
       }
-      for (let i = 0; i < 16; i++) {
-        const x = Math.random() * 384, y = Math.random() * 256, r = 24 + Math.random() * 70;
+      for (let i = 0; i < 42; i++) {
+        const x = Math.random() * 1024, y = Math.random() * 256, r = 24 + Math.random() * 70;
         const gr = g.createRadialGradient(x, y, 0, x, y, r);
         gr.addColorStop(0, `rgba(${Math.random() < 0.5 ? '12,12,14' : '70,72,76'},0.10)`); gr.addColorStop(1, 'rgba(0,0,0,0)');
         g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
       }
-      for (let i = 0; i < 9; i++) {
+      for (let i = 0; i < 24; i++) {
         g.strokeStyle = 'rgba(14,14,16,0.28)'; g.lineWidth = 1;
-        let x = Math.random() * 384, y = Math.random() * 256; g.beginPath(); g.moveTo(x, y);
+        let x = Math.random() * 1024, y = Math.random() * 256; g.beginPath(); g.moveTo(x, y);
         for (let k = 0; k < 5; k++) { x += (Math.random() - 0.5) * 30; y += (Math.random() - 0.3) * 26; g.lineTo(x, y); }
         g.stroke();
       }
@@ -560,12 +596,82 @@ export class OpenWorld {
         g.fillStyle = 'rgba(232,232,226,0.72)'; g.fillRect(x(0.055), 0, 3, 256); g.fillRect(x(0.945) - 3, 0, 3, 256);
         for (let y = 0; y < 256; y += 76) g.fillRect(x(0.5) - 2.5, y + 10, 5, 46);
       });
+      band(512, 128, (x) => {
+        g.fillStyle = 'rgba(70,70,66,0.4)'; g.fillRect(x(0), 0, 128, 256);
+        for (let i = 0; i < 30; i++) {
+          g.fillStyle = `rgba(${Math.random() < 0.5 ? '16,16,18' : '96,98,100'},0.30)`;
+          g.fillRect(x(Math.random()), Math.random() * 256, 10 + Math.random() * 34, 6 + Math.random() * 26);
+        }
+        for (let i = 0; i < 14; i++) {
+          g.strokeStyle = 'rgba(10,10,12,0.5)'; g.lineWidth = 1;
+          let cx = x(Math.random()), cy = Math.random() * 256; g.beginPath(); g.moveTo(cx, cy);
+          for (let k = 0; k < 6; k++) { cx += (Math.random() - 0.5) * 18; cy += Math.random() * 20; g.lineTo(cx, cy); }
+          g.stroke();
+        }
+        g.fillStyle = 'rgba(205,205,198,0.32)'; g.fillRect(x(0.05), 0, 2, 256); g.fillRect(x(0.95) - 2, 0, 2, 256);
+        for (let y = 0; y < 256; y += 80) g.fillRect(x(0.5) - 1.5, y + 14, 3, 38);
+      });
+      band(640, 128, (x) => {
+        g.fillStyle = '#85877f'; g.fillRect(x(0), 0, 128, 256);
+        for (let sy = 0; sy < 256; sy += 64) for (let sx = 0; sx < 2; sx++) {
+          const t = 120 + Math.floor(Math.random() * 28);
+          g.fillStyle = `rgba(${t},${t},${t - 4},0.55)`; g.fillRect(x(0) + sx * 64, sy, 64, 64);
+        }
+        for (let i = 0; i < 2600; i++) { const v = 90 + Math.floor(Math.random() * 70); g.fillStyle = `rgba(${v},${v},${v - 3},0.4)`; g.fillRect(x(Math.random()), Math.random() * 256, 1.5, 1.5); }
+        g.fillStyle = 'rgba(30,30,28,0.65)';
+        for (let sy = 0; sy < 256; sy += 64) g.fillRect(x(0), sy, 128, 2);
+        g.fillRect(x(0.5) - 1, 0, 2, 256);
+        g.fillStyle = 'rgba(225,225,218,0.5)'; g.fillRect(x(0.06), 0, 3, 256); g.fillRect(x(0.94) - 3, 0, 3, 256);
+      });
+      band(768, 128, (x) => {
+        g.fillStyle = '#3f3e3b'; g.fillRect(x(0), 0, 128, 256);
+        for (let y = 0; y < 256; y += 16) {
+          let sx = (y / 16) % 2 ? -9 : 0;
+          while (sx < 128) {
+            const w = 15 + Math.random() * 9, t = 88 + Math.floor(Math.random() * 56);
+            g.fillStyle = `rgb(${t},${t - 3},${t - 9})`;
+            g.fillRect(x(0) + Math.max(0, sx) + 1, y + 1, Math.min(128 - Math.max(0, sx), w - 2 + Math.min(0, sx)), 13);
+            sx += w;
+          }
+        }
+      });
+      band(896, 128, (x) => {
+        g.fillStyle = '#4a2f26'; g.fillRect(x(0), 0, 128, 256);
+        for (let y = 0; y < 256; y += 12) {
+          let sx = (y / 12) % 2 ? -13 : 0;
+          while (sx < 128) {
+            const r = 120 + Math.floor(Math.random() * 56), gg = 66 + Math.floor(Math.random() * 30), b = 52 + Math.floor(Math.random() * 24);
+            g.fillStyle = `rgb(${r},${gg},${b})`;
+            g.fillRect(x(0) + Math.max(0, sx) + 1, y + 1, Math.min(128 - Math.max(0, sx), 24 + Math.min(0, sx)), 10);
+            sx += 26;
+          }
+        }
+      });
     });
     asphalt.anisotropy = 8;
     this.roadMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.82, metalness: 0.04, color: 0xe8e8e8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     // Kaldırım/zebra/kavşak yamaları asfaltın ÜSTÜNDE kalsın: negatif offset
     // yoldan daha güçlü olmalı, yoksa ince yüzeyler z-fighting ile kayboluyor.
     this.plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const pave = canvasTexture(128, 128, (g) => {
+      g.fillStyle = '#d8d6d0'; g.fillRect(0, 0, 128, 128);
+      for (let sy = 0; sy < 2; sy++) for (let sx = 0; sx < 2; sx++) {
+        const t = 206 + Math.floor(Math.random() * 28);
+        g.fillStyle = `rgb(${t},${t - 2},${t - 8})`; g.fillRect(sx * 64 + 2, sy * 64 + 2, 60, 60);
+      }
+      for (let i = 0; i < 1500; i++) { const v = 170 + Math.floor(Math.random() * 70); g.fillStyle = `rgba(${v},${v},${v - 6},0.45)`; g.fillRect(Math.random() * 128, Math.random() * 128, 1.5, 1.5); }
+      g.fillStyle = 'rgba(70,68,62,0.55)';
+      g.fillRect(0, 0, 128, 2); g.fillRect(0, 62, 128, 3); g.fillRect(0, 0, 2, 128); g.fillRect(62, 0, 3, 128);
+      g.fillStyle = '#cfcdc6'; g.fillRect(24, 24, 16, 16);
+    });
+    this.walkMat = new THREE.MeshStandardMaterial({ map: pave, vertexColors: true, roughness: 0.9, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const concrete = canvasTexture(128, 128, (g) => {
+      g.fillStyle = '#c9c9c4'; g.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 2400; i++) { const v = 170 + Math.floor(Math.random() * 60); g.fillStyle = `rgba(${v},${v},${v - 4},0.5)`; g.fillRect(Math.random() * 128, Math.random() * 128, 1 + Math.random() * 2, 1 + Math.random() * 2); }
+      for (let i = 0; i < 6; i++) { const gr = g.createRadialGradient(Math.random() * 128, Math.random() * 128, 0, Math.random() * 128, Math.random() * 128, 40); gr.addColorStop(0, 'rgba(90,90,86,0.12)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
+      g.fillStyle = 'rgba(60,60,56,0.35)'; g.fillRect(0, 63, 128, 2); g.fillRect(0, 0, 128, 1);
+    });
+    this.structMat = new THREE.MeshStandardMaterial({ map: concrete, vertexColors: true, roughness: 0.92, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     const facade = canvasTexture(128, 128, (g) => {
       g.fillStyle = '#f2f2f0'; g.fillRect(0, 0, 128, 128);
       for (let i = 0; i < 700; i++) { const v = 215 + Math.floor(Math.random() * 30); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
@@ -622,6 +728,20 @@ export class OpenWorld {
       if (arr) arr.push(b); else this.byChunk.set(kk, [b]);
     }
     this.parks = this.findParks();
+    for (const e of WM.roads.edges) {
+      for (let i = 0; i + 1 < e.xs.length; i++) {
+        if (!e.deck[i] && !e.deck[i + 1]) continue;
+        const ax = e.xs[i], az = e.zs[i], dx = e.xs[i + 1] - ax, dz = e.zs[i + 1] - az, len = Math.hypot(dx, dz);
+        if (len < 0.2) continue;
+        const ux = dx / len, uz = dz / len, c = uz, sn = ux, nx = uz, nz = -ux;
+        const y = (e.ys[i] + e.ys[i + 1]) / 2;
+        for (const sd of [-1, 1]) {
+          const cx = ax + dx / 2 + nx * sd * (e.width / 2 + 0.1), cz = az + dz / 2 + nz * sd * (e.width / 2 + 0.1);
+          const hw = 0.18, hd = len / 2 + 0.05;
+          this.col.addBox({ minX: cx - (Math.abs(hw * c) + Math.abs(hd * sn)), maxX: cx + (Math.abs(hw * c) + Math.abs(hd * sn)), minZ: cz - (Math.abs(hw * sn) + Math.abs(hd * c)), maxZ: cz + (Math.abs(hw * sn) + Math.abs(hd * c)), h: y + 1.08, rail: true, rotation: { x: cx, z: cz, c, s: sn, w: hw, d: hd, base: y - 0.2 } });
+        }
+      }
+    }
     this.seats = this.makeSeats();
     for (let cj = 0; cj < NCH; cj++) for (let ci = 0; ci < NCH; ci++) {
       this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null, bg: null, blod: -1, nb: 0, nt: 0 });
@@ -642,13 +762,11 @@ export class OpenWorld {
     const { roads } = WM;
     const rp: number[] = [], ru: number[] = [], rc: number[] = [], ri: number[] = [];
     for (const e of roads.edges) {
-      const bandU: [number, number] = e.cls === RC.Highway ? [0.01, 0.32] : e.cls === RC.Arterial ? [0.34, 0.65] : [0.67, 0.98];
       const tint: [number, number, number] = e.cls === RC.Highway ? [0.92, 0.92, 0.95] : [1, 1, 1];
-      const lane = e.width / 2;
       let run = -1;
       const flushFar = (iEnd: number) => {
         if (run < 0 || iEnd <= run) { run = -1; return; }
-        ribbon(e, run, iEnd, -lane, lane, ROAD_LIFT - 0.045, rp, ru, rc, ri, tint, bandU, 8, 0);
+        roadRibbon(e, run, iEnd, ROAD_LIFT - 0.045, rp, ru, rc, ri, tint);
         run = -1;
       };
       for (let i = 0; i + 1 < e.xs.length; i++) {
@@ -883,21 +1001,20 @@ export class OpenWorld {
       const dk = districtKindAt(cityDistricts, e.xs[e.xs.length >> 1], e.zs[e.zs.length >> 1]);
       const st = styleOf(dk);
       const swD = e.cls === RC.Highway ? 0 : sidewalkWidth(e.cls, e.street, dk ?? undefined);
-      const bandU: [number, number] = e.cls === RC.Highway ? [0.01, 0.32] : e.cls === RC.Arterial ? [0.34, 0.65] : [0.67, 0.98];
       const tint: [number, number, number] = e.cls === RC.Highway ? [0.92, 0.92, 0.95] : [1, 1, 1];
       let runStart = -1;
       const flush = (iEnd: number) => {
         if (runStart < 0 || iEnd <= runStart) { runStart = -1; return; }
         const lane = e.width / 2;
-        ribbon(e, runStart, iEnd, -lane, lane, ROAD_LIFT, rp, ru, rc, ri, tint, bandU, 8, 0);
+        roadRibbon(e, runStart, iEnd, ROAD_LIFT, rp, ru, rc, ri, tint);
         if (e.cls !== RC.Highway) {
           // Kaldırım genişliği sokak tipine ve semt kimliğine göre.
           const sw = swD;
-          ribbon(e, runStart, iEnd, lane, lane + sw, SIDEWALK_LIFT, sp, su, sc, si, [0.62, 0.61, 0.59], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -lane - sw, -lane, SIDEWALK_LIFT, sp, su, sc, si, [0.62, 0.61, 0.59], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, lane, lane + sw, SIDEWALK_LIFT, sp, su, sc, si, [0.62, 0.61, 0.59], [0, sw / 1.5], 1.5, 0);
+          ribbon(e, runStart, iEnd, -lane - sw, -lane, SIDEWALK_LIFT, sp, su, sc, si, [0.62, 0.61, 0.59], [0, sw / 1.5], 1.5, 0);
           // Bordür üst şeridi: kaldırımı yoldan ayıran ince koyu kenar.
-          ribbon(e, runStart, iEnd, lane - 0.03, lane + 0.05, SIDEWALK_LIFT + 0.01, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -lane - 0.05, -lane + 0.03, SIDEWALK_LIFT + 0.01, sp, su, sc, si, [0.55, 0.54, 0.51], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, lane - 0.03, lane + 0.05, SIDEWALK_LIFT + 0.01, sp, su, sc, si, [0.55, 0.54, 0.51], [0.25, 0.25], 100000, 25000);
+          ribbon(e, runStart, iEnd, -lane - 0.05, -lane + 0.03, SIDEWALK_LIFT + 0.01, sp, su, sc, si, [0.55, 0.54, 0.51], [0.25, 0.25], 100000, 25000);
           // Bordürün asfalt ile kaldırım arasındaki dikey yüzü.
           curbFace(e, runStart, iEnd, lane - 0.02, ROAD_LIFT - 0.01, SIDEWALK_LIFT, false, sp, su, sc, si, [0.5, 0.49, 0.46]);
           curbFace(e, runStart, iEnd, -lane + 0.02, ROAD_LIFT - 0.01, SIDEWALK_LIFT, false, sp, su, sc, si, [0.5, 0.49, 0.46]);
@@ -907,8 +1024,8 @@ export class OpenWorld {
         } else {
           // Otoban: asfaltın yanında çakıl omuz, sonra araziye inen şev yüzü.
           // Şev yüzü olmadan omzun altında açık bir çukur kalıyordu.
-          ribbon(e, runStart, iEnd, lane, lane + 1.8, ROAD_LIFT - 0.01, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
-          ribbon(e, runStart, iEnd, -lane - 1.8, -lane, ROAD_LIFT - 0.01, sp, su, sc, si, [0.62, 0.55, 0.42], [0, 0], 1, 0);
+          ribbon(e, runStart, iEnd, lane, lane + 1.8, ROAD_LIFT - 0.01, sp, su, sc, si, [0.62, 0.55, 0.42], [0.25, 0.25], 100000, 25000);
+          ribbon(e, runStart, iEnd, -lane - 1.8, -lane, ROAD_LIFT - 0.01, sp, su, sc, si, [0.62, 0.55, 0.42], [0.25, 0.25], 100000, 25000);
           curbFace(e, runStart, iEnd, lane + 1.79, TERRAIN_SHELF - 0.05, ROAD_LIFT - 0.01, true, sp, su, sc, si, [0.5, 0.5, 0.42]);
           curbFace(e, runStart, iEnd, -lane - 1.79, TERRAIN_SHELF - 0.05, ROAD_LIFT - 0.01, true, sp, su, sc, si, [0.5, 0.5, 0.42]);
         }
@@ -939,6 +1056,18 @@ export class OpenWorld {
       geo.computeVertexNormals();
       return geo;
     };
+    for (const nd of roads.nodes) {
+      if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1 || nd.edges.length < 2) continue;
+      let w = 0;
+      for (const ei of nd.edges) w = Math.max(w, roads.edges[ei].width);
+      const rr = w * 0.5 + 0.4, dy = nd.y + ROAD_LIFT + 0.012, b0 = rp.length / 3, pu = bandRange(PLAIN_BAND);
+      rp.push(nd.x, dy, nd.z); ru.push((pu[0] + pu[1]) / 2, nd.z / 8); rc.push(1, 1, 1);
+      for (let k = 0; k <= 18; k++) {
+        const an = (k / 18) * Math.PI * 2, qx = nd.x + Math.cos(an) * rr, qz = nd.z + Math.sin(an) * rr;
+        rp.push(qx, dy, qz); ru.push((pu[0] + pu[1]) / 2 + Math.cos(an) * 0.02, qz / 8); rc.push(1, 1, 1);
+      }
+      for (let k = 0; k < 18; k++) ri.push(b0, b0 + 2 + k, b0 + 1 + k);
+    }
     if (ri.length) {
       const m = new THREE.Mesh(mk(rp, ru, rc, ri), this.roadMat);
       m.receiveShadow = true; m.matrixAutoUpdate = false;
@@ -948,13 +1077,6 @@ export class OpenWorld {
       if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1 || nd.edges.length < 2) continue;
       let w = 0;
       for (const ei of nd.edges) w = Math.max(w, roads.edges[ei].width);
-      // Kavşak yaması yalnız asfalt uçlarını örtsün; eskiden kaldırımları da
-      // yutan çok büyük koyu bir daire çiziyordu ("kaldırım yok" görünümü).
-      const cg = new THREE.CircleGeometry(w * 0.5 + 0.4, 18).rotateX(-Math.PI / 2).translate(nd.x, nd.y + ROAD_LIFT + 0.004, nd.z);
-      const col: number[] = [];
-      for (let k = 0; k < cg.attributes.position.count; k++) col.push(0.24, 0.245, 0.26);
-      cg.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-      structs.push(cg.toNonIndexed());
       if (nd.edges.length < 3) continue;
       // Kavşağın her ağzında zebra: yol enine beyaz şeritler.
       const zy = nd.y + ROAD_LIFT + 0.01;
@@ -1025,7 +1147,7 @@ export class OpenWorld {
       pushTri(best.A.inner, best.B.outer, best.B.inner);
     }
     if (si.length) {
-      const m = new THREE.Mesh(mk(sp, su, sc, si), this.plainMat);
+      const m = new THREE.Mesh(mk(sp, su, sc, si), this.walkMat);
       m.receiveShadow = true; m.matrixAutoUpdate = false;
       g.add(m);
     }
@@ -1109,10 +1231,9 @@ export class OpenWorld {
       g.add(zm);
     }
     if (structs.length) {
-      const sg = mergeGeometries(structs.map((s) => { const q = s.index ? s.toNonIndexed() : s; if (!q.attributes.uv) q.deleteAttribute('uv'); return q; }), false);
+      const sg = mergeGeometries(structs.map((s) => { const q = s.index ? s.toNonIndexed() : s; if (!q.attributes.uv) q.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(q.attributes.position.count * 2), 2)); return q; }), false);
       if (sg) {
-        sg.deleteAttribute('uv');
-        const m = new THREE.Mesh(sg, this.plainMat);
+        const m = new THREE.Mesh(sg, this.structMat);
         m.receiveShadow = true; m.castShadow = false; m.matrixAutoUpdate = false;
         g.add(m);
       }
@@ -1146,6 +1267,7 @@ export class OpenWorld {
       ch.nb = bl.length;
     }
     this.addVegetation(ch, g, roads, map);
+    this.addTrails(ch, g, roads, map);
     this.group.add(g);
     this.stats.detailChunks++;
     return g;
@@ -1162,6 +1284,7 @@ export class OpenWorld {
     const yaw = Math.atan2(dx, dz), pitch = -Math.atan2(by - ay, len);
     const mat = new THREE.Matrix4().compose(new THREE.Vector3((ax + bx) / 2, (ay + by) / 2 - 0.42, (az + bz) / 2), new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ')), new THREE.Vector3(1, 1, 1));
     slab.applyMatrix4(mat);
+    scaleUV(slab, half * 2 / 2.5, (len + 0.2) / 2.5);
     const paint = (g: THREE.BufferGeometry, c: [number, number, number]) => {
       const colors: number[] = [];
       for (let k = 0; k < g.attributes.position.count; k++) colors.push(c[0], c[1], c[2]);
@@ -1172,6 +1295,7 @@ export class OpenWorld {
     for (const sd of [-1, 1]) {
       const rail = new THREE.BoxGeometry(0.26, 1.0, len + 0.1);
       const rm = new THREE.Matrix4().compose(new THREE.Vector3((ax + bx) / 2 + nx * sd * (e.width / 2 + 0.1), (ay + by) / 2 + 0.58, (az + bz) / 2 + nz * sd * (e.width / 2 + 0.1)), new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ')), new THREE.Vector3(1, 1, 1));
+      scaleUV(rail, 0.3, len / 2.5);
       rail.applyMatrix4(rm);
       out.push(paint(rail, [0.78, 0.78, 0.76]).toNonIndexed());
     }
@@ -1179,6 +1303,7 @@ export class OpenWorld {
       const gy = Math.min(map.heightAt(ax, az), ay - 2);
       const hgt = Math.max(1, ay - 0.85 - gy);
       const pier = new THREE.BoxGeometry(1.5, hgt, e.width * 0.55).translate(0, hgt / 2, 0);
+      scaleUV(pier, 0.6, hgt / 2.5);
       pier.rotateY(Math.atan2(nx, nz));
       pier.translate(ax, gy, az);
       out.push(paint(pier, [0.55, 0.55, 0.54]).toNonIndexed());
@@ -1251,6 +1376,84 @@ export class OpenWorld {
   }
 
   treeScale = 1;
+
+  private trailMaterial() {
+    if (this.trailMat) return this.trailMat;
+    const tex = canvasTexture(64, 128, (c) => {
+      const img = c.createImageData(64, 128);
+      for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) {
+        const u = (x + 0.5) / 64 * 2 - 1;
+        const edge = 1 - Math.pow(Math.abs(u), 2.4);
+        const n = fbm(x * 0.21 + 3.1, y * 0.17 + 7.7, 3);
+        const k = 0.78 + n * 0.42;
+        const i = (y * 64 + x) * 4;
+        img.data[i] = Math.min(255, 142 * k);
+        img.data[i + 1] = Math.min(255, 112 * k);
+        img.data[i + 2] = Math.min(255, 78 * k);
+        const speck = fbm(x * 0.9 + 40, y * 0.9 + 11, 2) > 0.62 ? 0.78 : 1;
+        img.data[i] *= speck; img.data[i + 1] *= speck; img.data[i + 2] *= speck;
+        img.data[i + 3] = Math.max(0, Math.min(255, edge * 330 - 40));
+      }
+      c.putImageData(img, 0, 0);
+    });
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    this.trailMat = new THREE.MeshStandardMaterial({
+      map: tex, roughness: 1, metalness: 0, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
+    });
+    return this.trailMat;
+  }
+
+  private addTrails(ch: Chunk, g: THREE.Group, roads: typeof WM.roads, map: typeof WM.map) {
+    const x0 = -HALF + ch.ci * CH, z0 = -HALF + ch.cj * CH;
+    const districts = roads.city?.districts ?? [];
+    const inPark = (x: number, z: number) => this.parks.some((p) => Math.abs(x - p.x) < p.hw + 4 && Math.abs(z - p.z) < p.hd + 4);
+    const open = (x: number, z: number) => {
+      const sf = map.surfaceAt(x, z);
+      return (sf === Surface.Grass || sf === Surface.Forest || sf === Surface.Sand) && districtKindAt(districts, x, z) === null && !inPark(x, z);
+    };
+    const trails = buildTrails({
+      x0, z0, size: CH, seed: ch.ci * 4099 + ch.cj * 1223 + 17, roads,
+      isWater: (x, z) => map.isWater(x, z) || !map.inBounds(x, z) || !open(x, z),
+      slopeAt: (x, z) => map.slopeAt(x, z),
+      blocked: (x, z, pad) => {
+        if (this.nearBuilding(ch, x, z, pad + 3)) return true;
+        for (const b of this.col.nearBoxes(x, z, pad + 4)) if (!b.rail && boxContains(b, x, z, pad)) return true;
+        for (const c of this.col.nearCircs(x, z, pad + 3)) if (Math.hypot(c.x - x, c.z - z) < c.r + pad) return true;
+        return false;
+      },
+    });
+    if (!trails.length) return;
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (const t of trails) {
+      const base = pos.length / 3;
+      let run = 0;
+      for (let i = 0; i < t.length; i++) {
+        const a = t[Math.max(0, i - 1)], b = t[Math.min(t.length - 1, i + 1)];
+        const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz) || 1;
+        const nx = -dz / l, nz = dx / l;
+        const w = 0.62 + 0.14 * Math.sin(i * 0.7 + ch.ci);
+        if (i) run += Math.hypot(t[i].x - t[i - 1].x, t[i].z - t[i - 1].z);
+        for (const sgn of [-1, 1]) {
+          const px = t[i].x + nx * w * sgn, pz = t[i].z + nz * w * sgn;
+          pos.push(px, roads.groundAt(px, pz) + 0.07, pz);
+          uv.push(sgn < 0 ? 0 : 1, run / 4);
+        }
+        if (i) {
+          const k = base + i * 2;
+          idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, this.trailMaterial());
+    m.matrixAutoUpdate = false; m.frustumCulled = true; m.renderOrder = 1;
+    g.add(m);
+  }
 
   private nearBuilding(ch: Chunk, x: number, z: number, pad = 2.5) {
     // İşletme binaları (kafe/restoran, berber, market, banka) ve ön sahaları:
@@ -1384,7 +1587,8 @@ export class OpenWorld {
     }
     this.scene.remove(this.group);
     if (this.farRoads) { this.farRoads.geometry.dispose(); this.farRoads = null; }
-    for (const m of [this.terrainMat, this.roadMat, this.plainMat, this.wallMat, this.roofMat]) m.dispose();
+    for (const m of [this.terrainMat, this.roadMat, this.walkMat, this.structMat, this.plainMat, this.wallMat, this.roofMat]) m.dispose();
+    if (this.trailMat) { this.trailMat.map?.dispose(); this.trailMat.dispose(); }
     this.noiseTex.dispose();
     disposeArchMaterials(this.archMats);
     this.lampGeo.dispose();
