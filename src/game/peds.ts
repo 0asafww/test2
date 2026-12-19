@@ -5,7 +5,7 @@ import { WM } from './worldmap';
 import type { Zebra } from './roadnet';
 import { clamp, damp, angleDiff, resolveCircle, groundHeight, inBounds, lineBlocked, rand, WATER_Y, waterDepth } from './physics';
 import { rayCar } from './vehicles';
-import { setShadow } from './glbmodels';
+import { setShadow, animLodStep } from './glbmodels';
 import { gaitHuman } from './models';
 import { styleOf } from './districtstyle';
 import { routineGoal, stayUntil } from './life';
@@ -605,7 +605,13 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   // sonra yüzdme durumu yeniden ölçülür.
   p.y = swimming ? WATER_Y - 0.22 : groundHeight(p.x, p.z);
 
-  // ----------------------------------------------------------- animasyon
+  // ----------------------------------------------------------- görünürlük + animasyon
+  // Kamera mesafesi + frustum: görünmeyen NPC'nin iskeleti hiç güncellenmez.
+  const cdx = p.x - g.camera.position.x, cdz = p.z - g.camera.position.z;
+  const cd2 = cdx * cdx + cdz * cdz;
+  const pedFar = Math.min(g.isTouch ? 105 : 150, 85 + g.gfx.dist * 0.08);
+  const visible = cd2 < 400 || (cd2 < pedFar * pedFar && g.inView(p.x, p.y + 1.1, p.z, 1.6));
+  p.model.group.visible = visible;
   const sp = Math.hypot(p.vx, p.vz);
   const sw = Math.sin(p.phase * (3 + sp * 1.5)) * clamp(sp * 0.18, 0, 0.9);
   let rigX = 0, rigY = 0, rigZ = 0;
@@ -678,7 +684,7 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   m.rig.position.z = rigZ;
   m.rig.rotation.x = (m.anim ? rigX : m.rig.rotation.x + rigX) + (p.state === 'flee' && !swimming ? 0.18 : 0);
   m.group.position.set(p.x, p.y, p.z); m.group.rotation.y = p.yaw;
-  if (m.anim) {
+  if (m.anim && visible) {
     const an = m.anim;
     if (swimming || p.kind === 'swimmer') an.play('walk', 1.4);
     else if (p.state === 'lie') an.play('idle', 0.6);
@@ -687,17 +693,14 @@ export function stepPed(g: Game, p: Ped, dt: number) {
     else an.play('idle', 1);
     an.pose = p.script?.arrived && p.script.pose && p.script.pose !== 'none' ? p.script.pose : (p.reachT ?? 0) > 0 ? 'aim' : aiming ? 'aim' : p.state === 'surrender' ? 'up' : p.state === 'phone' ? 'phone' : p.state === 'cower' ? 'cower' : 'none';
     an.pitch = p.aimPitch;
-    // animasyon LOD: 3 kademe — <60 m her kare, 60-90 m 2 karede bir, >90 m 4 karede bir
-    // (iskelet güncellemesi CPU'yu yer; uzak NPC'nin pozu kaba güncellenir, görünüm aynı)
-    const dx = p.x - g.pl.x, dz = p.z - g.pl.z;
-    const dd2 = dx * dx + dz * dz;
-    if (dd2 > 8100) {
+    // animasyon LOD: mesafeye göre kademeli (glbmodels.animLodStep) — yakın her kare,
+    // uzak biriken dt ile seyrek; zaman tabanlı olduğu için kare hızına takılmaz.
+    const step = animLodStep(cd2);
+    if (step <= 0) { p.lodT = 0; an.update(dt); }
+    else {
       p.lodT = (p.lodT ?? 0) + dt;
-      if (((p.id + Math.floor(performance.now() / 64)) & 3) === 0) { an.update(p.lodT); p.lodT = 0; }
-    } else if (dd2 > 3600) {
-      p.lodT = (p.lodT ?? 0) + dt;
-      if (((p.id + Math.floor(performance.now() / 16)) & 1) === 0) { an.update(p.lodT); p.lodT = 0; }
-    } else { p.lodT = 0; an.update(dt); }
+      if (p.lodT >= step) { an.update(p.lodT); p.lodT = 0; }
+    }
   }
   // yakın NPC adımları: 12 m içinde duyulur (ses motoru kategori tavanıyla sınırlar)
   if (sp > 0.6 && !swimming) {
@@ -708,18 +711,11 @@ export function stepPed(g: Game, p: Ped, dt: number) {
       if (sdx * sdx + sdz * sdz < 144) g.audio.footstep(sp > 3.6, p.x < -338 ? 'sand' : 'stone', { x: p.x, y: p.y + 0.1, z: p.z });
     }
   }
-  // mesafe LOD: 150 m ötede hiç çizilmez, 40 m ötede gölge atmaz (gölge geçişi üçte bire iner)
-  const cdx = p.x - g.camera.position.x, cdz = p.z - g.camera.position.z;
-  const cd2 = cdx * cdx + cdz * cdz;
+  // mesafe LOD: 40 m ötede gölge atmaz (gölge geçişi üçte bire iner); görünürlük yukarıda
+  // frustum + mesafeyle verildi.
   // Çömelme: siperdeyken VE eğil-duruşundayken model alçalır (crouch hissi).
   const crouch = p.state === 'cover' || p.stance === 'crouch' ? 0.72 : 1;
   p.model.group.scale.y = (p.model.group.scale.y || 1) + (crouch - (p.model.group.scale.y || 1)) * Math.min(1, dt * 6);
-  // Akıllı görünürlük: mesafe (kaliteye göre, telefonda daha sıkı) + frustum konisi
-  // (kamera arkasındaki ped çizilmez — eskiden 150 m çemberin tamamı görünürdü)
-  const dcam = Math.sqrt(cd2) || 1;
-  const camDot = (cdx * g.camDir.x + cdz * g.camDir.z) / dcam;
-  const pedFar = Math.min(g.isTouch ? 105 : 150, 85 + g.gfx.dist * 0.08);
-  p.model.group.visible = cd2 < 400 || (cd2 < pedFar * pedFar && camDot > 0.3);
   setShadow(p.model.group, cd2 < 1600);
   // Aksesuar (şapka/gözlük/çanta) 50 m ötesinde gizlenir: ped başına ~3 çizim çağrısı kazanç
   p.gearT = (p.gearT ?? 0) - dt;

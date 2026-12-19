@@ -32,7 +32,7 @@ export class GodraysPass extends Pass {
   /** Işın hedefinin tam çözünürlüğe oranı. */
   private scale: number;
 
-  constructor(scale = 0.5) {
+  constructor(scale = 0.4) {
     super();
     this.scale = scale;
     this.rt = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, stencilBuffer: false });
@@ -97,11 +97,11 @@ export class GodraysPass extends Pass {
   }
 
   render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
-    // 1) Işınlar: girdi tam çözünürlüklü kare, çıktı yarım çözünürlüklü hedef.
+    // 1) Işınlar: girdi tam çözünürlüklü kare, çıktı düşük çözünürlüklü hedef.
+    // Tam ekran dörtgen hedefin her pikselini yazar; ayrıca clear gerekmez.
     this.rayUniforms.tDiffuse.value = readBuffer.texture;
     this.quad.material = this.rayMat;
     renderer.setRenderTarget(this.rt);
-    renderer.clear();
     this.quad.render(renderer);
     // 2) Birleştir: taban + ışınlar, tam çözünürlükte.
     this.compMat.uniforms.tDiffuse.value = readBuffer.texture;

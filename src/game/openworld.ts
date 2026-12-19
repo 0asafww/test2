@@ -37,6 +37,8 @@ interface Chunk {
   terrain: THREE.Mesh | null; lod: number;
   detail: THREE.Group | null;
   bg: THREE.Group | null; blod: number;
+  /** Küçük bitkiler (çalı/çiçek/ot): uzakta gizlenir. */
+  vegNear: THREE.Mesh | null;
   nb: number; nt: number;
   lamps?: { im: THREE.InstancedMesh; pts: [number, number, number, number, number][] };
 }
@@ -684,7 +686,7 @@ export class OpenWorld {
     this.seats = this.makeSeats();
     this.buildChunkIndex();
     for (let cj = 0; cj < NCH; cj++) for (let ci = 0; ci < NCH; ci++) {
-      this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null, bg: null, blod: -1, nb: 0, nt: 0 });
+      this.chunks.push({ ci, cj, cx: -HALF + (ci + 0.5) * CH, cz: -HALF + (cj + 0.5) * CH, terrain: null, lod: -1, detail: null, bg: null, blod: -1, vegNear: null, nb: 0, nt: 0 });
     }
     this.buildWater();
     this.farRoads = this.buildFarRoads();
@@ -1269,6 +1271,7 @@ export class OpenWorld {
       const n = res.trees + res.palms;
       this.stats.trees += n; this.stats.palms = Math.max(this.stats.palms, 0) + res.palms; ch.nt += n;
     }
+    if (res.near) { g.add(res.near); ch.vegNear = res.near; }
     // Ağaç gövdeleri katı: ağacın içinden geçilmez (gövde çapı kadar itme).
     for (const t of res.trunks) {
       const gy = roads.groundAt(t.x, t.z);
@@ -1364,6 +1367,8 @@ export class OpenWorld {
     }
     for (const c of this._chunkOrder) {
       const d = Math.hypot(c.cx - px, c.cz - pz);
+      // Küçük bitkiler (çalı/çiçek/ot) uzak chunk'ta çizilmez: üçgen yükü ciddi düşer.
+      if (c.vegNear) c.vegNear.visible = d < 150;
       const lod = this.lodFor(d);
       if (c.lod !== lod && ops < budget) {
         if (c.terrain) { this.group.remove(c.terrain); c.terrain.geometry.dispose(); this.stats.terrainTris = Math.max(0, this.stats.terrainTris - (c.terrain.geometry.index?.count ?? 0) / 3); }
@@ -1392,7 +1397,7 @@ export class OpenWorld {
 
   private disposeDetail(c: Chunk) {
     if (!c.detail) return;
-    c.bg = null; c.blod = -1;
+    c.bg = null; c.blod = -1; c.vegNear = null;
     this.group.remove(c.detail);
     c.detail.traverse((o) => {
       const m = o as THREE.Mesh;

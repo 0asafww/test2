@@ -12,7 +12,7 @@ import { sidewalkWidth } from './urbanlayout';
 import { districtKindAt } from './districtstyle';
 import type { Parcel } from './urbanparcels';
 import { groundHeight, rand, clamp } from './physics';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeStaticChunked } from './architecture';
 import { propGeo, propMaterial } from './streetprops';
 import type { Car, Ped } from './types';
 import { ROADS } from './roadgraph';
@@ -142,38 +142,14 @@ export class Jobs {
 
   /**
    * Sabit meslek yapılarını (duraklar, pizza şubeleri, depolar, kargo, çekici)
-   * materyal + öznitelik düzeni başına tek geometride birleştirir. Görünüm ve
-   * çarpışmalar aynı kalır; yüzlerce küçük kutu yerine ~materyal sayısı kadar
-   * çizim çağrısı yapılır. Çalışırken oluşan/silinebilen parçalar (ganimet,
-   * koliler, çöp poşetleri, elde taşınan kutu) birleştirmenin dışında kalır.
+   * uzamsal chunk + materyal + öznitelik düzeni başına tek geometride birleştirir.
+   * Görünüm ve çarpışmalar aynı kalır; chunk'lar ayrı sınır küresi taşıdığından
+   * kamera frustum'u ekran dışındaki yapıları tamamen atlar. Çalışırken oluşan/
+   * silinebilen parçalar (`userData.dyn`: ganimet, koliler, çöp poşetleri)
+   * birleştirmenin dışında kalır.
    */
   private mergeStatic() {
-    interface Grp { mat: THREE.Material; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }
-    const grp = new Map<string, Grp>();
-    for (const ch of this.group.children) {
-      const m = ch as THREE.Mesh;
-      if (!m.isMesh || m.userData.dyn) continue;
-      const geo = m.geometry;
-      const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material;
-      const sig = Object.keys(geo.attributes).sort().join(',') + (geo.index ? ':i' : ':n');
-      const key = mat.uuid + '|' + sig;
-      let gr = grp.get(key);
-      if (!gr) grp.set(key, (gr = { mat, cast: m.castShadow, receive: m.receiveShadow, geos: [], meshes: [] }));
-      m.updateMatrix();
-      gr.geos.push(geo.clone().applyMatrix4(m.matrix));
-      gr.meshes.push(m);
-    }
-    for (const gr of grp.values()) {
-      if (gr.meshes.length < 2) { for (const g of gr.geos) g.dispose(); continue; }
-      const merged = mergeGeometries(gr.geos, false);
-      for (const g of gr.geos) g.dispose();
-      if (!merged) continue;
-      merged.computeBoundingSphere();
-      for (const m of gr.meshes) { this.group.remove(m); m.geometry.dispose(); }
-      const mesh = new THREE.Mesh(merged, gr.mat);
-      mesh.castShadow = gr.cast; mesh.receiveShadow = gr.receive; mesh.matrixAutoUpdate = false;
-      this.group.add(mesh);
-    }
+    mergeStaticChunked(this.group, { chunk: 96, disposeSrc: true });
   }
 
   // ---------------------------------------------------------------- kalıcı seviye

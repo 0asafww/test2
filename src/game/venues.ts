@@ -3,20 +3,27 @@ import { WM } from './worldmap';
 import * as THREE from 'three';
 import type { Game } from './Game';
 import { VENUES, type VenueId } from './physics';
-import { buildCivicExterior } from './architecture';
+import { buildCivicExterior, mergeStaticChunked } from './architecture';
 import { SITES, siteByVenue } from './sitemap';
 import { ROOMS } from './venuedef';
 import { cloneProp, makeHumanQ } from './glbmodels';
 import type { HumanModel } from './models';
 import { HOUSES } from './housing';
 import { makeExitDoor } from './exitdoor';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void, rep: [number, number]) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d')!);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...rep); t.anisotropy = 4; return t;
 }
-const std = (color: number, rough = 0.7, metal = 0) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+// Materyal önbelleği: odalardaki yüzlerce kutu aynı renk/parametreyle aynı materyali paylaşır
+// (bellek + shader programı tasarrufu; birleştirme de aynı materyali tek mesh'e indirir).
+const stdCache = new Map<string, THREE.MeshStandardMaterial>();
+const std = (color: number, rough = 0.7, metal = 0) => {
+  const k = `${color}|${rough}|${metal}`;
+  let m = stdCache.get(k);
+  if (!m) { m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }); stdCache.set(k, m); }
+  return m;
+};
 
 export class Venues {
   group = new THREE.Group();
@@ -50,6 +57,10 @@ export class Venues {
   private homeFloor: THREE.MeshStandardMaterial | null = null;
   constructor(private g: Game) {
     (Object.keys(VENUES) as VenueId[]).forEach((id) => this.build(id));
+    // İç mekânlar: oda başına sabit mobilya/yapı parçaları materyal başına tek mesh'e
+    // birleştirilir (içerideyken çizim çağrısı ciddi düşer). İnsan modelleri ve
+    // hareketli/oynak parçalar `dyn` işaretli olduğundan dışarıda kalır.
+    for (const G of this.interiors.values()) mergeStaticChunked(G, { chunk: 0, disposeSrc: true });
     this.buildExteriors();
     g.scene.add(this.group);
   }
@@ -90,38 +101,15 @@ export class Venues {
     this.mergeExteriors();
   }
   /** Dış cepheler (bina kabukları, otopark apronu, çizgiler, kapı lambaları) sabittir:
-   *  materyal başına tek geometride birleştirilir. Görünüm aynı kalır, çizim çağrısı
-   *  yüzlerce küçük mesh yerine ~materyal sayısına iner. İç mekân grupları ayrı kalır. */
+   *  uzamsal chunk (96 m) + materyal başına tek geometride birleştirilir. Görünüm
+   *  aynı kalır; tek dev mesh yerine chunk'lar ayrı sınır küresi taşır ve kamera
+   *  frustum'u ekran dışındaki binaları tamamen atlar. İç mekân grupları ayrı kalır. */
   private mergeExteriors() {
-    const inner = new Set<THREE.Object3D>(this.interiors.values());
-    const roots = this.group.children.filter((ch) => !inner.has(ch));
-    if (!roots.length) return;
-    this.group.updateMatrixWorld(true);
-    interface Grp { mat: THREE.Material; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[] }
-    const grp = new Map<string, Grp>();
-    for (const root of roots) {
-      root.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-        const geo = m.geometry as THREE.BufferGeometry;
-        const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.Material;
-        const sig = Object.keys(geo.attributes).sort().join(',') + (geo.index ? ':i' : ':n');
-        const key = mat.uuid + '|' + sig;
-        let g = grp.get(key);
-        if (!g) grp.set(key, (g = { mat, cast: m.castShadow, receive: m.receiveShadow, geos: [] }));
-        g.geos.push(geo.clone().applyMatrix4(m.matrixWorld));
-      });
-    }
-    for (const root of roots) this.group.remove(root);
-    for (const g of grp.values()) {
-      const merged = g.geos.length === 1 ? g.geos[0] : mergeGeometries(g.geos, false);
-      if (merged !== g.geos[0]) for (const q of g.geos) q.dispose();
-      if (!merged) continue;
-      merged.computeBoundingSphere();
-      const mesh = new THREE.Mesh(merged, g.mat);
-      mesh.castShadow = g.cast; mesh.receiveShadow = g.receive; mesh.matrixAutoUpdate = false;
-      this.group.add(mesh);
-    }
+    mergeStaticChunked(this.group, {
+      chunk: 96,
+      skip: (o) => !!o.userData?.venueInterior,
+      disposeSrc: true,
+    });
   }
   get inside() { return this.current !== null; }
   update(dt: number) {
@@ -157,7 +145,7 @@ export class Venues {
         m.group.position.set(X + dx, 0.04, Z + dz);
         m.group.rotation.y = Math.atan2(-dx, -dz) + Math.PI;
         m.anim?.play('idle', 1); m.anim?.update(0.1);
-        m.group.visible = false;
+        m.group.visible = false; m.group.userData.dyn = true;
         (this.interiors.get('club') ?? this.group).add(m.group);
         this.dancers.push({ m, x: X + dx, z: Z + dz, ph: k * 1.3 + i * 0.2, sp: 0.85 + (k % 3) * 0.12 });
       } catch { /* model yoksa pist boş kalır */ }
@@ -186,6 +174,7 @@ export class Venues {
       m.group.position.set(X + s.at[0], 0.04, Z + s.at[1]);
       m.group.rotation.y = 0;
       m.anim!.play('idle', 1); m.anim!.update(0.05);
+      m.group.userData.dyn = true;
       (this.interiors.get(id) ?? this.group).add(m.group);
       this.staff.push({ id, m });
     } catch { /* model yoksa mekan boş kalsın */ }
@@ -436,7 +425,7 @@ export class Venues {
   }
 
   private build(id: VenueId) {
-    const g = this.g, V = VENUES[id], G = new THREE.Group(); G.visible = false; this.interiors.set(id, G); this.group.add(G);
+    const g = this.g, V = VENUES[id], G = new THREE.Group(); G.visible = false; G.userData.venueInterior = true; this.interiors.set(id, G); this.group.add(G);
     const { x: X, z: Z, hx, hz } = V, H = 3.6, col = g.col;
     const def = ROOMS[id];
     const floorT = def
@@ -613,7 +602,7 @@ export class Venues {
       for (let r = 0; r < 4; r++) { box(hx * 2 - 2, 0.05, 0.6, 0, 0.6 + r * 0.65, -hz + 0.4, std(0xdcd3c4, 0.8)); for (let i = -6; i <= 6; i++) box(0.7, 0.2, 0.5, i * 1.4, 0.72 + r * 0.65, -hz + 0.4, std(cols[(i + r + 8) % cols.length], 0.95)); }
       // manken: oyunun kıyafet modelleri ayakta
       ['m_Casual2', 'm_Punk', 'm_Beach', 'm_Worker', 'm_Suit'].forEach((f, i) => { try {
-        const m = makeHumanQ(f, { skin: 0xd9a37e, hair: 0x2a1c12, scale: 0.98 }); m.group.position.set(X - 8 + i * 4, 0.04, Z - hz + 2.4); m.group.rotation.y = 0; m.anim!.play('idle', 1); m.anim!.update(0.05); G.add(m.group); this.mannequins.push(m);
+        const m = makeHumanQ(f, { skin: 0xd9a37e, hair: 0x2a1c12, scale: 0.98 }); m.group.position.set(X - 8 + i * 4, 0.04, Z - hz + 2.4); m.group.rotation.y = 0; m.anim!.play('idle', 1); m.anim!.update(0.05); m.group.userData.dyn = true; G.add(m.group); this.mannequins.push(m);
         box(1.2, 0.08, 1.2, -8 + i * 4, 0.05, -hz + 2.4, std(0xdcd3c4, 0.5)); solid(-8 + i * 4 - 0.6, -8 + i * 4 + 0.6, -hz + 1.8, -hz + 3.0, 1.0);
       } catch { /* */ } });
       // kasa + ayna
@@ -626,7 +615,8 @@ export class Venues {
     } else {
       // ---- OYUNCUNUN EVİ: dört bölmeli daire (yatak odası · banyo · mutfak · salon)
       sign('EV', '#2b2118', '#ffd9a0', 3);
-      const paint = std(0xd9cdb8, 0.92), tileM = std(0xdfe6ea, 0.5), trim = std(0xf2ece2, 0.7);
+      // Ev duvarı rengi sahip olunan eve göre değişir: bu materyal önbellekten DEĞİL, ayrı üretilir.
+      const paint = new THREE.MeshStandardMaterial({ color: 0xd9cdb8, roughness: 0.92 }), tileM = std(0xdfe6ea, 0.5), trim = std(0xf2ece2, 0.7);
       // Ev içi malzemeleri: sahip olunan evin paleti enter'da buraya uygulanır.
       this.homeWall = wm; this.homePaint = paint; this.homeFloor = floor.material as THREE.MeshStandardMaterial;
       const part = (w: number, h: number, d: number, x: number, y: number, z: number) => box(w, h, d, x, y, z, paint);
