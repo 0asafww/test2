@@ -457,14 +457,16 @@ export function vegMaterial() {
       shader.uniforms.uWind = { value: 1 };
       vegWindUniforms.uTime = shader.uniforms.uTime;
       vegWindUniforms.uWind = shader.uniforms.uWind;
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime, uWind;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
         float _h = max(0.0, transformed.y);
         float _sway = sin(uTime*1.7 + transformed.x*0.35 + transformed.z*0.27) * 0.06 * _h * uWind;
         transformed.x += _sway;
         transformed.z += _sway * 0.35;`
-      );
+        );
     };
     extendVeg(sharedMat);
   }

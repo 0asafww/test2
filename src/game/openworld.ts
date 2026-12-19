@@ -14,6 +14,7 @@ import { houseSites } from './housing';
 import { districtKindAt, styleOf, EMPTY_PARCEL_USES, roadEnds, sidewalkCorners, type SidewalkCorner } from './districtstyle';
 import { UrbanBatch, drawParcel } from './urbanrender';
 import { SignalSystem } from './signals';
+import { buildRoadDecals } from './roaddetail';
 import { siteBlocks } from './sitemap';
 
 type ParkSite = { x: number; z: number; hw: number; hd: number; y: number; seed: number };
@@ -1004,6 +1005,21 @@ export class OpenWorld {
       const m = new THREE.Mesh(mk(rp, ru, rc, ri), this.roadMat);
       m.receiveShadow = true; m.matrixAutoUpdate = false;
       g.add(m);
+    }
+    // Yol yüzeyi detayları (rögar kapağı, asfalt yaması, yağmur ızgarası):
+    // chunk'a komşu kenarlardan üretilir, asfaltın 8 mm üstünde; statik
+    // parçalarla birlikte tek mesh'e birleşir.
+    {
+      const dec = buildRoadDecals({ x0, z0, size: CH, edges: this.edgeChunks.get(ck) ?? [] });
+      if (dec) {
+        const dg = new THREE.BufferGeometry();
+        dg.setAttribute('position', new THREE.Float32BufferAttribute(dec.pos, 3));
+        dg.setAttribute('normal', new THREE.Float32BufferAttribute(dec.nor, 3));
+        dg.setAttribute('color', new THREE.Float32BufferAttribute(dec.col, 3));
+        dg.setIndex(dec.idx);
+        dg.computeBoundingSphere();
+        structs.push(dg);
+      }
     }
     for (const nd of this.nodeChunks.get(ck) ?? []) {
       if (nd.x < x0 || nd.x >= x1 || nd.z < z0 || nd.z >= z1 || nd.edges.length < 2) continue;

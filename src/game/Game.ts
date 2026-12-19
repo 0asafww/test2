@@ -1050,6 +1050,32 @@ export class Game {
   }
   pkgPos: [number, number][] = [];
   private splashT = 0;
+  private sprayT = 0;
+  /** Yağmurda tekerleklerden su spreyi: yalnız görünen, hızlı araçlardan;
+   *  10 Hz'de tek parçacık (partikül havuzu sınırlı, aşırı yük olmaz). */
+  private updateWetSpray(dt: number) {
+    const wet = this.weather ? this.weather.k : 0;
+    if (wet < 0.25) return;
+    this.sprayT -= dt;
+    if (this.sprayT > 0) return;
+    this.sprayT = 0.1;
+    const pl = this.pl;
+    for (const c of this.cars) {
+      if (c.dead || c.type === 'boat' || c.type === 'moto') continue;
+      const sp = Math.hypot(c.vx, c.vz);
+      if (sp < 9) continue;
+      if (c !== this.inCar && !c.model.group.visible) continue;
+      if (Math.hypot(c.x - pl.x, c.z - pl.z) > 55) continue;
+      const fx = c.vx / sp, fz = c.vz / sp, nx = -fz, nz = fx;
+      const side = Math.random() < 0.5 ? 1 : -1;
+      const wx = c.x - fx * c.halfLen * 0.7 + nx * side * c.halfW * 0.75;
+      const wz = c.z - fz * c.halfLen * 0.7 + nz * side * c.halfW * 0.75;
+      this.fx.smokePuff(wx, c.y + 0.16, wz,
+        -fx * 1.2 + nx * side * 0.4, 0.5, -fz * 1.2 + nz * side * 0.4,
+        0.5 + Math.min(0.5, sp * 0.012), 0.4 + Math.random() * 0.25, 0xdde8f2,
+        Math.min(0.38, 0.16 + sp * 0.006) * wet);
+    }
+  }
   private sidewalkSpot(minD: number, maxD: number) {
     for (let t = 0; t < 6; t++) {
       const r = ROADS.randomSpot(this.pl.x, this.pl.z, minD, maxD, 30, false);
@@ -1344,6 +1370,7 @@ export class Game {
       stepCar(this, c, dt);
     }
     probe.end('cars');
+    this.updateWetSpray(dt);
     // motosiklet: virajda GERÇEK yatış (vehicles.ts: yanal ivme → atan(ivme/g)),
     // gazda ön kaldırır, hızda süspansiyon hafifçe çöker
     for (const c of this.cars) if (c.type === 'moto') {

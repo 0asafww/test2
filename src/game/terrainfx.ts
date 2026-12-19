@@ -108,6 +108,18 @@ const DETAIL = `
   diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.85, 0.88, 0.78), farFade * 0.45);
   // Hafif nem/ıslaklık: yakın planda çim parlaklığı.
   diffuseColor.rgb *= 1.0 + (1.0 - farFade) * 0.05;
+  // Eğim tabanlı kaya geçişi: dik yamaçlar çıplak kayaya döner; çim alanları
+  // yalnız eğim arttıkça kaya rengine karışır (çimen duvarı oluşmaz).
+  float slope = 1.0 - clamp(vWN.y, 0.0, 1.0);
+  float rock = smoothstep(0.26, 0.58, slope) * (0.62 + 0.38 * smoothstep(0.3, 0.72, na.b));
+  vec3 rockCol = vec3(0.225, 0.22, 0.205) * (0.78 + na.r * 0.55);
+  diffuseColor.rgb = mix(diffuseColor.rgb, rockCol, rock * 0.74 * (0.75 + 0.25 * green));
+  // Kaya çatlakları ve taş yamaları (yakın planda, yalnız kayada).
+  float crack = smoothstep(0.54, 0.86, nc.r) * rock * nearK;
+  diffuseColor.rgb *= 1.0 - crack * 0.3;
+  // Kuru ot ve toprak lekeleri: çim alanlarında seyrek, doğal renk geçişi.
+  float soil = smoothstep(0.63, 0.88, nd.b) * green * midK;
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.62, 0.46) + vec3(0.02, 0.014, 0.006), soil * 0.26);
 }
 `;
 
@@ -162,11 +174,12 @@ export function patchTerrain(mat: THREE.MeshStandardMaterial, noise: THREE.Textu
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNoise = { value: noise };
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvWN = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nuniform sampler2D uNoise;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;\nuniform sampler2D uNoise;')
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DETAIL);
   };
-  mat.customProgramCacheKey = () => 'terrainfx2';
+  mat.customProgramCacheKey = () => 'terrainfx3';
 }

@@ -200,7 +200,7 @@ export class World {
       },
       vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.0); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
       fragmentShader: `
-        varying vec3 vW; uniform float uTime,uNight; uniform vec3 uDeep,uShallow,uSkyTop,uSkyHor,uSunDir,uSunCol,uFog; uniform sampler2D uShore; uniform float uFx;
+        varying vec3 vW; uniform float uTime,uNight,uWQ; uniform vec3 uDeep,uShallow,uSkyTop,uSkyHor,uSunDir,uSunCol,uFog; uniform sampler2D uShore; uniform float uFx;
         float wave(vec2 p, vec2 d, float k, float sp){ return dot(p,d)*k+uTime*sp; }
         void main(){
           vec2 p=vW.xz;
