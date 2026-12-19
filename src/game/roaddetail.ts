@@ -36,7 +36,7 @@ function tri(o: RoadDecalData, a: [number, number, number], b: [number, number, 
   o.idx.push(base, base + 1, base + 2);
 }
 function disc(o: RoadDecalData, x: number, y: number, z: number, r: number, n: number, c: C3) {
-  const cy = [x, y, z];
+  const cy: [number, number, number] = [x, y, z];
   for (let i = 0; i < n; i++) {
     const a0 = (i / n) * 6.2832, a1 = ((i + 1) / n) * 6.2832;
     tri(o, cy,
