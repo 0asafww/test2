@@ -189,6 +189,11 @@ function stepBoat(g: Game, c: Car, dt: number) {
   }
   if (c.dead && !c.exploded) { c.burn += dt; if (c.burn > 3.2) g.explode(c.x, c.y + 0.8, c.z, 9.5, 120, c.lastHit > 0 ? 'player' : 'world', c); }
   if (c.exploded) { c.sink = (c.sink ?? 0) + dt; m.group.position.y -= Math.min(2.5, c.sink * 0.6); }
+  {
+    const dc = Math.hypot(c.x - g.camera.position.x, c.z - g.camera.position.z);
+    const carFar = Math.min(320, 170 + g.gfx.dist * 0.17);
+    m.group.visible = dc < 40 || c === g.inCar || (dc < carFar && g.inView(c.x, c.y + 1, c.z, 5));
+  }
 }
 
 export function stepCar(g: Game, c: Car, dt: number) {
@@ -351,12 +356,12 @@ export function stepCar(g: Game, c: Car, dt: number) {
   (m.tail.color as THREE.Color).copy(c.dead ? TAIL_OFF : brake > 0.2 || reversing || (c.driver === 'player' && g.keys.has('Space')) ? TAIL_ON : lights ? TAIL_DIM : TAIL_OFF);
   const near = Math.hypot(c.x - g.camera.position.x, c.z - g.camera.position.z) < 110;
   setShadow(m.group, near);
-  // Akıllı görünürlük: mesafe (kaliteye göre) + frustum konisi — kamera arkasındaki uzak araç çizilmez
+  // Akıllı görünürlük: yakınlık + kaliteye göre mesafe + kamera frustum'u birlikte.
+  // Araç kadraj dışındayken (kamera arkası/yanı) veya çok uzaktayken hiç çizilmez.
   {
-    const dcx = c.x - g.camera.position.x, dcz = c.z - g.camera.position.z, dc = Math.hypot(dcx, dcz) || 1;
-    const dot = (dcx * g.camDir.x + dcz * g.camDir.z) / dc;
+    const dc = Math.hypot(c.x - g.camera.position.x, c.z - g.camera.position.z);
     const carFar = Math.min(320, 170 + g.gfx.dist * 0.17);
-    m.group.visible = dc < 40 || (dc < carFar && dot > 0.26);
+    m.group.visible = dc < 40 || c === g.inCar || (dc < carFar && g.inView(c.x, c.y + 1, c.z, Math.max(c.halfLen, c.halfW) + 1.5));
   }
   for (const b of m.beams) b.visible = lights && near;
   if (m.glow) (m.glow.material as THREE.MeshBasicMaterial).opacity = (c.dead ? 0 : 0.1 + 0.4 * night) * (occupied ? 1 : 0.5);

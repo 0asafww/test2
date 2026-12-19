@@ -46,6 +46,9 @@ export function applyGfx(g: Game) {
   FXU.uFx.value = gf.preset === 'high' ? 2 : gf.preset === 'medium' ? 1 : 0;
   g.renderer.shadowMap.autoUpdate = false;
   g.renderer.shadowMap.needsUpdate = true;
+  // Sade mod (composer kapalı) doğrudan ekrana çizer; composer kullanılmayacaksa hedefleri hiç kurma.
+  const useComposer = gf.preset !== 'lowest';
+  g.useComposer = useComposer;
   const pr = (g.isTouch ? 1 : Math.min(window.devicePixelRatio || 1, gf.dpr)) * gf.scale;
   // Yalnız gerçekten değişen boyut/oran için render hedeflerini yeniden kur (ucuz yol: sık çağrılar atlanır)
   if (pr !== g.lastPr || w !== g.lastW || h !== g.lastH) {
@@ -53,7 +56,7 @@ export function applyGfx(g: Game) {
     g.renderer.setPixelRatio(pr); g.renderer.setSize(w, h, false);
     // Post-process kapalıysa (telefon/iOS) hedefleri HİÇ yeniden kurma: dönüşte
     // HalfFloat/MSAA hedeflerini söküp takmak iOS'ta GPU bağlamını öldürüyordu (çökme).
-    if (g.composerOk) {
+    if (g.composerOk && useComposer) {
       try { g.composer!.setPixelRatio(pr); g.composer!.setSize(w, h); }
       catch (e) { console.warn('[gfx] composer boyutlandıramadı, sade moda geçildi', e); g.composerOk = false; }
       const ppw = Math.max(1, Math.round(w * pr)), pph = Math.max(1, Math.round(h * pr));
@@ -68,17 +71,18 @@ export function applyGfx(g: Game) {
   if (g.grade) (g.grade.uniforms.uPx.value as THREE.Vector2).set(1 / pw, 1 / ph);
   // Kullanıcı sonradan AO/SSR/godrays/FXAA açarsa geçişler burada (tembel) kurulur.
   g.ensurePasses();
-  if (g.bloom) g.bloom.enabled = gf.bloom;
-  if (g.smaa) g.smaa.enabled = gf.smaa;
-  if (g.gtao) g.gtao.enabled = !!gf.ao && g.composerOk;
-  if (g.ssr) g.ssr.enabled = !!gf.ssr && g.composerOk;
-  if (g.godraysPass) { g.godraysPass.enabled = !!gf.godrays && g.composerOk; g.godraysPass.setSize(pw, ph); }
+  // Efekt geçişleri yalnız composer gerçekten kullanılacaksa açılır (sade modda boşuna geçiş yok).
+  const ppOn = g.composerOk && g.useComposer;
+  if (g.bloom) g.bloom.enabled = gf.bloom && ppOn;
+  if (g.smaa) g.smaa.enabled = gf.smaa && ppOn;
+  if (g.gtao) g.gtao.enabled = !!gf.ao && ppOn;
+  if (g.ssr) g.ssr.enabled = !!gf.ssr && ppOn;
+  if (g.godraysPass) { g.godraysPass.enabled = !!gf.godrays && ppOn; g.godraysPass.setSize(pw, ph); }
   // FXAA: yalnız SMAA kapalıyken ve kenar yumuşatma hiç yoksa anlamlıdır.
-  if (g.fxaa) g.fxaa.enabled = !gf.smaa && gf.msaa === 0 && g.composerOk;
+  if (g.fxaa) g.fxaa.enabled = !gf.smaa && gf.msaa === 0 && ppOn;
   // Gölge yumuşaklığı: Orta PCF, Yüksek PCFSoft.
   g.renderer.shadowMap.type = gf.shadows >= 2 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   if (g.grade) g.grade.uniforms.lite.value = (gf.preset === 'low' || gf.preset === 'lowest') ? 1 : 0;
-  g.useComposer = gf.preset !== 'lowest';
   const sun = g.world.sun;
   const csmOn = !!g.csm && gf.shadows >= 2;
   if (g.csm) for (const l of g.csm.lights) { l.castShadow = csmOn; l.visible = csmOn; }

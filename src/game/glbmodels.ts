@@ -12,7 +12,7 @@ import { makeGun, beamMat, beamGeo, addHeadlightFX, setQCarFactory, type HumanMo
 // Quaternius (CC0) düşük çokgenli insan/araç paketleri: dosya adı -> URL (çok dosyalı çıktıda ayrı yüklenir)
 const Q_URLS = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob('../assets/models/{m,w,c,k,f}_*.glb', { query: '?url', import: 'default', eager: true });
 
-interface Pack { city: GLTF; q: Record<string, GLTF> }
+interface Pack { q: Record<string, GLTF> }
 let PACK: Pack | null = null;
 export const glbReady = () => !!PACK;
 
@@ -110,7 +110,13 @@ export async function loadGlbAssets(onProgress?: (done: number, total: number) =
     }
   });
   buildKit(city); buildKit(cityLod);
-  PACK = { city, q };
+  // KIT kendi geometri kopyalarını üretti; kaynak şehir sahnelerinin geometrileri artık
+  // gereksiz (materyal/dokular KIT tarafından paylaşılır). Bellekten serbest bırak.
+  for (const g of [city, cityLod]) {
+    g.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); });
+    g.scene.clear();
+  }
+  PACK = { q };
 }
 
 /** CC0 GLB prop (Kenney): yüksekliğe göre ölçeklenir, tabanı y=0'a oturur. */
@@ -119,8 +125,33 @@ export function cloneProp(name: string, height: number): THREE.Group | null {
   const root = src.scene.clone(true); const bb = cachedBox(name, src.scene), sz = bb.getSize(_v3);
   const k = height / Math.max(0.0001, sz.y); const g = new THREE.Group(); const h = new THREE.Group(); h.scale.setScalar(k);
   root.position.set(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2); h.add(root); g.add(h);
+  // Geometri GLB paketiyle paylaşılır: birleştirme sırasında serbest bırakılmamalı.
+  g.userData.sharedGeo = true;
   root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = true; } });
   return g;
+}
+
+/** InstancedMesh materyal önbelleği: ağaç/çalı varyantları aynı materyali paylaşır (kopya yok). */
+const instMatCache = new Map<string, THREE.Material>();
+function instMat(src: THREE.MeshStandardMaterial): THREE.Material {
+  if (src.name !== 'leafsGreen' && src.name !== 'woodBark') return src;
+  let m = instMatCache.get(src.name);
+  if (!m) {
+    const c = src.clone();
+    if (src.name === 'leafsGreen') { c.color.setHex(0x3c8a34); c.roughness = 0.85; }
+    else { c.color.setHex(0x7a5a38); c.roughness = 0.95; }
+    c.map = null; m = c; instMatCache.set(src.name, m);
+  }
+  return m;
+}
+
+/** İskelet animasyonu LOD adımı (s): yakın NPC her kare, uzak NPC seyrek güncellenir;
+ *  görüş menzilinin dışındaki (Infinity) hiç güncellenmez. */
+export function animLodStep(dist2: number): number {
+  if (dist2 < 3600) return 0;          // < 60 m: her kare
+  if (dist2 < 8100) return 1 / 30;     // 60–90 m: 2 karede bir
+  if (dist2 < 22500) return 1 / 15;    // 90–150 m: 4 karede bir
+  return Infinity;                     // çizilmeyen mesafe: iskelet hiç güncellenmez
 }
 
 /** Statik GLB'yi (tek/çok mesh) InstancedMesh'e çevirir. yerleşim: [x,y,z,rotY,ölçek]; height = ölçek 1'deki yükseklik. */
@@ -137,9 +168,7 @@ export function instProp(name: string, height: number, pl: [number, number, numb
     const geo = m.geometry.clone();
     for (const an of ['position', 'normal']) { const a = geo.getAttribute(an) as THREE.BufferAttribute | undefined; if (a && !(a.array instanceof Float32Array)) { const f = new Float32Array(a.count * 3); for (let q2 = 0; q2 < a.count; q2++) { f[q2 * 3] = a.getX(q2); f[q2 * 3 + 1] = a.getY(q2); f[q2 * 3 + 2] = a.getZ(q2); } geo.setAttribute(an, new THREE.BufferAttribute(f, 3)); } }
     geo.applyMatrix4(tmp.copy(norm).multiply(m.matrixWorld));
-    let mat = m.material as THREE.MeshStandardMaterial;
-    if (mat.name === 'leafsGreen') { mat = mat.clone(); mat.color.setHex(0x3c8a34); mat.roughness = 0.85; mat.map = null; }
-    else if (mat.name === 'woodBark') { mat = mat.clone(); mat.color.setHex(0x7a5a38); mat.roughness = 0.95; mat.map = null; }
+    const mat = instMat(m.material as THREE.MeshStandardMaterial);
     const im = new THREE.InstancedMesh(geo, mat, pl.length);
     pl.forEach(([x, y, z, r, s], i) => { e.set(0, r, 0); q.setFromEuler(e); im.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s, s))); });
     im.castShadow = cast; im.receiveShadow = true; im.frustumCulled = true;

@@ -254,10 +254,19 @@ function pit(M: Builder, x: number, y: number, z: number, s: number) {
 
 interface Spot { x: number; z: number; y: number; r: number }
 
-export interface VegResult { mesh: THREE.Mesh | null; trees: number; palms: number; bushes: number; flowers: number; grasses: number; trunks: { x: number; z: number; h: number }[] }
+export interface VegResult {
+  /** Ağaçlar, palmiyeler ve gövdeler (uzakta da görünür). */
+  mesh: THREE.Mesh | null;
+  /** Çalı, çiçek, ot (küçük bitkiler): uzak chunk'ta hiç çizilmez. */
+  near: THREE.Mesh | null;
+  trees: number; palms: number; bushes: number; flowers: number; grasses: number; trunks: { x: number; z: number; h: number }[];
+}
 
 export function buildVegetation(ctx: VegCtx): VegResult {
   const M = new Builder();
+  // Küçük bitkiler ayrı geometride toplanır: uzakta (çok küçük kaldıklarında) tek
+  // görünürlük bayrağıyla kapatılır, üçgenleri GPU'ya hiç gitmez.
+  const MS = new Builder();
   const { x0, z0, size, roads } = ctx;
   let seed = (ctx.seed | 0) || 12345;
   const rnd: Rng = () => { seed = (seed * 1664525 + 1013904223) | 0; return ((seed >>> 8) & 0xffffff) / 0x1000000; };
@@ -340,7 +349,7 @@ export function buildVegetation(ctx: VegCtx): VegResult {
         add(x, z, 2.2); palms++;
       } else if (dune) {
         if (!free(x, z, 1.0)) continue;
-        if (rnd() < 0.5) grassTuft(M, x, y, z, 1.1, rnd, rgb(0xbfae76)); else bush(M, x, y, z, 0.6, rnd);
+        if (rnd() < 0.5) grassTuft(MS, x, y, z, 1.1, rnd, rgb(0xbfae76)); else bush(MS, x, y, z, 0.6, rnd);
         add(x, z, 0.7); bushes++;
       }
       continue;
@@ -350,10 +359,10 @@ export function buildVegetation(ctx: VegCtx): VegResult {
       if (slope > 0.85) continue;
       if (rnd() < 0.5) {
         if (!ok(x, z, 5) || !free(x, z, 1.1)) continue;
-        bush(M, x, y, z, 0.5 + rnd() * 0.4, rnd); add(x, z, 0.9); bushes++;
+        bush(MS, x, y, z, 0.5 + rnd() * 0.4, rnd); add(x, z, 0.9); bushes++;
       } else {
         if (!ok(x, z, 5) || !free(x, z, 1.6)) continue;
-        grassTuft(M, x, y, z, 0.9, rnd); add(x, z, 0.8); grasses++;
+        grassTuft(MS, x, y, z, 0.9, rnd); add(x, z, 0.8); grasses++;
       }
       continue;
     }
@@ -392,13 +401,13 @@ export function buildVegetation(ctx: VegCtx): VegResult {
         add(x, z, 2.1); trees++;
       } else if (roll < 0.12) {
         if (!ok(x, z, 5) || !free(x, z, 1.2)) continue;
-        bush(M, x, y, z, 0.55 + rnd() * 0.5, rnd); add(x, z, 1.0); bushes++;
+        bush(MS, x, y, z, 0.55 + rnd() * 0.5, rnd); add(x, z, 1.0); bushes++;
       } else if (roll < 0.19) {
         if (!ok(x, z, 4) || !free(x, z, 1.1)) continue;
-        flowers(M, x, y, z, 0.8 + rnd() * 0.5, rnd); add(x, z, 0.9); flowersN++;
+        flowers(MS, x, y, z, 0.8 + rnd() * 0.5, rnd); add(x, z, 0.9); flowersN++;
       } else if (roll < 0.36) {
         if (!ok(x, z, 4) || !free(x, z, 0.5)) continue;
-        grassTuft(M, x, y, z, 0.9 + rnd() * 0.5, rnd); add(x, z, 0.4); grasses++;
+        grassTuft(MS, x, y, z, 0.9 + rnd() * 0.5, rnd); add(x, z, 0.4); grasses++;
       }
       continue;
     }
@@ -438,12 +447,13 @@ export function buildVegetation(ctx: VegCtx): VegResult {
     }
   }
 
-  if (!M.tris) return { mesh: null, trees: 0, palms: 0, bushes: 0, flowers: 0, grasses: 0, trunks: [] };
+  if (!M.tris && !MS.tris) return { mesh: null, near: null, trees: 0, palms: 0, bushes: 0, flowers: 0, grasses: 0, trunks: [] };
   const mat = vegMaterial();
-  const mesh = new THREE.Mesh(M.geometry(), mat);
-  mesh.castShadow = false; mesh.receiveShadow = false;
-  mesh.matrixAutoUpdate = false;
-  return { mesh, trees, palms, bushes, flowers: flowersN, grasses, trunks };
+  const mesh = M.tris ? new THREE.Mesh(M.geometry(), mat) : null;
+  if (mesh) { mesh.castShadow = false; mesh.receiveShadow = false; mesh.matrixAutoUpdate = false; }
+  const near = MS.tris ? new THREE.Mesh(MS.geometry(), mat) : null;
+  if (near) { near.castShadow = false; near.receiveShadow = false; near.matrixAutoUpdate = false; }
+  return { mesh, near, trees, palms, bushes, flowers: flowersN, grasses, trunks };
 }
 
 let sharedMat: THREE.MeshStandardMaterial | null = null;
@@ -457,11 +467,13 @@ export function vegMaterial() {
       shader.uniforms.uWind = { value: 1 };
       vegWindUniforms.uTime = shader.uniforms.uTime;
       vegWindUniforms.uWind = shader.uniforms.uWind;
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime, uWind;')
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
+      // Uniform bildirimleri: uTime/uWind gövdede kullanılıyor, eksikse shader derlenmez.
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        '#include <common>\nuniform float uTime;\nuniform float uWind;',
+      ).replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
         float _h = max(0.0, transformed.y);
         float _sway = sin(uTime*1.7 + transformed.x*0.35 + transformed.z*0.27) * 0.06 * _h * uWind;
         transformed.x += _sway;

@@ -401,6 +401,18 @@ export class Game {
   handlers: [EventTarget, string, EventListener][] = [];
   /** Kamera ileri yönü (birim vektör): frustum konisi görünürlük testleri için. */
   camDir = new THREE.Vector3(0, 0, 1);
+  /** Kare başına bir kez güncellenen kamera frustum'u (araç/NPC görünürlüğü). */
+  readonly viewFrustum = new THREE.Frustum();
+  private _projView = new THREE.Matrix4();
+  /** Küre kameranın görüş piramidinde mi? r = küre yarıçapı (kenarda erken eleme olmasın). */
+  inView(x: number, y: number, z: number, r = 0): boolean {
+    const pl = this.viewFrustum.planes;
+    for (let i = 0; i < 6; i++) {
+      const p = pl[i];
+      if (p.normal.x * x + p.normal.y * y + p.normal.z * z + p.constant < -r) return false;
+    }
+    return true;
+  }
   /** Hayvan sevme/besleme animasyonu: t kalan süre, feed = mama verme. */
   petAct: { t: number; feed: boolean } | null = null;
 
@@ -1208,8 +1220,11 @@ export class Game {
       this.crowd?.update(dt);
     }
     this.updateCamera(dt);
-    // Kamera yönü: frustum konisi görünürlük testi (peds/vehicles) her karede bunu kullanır
+    // Kamera yönü + frustum: ped/araç görünürlüğü mesafe ve görüş piramidiyle birlikte karar verir
     this.camDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+    this.camera.updateMatrixWorld();
+    this._projView.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.viewFrustum.setFromProjectionMatrix(this._projView);
     this.updateLights(dt);
     this.updateBeams();
     // Etkileşim halkaları: tek ortak zaman değeri (shader animasyonu, CPU'da ek iş yok).
@@ -1237,9 +1252,19 @@ export class Game {
       this.grade.uniforms.hurt.value = this.hurt;
       this.grade.uniforms.dead.value = damp(this.grade.uniforms.dead.value, this.pl.dead ? 1 : 0, 3, dt);
     }
-    if (this.godraysPass && this.godraysPass.enabled) {
-      const v = this.world.sun.position.clone().project(this.camera);
-      this.godraysPass.lightPos.set(v.x * 0.5 + 0.5, -v.y * 0.5 + 0.5);
+    if (this.godraysPass) {
+      // Işık huzmesi yalnız güneş gündüz, dışarıda ve kadrajdayken çizilir; gece,
+      // iç mekânda veya güneş ekran dışındayken iki tam ekran geçişi atlanır.
+      const sun = this.world.sun.position;
+      const facing = (sun.x - this.camera.position.x) * this.camDir.x + (sun.z - this.camera.position.z) * this.camDir.z > 0;
+      const want = !!this.gfx.godrays && this.composerOk && !this.wasInside && this.world.night < 0.55 && facing;
+      let on = false;
+      if (want) {
+        _camF.copy(sun).project(this.camera);
+        on = _camF.z < 1 && Math.abs(_camF.x) < 1.15 && Math.abs(_camF.y) < 1.15;
+        if (on) this.godraysPass.lightPos.set(_camF.x * 0.5 + 0.5, -_camF.y * 0.5 + 0.5);
+      }
+      this.godraysPass.enabled = on;
     }
     // Night street estetiği: gece bloom ve haze güçlenir, gündüz nötr.
     if (this.bloom) {
@@ -2947,15 +2972,8 @@ export class Game {
     if (this.shadowCullT <= 0) {
       this.shadowCullT = 0.4;
       for (const c of this.cars) setShadow(c.model.group, !c.dead && Math.hypot(c.x - pl.x, c.z - pl.z) < 70);
-      // Uzak araçları hiç çizme: istasyon otoparklarındaki onlarca nöbetçi aracı
-      // (police/ambulance/firetruck) ve uzak trafik görünmeyecek kadar uzaktayken
-      // bütün gövde mesh'leri çiziliyordu. Sınır aracın türüne göre seçilir.
-      for (const c of this.cars) {
-        if (c === this.inCar) { c.model.group.visible = true; continue; }
-        const d = Math.hypot(c.x - pl.x, c.z - pl.z);
-        const lim = c.mode === 'dispatch' ? 340 : c.driver === 'none' ? 230 : 300;
-        c.model.group.visible = d < lim;
-      }
+      // Not: araç görünürlüğü artık her karede vehicles.ts'te (mesafe + kamera frustum'u)
+      // belirlenir; burada 0.4 sn'lik uzaklık yazımı frustum sonucunu eziyordu.
       // Etkileşim halkaları/ışık sütunları: uzaktaki spotlar çizilmez (~26 spot × 2-3 mesh)
       for (const sm of this.spotMeshes) sm.visible = Math.hypot(sm.position.x - pl.x, sm.position.z - pl.z) < 95;
     }

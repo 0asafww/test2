@@ -10,6 +10,7 @@
 //    maliyeti getirir, çeşitlilik sabitlenir.
 //  - Bu motor aynı kaliteyi 0 ek varlıkla, mobilde LOD ile üretir.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchWall } from './terrainfx';
 import { drawUniqueFacadeCell } from './facadeart';
 
@@ -643,6 +644,89 @@ export function disposeGroup(g: THREE.Group) {
     const m = o as THREE.Mesh;
     if (m.isMesh && m.geometry) m.geometry.dispose();
   });
+}
+
+/** Statik birleştirme ızgarası (m): dünya uzayı chunk boyu. Tek dev mesh yerine
+ *  her chunk kendi sınır küresine sahip olur; kamera frustum'u ekran dışındaki
+ *  chunk'ları tek seferde eler (çizim çağrısı ve üçgen yükü düşer). */
+export const STATIC_CHUNK = 96;
+const _mc = new THREE.Vector3();
+const _mMul = new THREE.Matrix4();
+
+export interface MergeStaticOpts {
+  /** Chunk kenarı (m). 0 = uzamsal bölme yok (iç mekân gibi tek oda). */
+  chunk?: number;
+  /** Bu nesneyi ve alt ağacını atla (iç mekân grubu, dinamik parça, iskeletli model). */
+  skip?: (o: THREE.Object3D) => boolean;
+  /** Kaynak mesh'lerin artık kimsenin kullanmadığı geometrilerini serbest bırak. */
+  disposeSrc?: boolean;
+}
+
+/** Statik mesh'leri materyal + öznitelik düzeni + uzamsal chunk başına tek
+ *  geometride birleştirir. Görünüm değişmez; kaynak mesh'ler (ve boşalan ara
+ *  gruplar) kaldırılır. `userData.dyn` / `userData.sharedGeo` işaretli parçalar
+ *  korunur (paylaşılan GLB geometrisi serbest bırakılmaz). */
+export function mergeStaticChunked(root: THREE.Object3D, opts: MergeStaticOpts = {}): number {
+  const chunk = opts.chunk ?? STATIC_CHUNK;
+  const disposeSrc = opts.disposeSrc !== false;
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  interface Grp { mat: THREE.Material; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[]; src: THREE.Mesh[] }
+  const buckets = new Map<string, Grp>();
+  const refs = new Map<THREE.BufferGeometry, number>();
+  const keep = new Set<THREE.BufferGeometry>();
+  const srcGeo = new Map<THREE.Mesh, THREE.BufferGeometry>();
+  const visit = (o: THREE.Object3D, shared: boolean) => {
+    if (opts.skip?.(o) || o.userData?.dyn) return;
+    const sh = shared || !!o.userData?.sharedGeo;
+    const m = o as THREE.Mesh;
+    if (m.isMesh) {
+      if ((m as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh || Array.isArray(m.material)) return;
+      const mat = m.material as THREE.Material | undefined;
+      const geo = m.geometry as THREE.BufferGeometry | undefined;
+      if (!mat || !geo || !geo.getAttribute('position') || mat.transparent) return;
+      refs.set(geo, (refs.get(geo) ?? 0) + 1);
+      if (sh) keep.add(geo);
+      const bb = geo.boundingBox ?? (geo.computeBoundingBox(), geo.boundingBox!);
+      _mc.set((bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2).applyMatrix4(m.matrixWorld).applyMatrix4(inv);
+      const ck = chunk > 0 ? `${Math.floor(_mc.x / chunk)}|${Math.floor(_mc.z / chunk)}` : '0';
+      const sig = Object.keys(geo.attributes).sort().join(',') + (geo.index ? ':i' : ':n');
+      const key = `${ck}|${mat.uuid}|${sig}|${m.castShadow ? 1 : 0}${m.receiveShadow ? 1 : 0}`;
+      let gr = buckets.get(key);
+      if (!gr) buckets.set(key, (gr = { mat, cast: m.castShadow, receive: m.receiveShadow, geos: [], src: [] }));
+      gr.geos.push(geo.clone().applyMatrix4(_mMul.multiplyMatrices(inv, m.matrixWorld)));
+      gr.src.push(m); srcGeo.set(m, geo);
+      return;
+    }
+    if ((o as THREE.Light).isLight || (o as unknown as { isSprite?: boolean }).isSprite) return;
+    for (const c of o.children) visit(c, sh);
+  };
+  for (const c of root.children) visit(c, false);
+  let made = 0;
+  for (const gr of buckets.values()) {
+    if (gr.geos.length < 2) { for (const g of gr.geos) g.dispose(); continue; }
+    const merged = mergeGeometries(gr.geos, false);
+    for (const g of gr.geos) g.dispose();
+    if (!merged) continue;
+    merged.computeBoundingSphere();
+    for (const m of gr.src) {
+      const p = m.parent;
+      p?.remove(m);
+      const geo = srcGeo.get(m);
+      if (geo) {
+        const n = (refs.get(geo) ?? 1) - 1;
+        refs.set(geo, n);
+        if (n <= 0 && disposeSrc && !keep.has(geo)) geo.dispose();
+      }
+      // boş kalan ara grupları temizle (kök kalır)
+      let q: THREE.Object3D | null = p;
+      while (q && q !== root && q.children.length === 0 && q.type === 'Group') { const up = q.parent; up?.remove(q); q = up; }
+    }
+    const mesh = new THREE.Mesh(merged, gr.mat);
+    mesh.castShadow = gr.cast; mesh.receiveShadow = gr.receive; mesh.matrixAutoUpdate = false;
+    root.add(mesh); made++;
+  }
+  return made;
 }
 
 export function setArchRich(m: ArchMaterials, on: boolean) {

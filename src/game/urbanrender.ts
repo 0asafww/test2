@@ -10,7 +10,14 @@ export class UrbanBatch {
   private ix: number[] = [];
   face(pts: number[][], color: Color3, u = 1, v = 1, shift = 0, v0 = 0) {
     const base = this.p.length / 3;
-    pts.forEach(([x, y, z], i) => { this.p.push(x, y, z); this.c.push(...color); this.uv.push(shift + (i === 1 || i === 2 ? u : 0), v0 + (i >= 2 ? v : 0)); });
+    const cr = color[0], cg = color[1], cb = color[2];
+    // Döngü + doğrudan push: nokta başına kapanış/yayılım (spread) yok — chunk kurulumu hızlı.
+    for (let i = 0; i < pts.length; i++) {
+      const q = pts[i];
+      this.p.push(q[0], q[1], q[2]);
+      this.c.push(cr, cg, cb);
+      this.uv.push(shift + (i === 1 || i === 2 ? u : 0), v0 + (i >= 2 ? v : 0));
+    }
     for (let i = 1; i < pts.length - 1; i++) this.ix.push(base, base + i, base + i + 1);
   }
   mesh(mat: THREE.Material) {
