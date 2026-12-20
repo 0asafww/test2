@@ -714,6 +714,7 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
   const link = (a: number, b: number) => { uf[find(a)] = find(b); };
   const pairKey = (a: number, b: number) => (a < b ? a * 65536 + b : b * 65536 + a);
 
+  const links: { a: number; b: number; len: number; rr: number }[] = [];
   for (let a = 0; a < sx.length; a++) {
     for (const b of near(sx[a], sz[a], 175)) {
       if (b <= a || (planned && (sh[a] === 0 || sh[b] === 0))) continue;
@@ -724,21 +725,76 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
         if (c === a || c === b) continue;
         if ((sx[c] - mx) ** 2 + (sz[c] - mz) ** 2 < rr * rr * 0.96) { blocked = true; break; }
       }
-      if (blocked) continue;
-      const pts = bend(a, b, 0.09);
-      if (!checkPoly(pts, 64, 0.2)) continue;
-      pairSeen.add(pairKey(a, b));
-      link(a, b);
-      polys.push(makePoly(pts, rr * 2 > 120 && (a + b) % 5 === 0 ? RC.Arterial : RC.Street));
+      if (!blocked) links.push({ a, b, len: rr * 2, rr });
+    }
+  }
+  links.sort((p, q) => p.len - q.len);
+  const ends: { a: number; b: number }[] = [];
+  const angles: number[][] = sx.map(() => []);
+  const angDiff = (p: number, q: number) => { let d = Math.abs(p - q) % (Math.PI * 2); if (d > Math.PI) d = Math.PI * 2 - d; return d; };
+  const chordHit = (a: number, b: number) => {
+    for (const e of ends) {
+      if (e.a === a || e.a === b || e.b === a || e.b === b) continue;
+      const den = (sx[b] - sx[a]) * (sz[e.b] - sz[e.a]) - (sz[b] - sz[a]) * (sx[e.b] - sx[e.a]);
+      if (Math.abs(den) < 1e-9) continue;
+      const t = ((sx[e.a] - sx[a]) * (sz[e.b] - sz[e.a]) - (sz[e.a] - sz[a]) * (sx[e.b] - sx[e.a])) / den;
+      const w = ((sx[e.a] - sx[a]) * (sz[b] - sz[a]) - (sz[e.a] - sz[a]) * (sx[b] - sx[a])) / den;
+      if (t > 0.02 && t < 0.98 && w > 0.02 && w < 0.98) return true;
+    }
+    return false;
+  };
+  for (const c of links) {
+    const { a, b, rr } = c;
+    if (angles[a].length >= 4 || angles[b].length >= 4) continue;
+    const ab = Math.atan2(sz[b] - sz[a], sx[b] - sx[a]), ba = ab + Math.PI;
+    if (angles[a].some((q) => angDiff(q, ab) < 0.95) || angles[b].some((q) => angDiff(q, ba) < 0.95)) continue;
+    if (chordHit(a, b)) continue;
+    const pts = bend(a, b, 0.05);
+    if (!checkPoly(pts, 64, 0.2)) continue;
+    pairSeen.add(pairKey(a, b));
+    link(a, b);
+    angles[a].push(ab); angles[b].push(ba);
+    ends.push({ a, b });
+    polys.push(makePoly(pts, rr * 2 > 120 && (a + b) % 5 === 0 ? RC.Arterial : RC.Street));
+  }
+
+  if (planned && cityNodes) for (const st of planned.streets) link(cityNodes[st.a], cityNodes[st.b]);
+  for (const hub of hubs) {
+    if (hub.kind === 'city' && planned) continue;
+    const ids: number[] = [];
+    for (let n = 0; n < sx.length; n++) if (sh[n] === hub.id) ids.push(n);
+    const groups = new Map<number, number[]>();
+    for (const n of ids) { const r = find(n); const g = groups.get(r); if (g) g.push(n); else groups.set(r, [n]); }
+    let big = -1, bs = 0;
+    for (const [r, arr] of groups) if (arr.length > bs) { bs = arr.length; big = r; }
+    const bigIds = groups.get(big) ?? [];
+    for (const [r, arr] of groups) {
+      if (r === big) continue;
+      const opts: { a: number; b: number; l: number }[] = [];
+      for (const a of arr) for (const b of bigIds) opts.push({ a, b, l: Math.hypot(sx[a] - sx[b], sz[a] - sz[b]) });
+      opts.sort((p, q) => p.l - q.l);
+      for (const o of opts.slice(0, 24)) {
+        if (o.l > 260 || chordHit(o.a, o.b)) continue;
+        const pts = bend(o.a, o.b, 0.05);
+        if (!checkPoly(pts, 64, 0.2)) continue;
+        link(o.a, o.b);
+        ends.push({ a: o.a, b: o.b });
+        angles[o.a].push(Math.atan2(sz[o.b] - sz[o.a], sx[o.b] - sx[o.a]));
+        angles[o.b].push(Math.atan2(sz[o.a] - sz[o.b], sx[o.a] - sx[o.b]));
+        polys.push(makePoly(pts, RC.Street));
+        break;
+      }
     }
   }
 
+  const reach = new Float64Array(sx.length);
+  for (const e of ends) { const l = Math.hypot(sx[e.a] - sx[e.b], sz[e.a] - sz[e.b]); reach[e.a] += l; reach[e.b] += l; }
   const hubNode = (hub: Hub) => {
     if (hub.kind === 'city' && cityNodes && planned) return cityNodes[planned.gateway];
     let best = -1, bd = 1e18;
     for (let i = 0; i < sx.length; i++) {
       if (sh[i] !== hub.id) continue;
-      const d = (sx[i] - hub.x) ** 2 + (sz[i] - hub.z) ** 2;
+      const d = (sx[i] - hub.x) ** 2 + (sz[i] - hub.z) ** 2 + ((angles[i]?.length ?? 0) < 2 ? 90000 : 0) + (reach[i] < 160 ? 160000 : 0);
       if (d < bd) { bd = d; best = i; }
     }
     return best;
@@ -759,6 +815,16 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     inTree.add(bj);
     hubEdges.push([bi, bj]);
   }
+
+  const treeKey = new Set(hubEdges.map(([i, j]) => (i < j ? i * 64 + j : j * 64 + i)));
+  const loops: { i: number; j: number; d: number }[] = [];
+  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+    if (treeKey.has(i * 64 + j)) continue;
+    const d = Math.hypot(live[i].x - live[j].x, live[i].z - live[j].z);
+    if (d > 520 && d < 1250) loops.push({ i, j, d });
+  }
+  loops.sort((p, q) => p.d - q.d);
+  for (const l of loops.slice(0, 2)) hubEdges.push([l.i, l.j]);
 
   const heap = new MinHeap();
   const routeGrid = (ax: number, az: number, bx: number, bz: number) => {
@@ -805,10 +871,26 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     return out.reverse();
   };
 
-  for (const [i, j] of hubEdges) {
-    const a = live[i].node, b = live[j].node;
+  const portUse = new Map<number, number>();
+  if (planned && cityNodes) {
+    for (const st of planned.streets) {
+      const k = Math.min(3, st.points.length - 1);
+      const p0 = st.points[0], p1 = st.points[k], q0 = st.points[st.points.length - 1], q1 = st.points[st.points.length - 1 - k];
+      angles[cityNodes[st.a]]?.push(Math.atan2(p1.z - p0.z, p1.x - p0.x));
+      angles[cityNodes[st.b]]?.push(Math.atan2(q1.z - q0.z, q1.x - q0.x));
+    }
+  }
+  const portList = (h: Hub, other: Hub) => {
+    const pool = h.kind === 'city' && cityNodes && planned ? planned.gates.map((g) => cityNodes[g]) : sh.map((q, n) => (q === h.id && find(n) === find(h.node) ? n : -1)).filter((n) => n >= 0);
+    return pool
+      .map((n) => ({ n, d: Math.hypot(sx[n] - other.x, sz[n] - other.z) + 140 * (portUse.get(n) ?? 0) + (angles[n]?.length >= 4 ? 400 : 0) }))
+      .sort((p, q) => p.d - q.d)
+      .slice(0, 4)
+      .map((e) => e.n);
+  };
+  const highwayPts = (a: number, b: number) => {
     const raw = routeGrid(sx[a], sz[a], sx[b], sz[b]);
-    if (!raw || raw.length < 2) continue;
+    if (!raw || raw.length < 2) return null;
     raw[0] = { x: sx[a], z: sz[a] };
     raw[raw.length - 1] = { x: sx[b], z: sz[b] };
     let pts = simplify(raw, 11);
@@ -816,8 +898,33 @@ export function generateRoads(map: MapData, seed = 1): RoadNet {
     pts = resample(pts, SAMPLE);
     pts[0] = { x: sx[a], z: sz[a] };
     pts[pts.length - 1] = { x: sx[b], z: sz[b] };
-    polys.push(makePoly(pts, RC.Highway));
-    link(a, b);
+    return pts;
+  };
+  const headAngle = (pts: { x: number; z: number }[], atStart: boolean) => {
+    const k = Math.min(4, pts.length - 1);
+    const o = atStart ? pts[0] : pts[pts.length - 1], q = atStart ? pts[k] : pts[pts.length - 1 - k];
+    return Math.atan2(q.z - o.z, q.x - o.x);
+  };
+  const clashes = (n: number, ang: number) => (angles[n] ?? []).some((q) => angDiff(q, ang) < 0.9);
+  for (const [i, j] of hubEdges) {
+    const ca = portList(live[i], live[j]), cb = portList(live[j], live[i]);
+    let pick: { a: number; b: number; pts: { x: number; z: number }[]; clash: boolean } | null = null;
+    let tries = 0;
+    search: for (const b of cb) for (const a of ca) {
+      if (tries++ >= 10) break search;
+      const pts = highwayPts(a, b);
+      if (!pts) continue;
+      const clash = clashes(a, headAngle(pts, true)) || clashes(b, headAngle(pts, false));
+      if (!pick || (pick.clash && !clash)) pick = { a, b, pts, clash };
+      if (!clash) break search;
+    }
+    if (!pick) continue;
+    portUse.set(pick.a, (portUse.get(pick.a) ?? 0) + 1);
+    portUse.set(pick.b, (portUse.get(pick.b) ?? 0) + 1);
+    angles[pick.a]?.push(headAngle(pick.pts, true));
+    angles[pick.b]?.push(headAngle(pick.pts, false));
+    polys.push(makePoly(pick.pts, RC.Highway));
+    link(pick.a, pick.b);
   }
 
   const activeCity = new Set(planned?.streets.flatMap((s) => [s.a, s.b]) ?? []);
