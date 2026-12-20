@@ -22,7 +22,7 @@ import {
 } from './physics';
 import { makeCar, makeHuman, makeGun, CAR_SPECS, beamMat, gaitHuman, type CarType, type HumanModel } from './models';
 import { TouchControls, isTouchDevice } from './touch';
-import { makeHumanA, loadAraAssets, araCount } from './aranpc';
+import { makeHumanA, loadAraAssets, araCount, araPlayerReady } from './aranpc';
 import { makeHumanQ, glbReady, setShadow, skinMergeInfo, addNpcGear } from './glbmodels';
 import { Pursuit } from './pursuit';
 import { Particles, Tracers, softTexture, WaterStreams } from './fx';
@@ -880,11 +880,11 @@ export class Game {
     try {
       if (glbReady()) {
         if (kind === 'ally' || kind === 'hostage' || kind === 'doc') model = makeHumanQ(kind === 'doc' ? 'w_Suit' : kind === 'ally' ? 'w_Casual' : 'w_Formal', { skin: kind === 'ally' ? 0xe0b08c : 0xd9a37e, hair: kind === 'ally' ? 0x3a1a10 : 0x2a1c12, tint: kind === 'doc' ? 0xf4f4f4 : undefined, scale: 0.96 });
-        else if (kind === 'cop') model = this.stars >= 4
+        else if (kind === 'cop') model = (araCount() > 0 ? makeHumanA(false, this.stars >= 4 ? 'swat' : 'cop') : null) ?? (this.stars >= 4
           ? makeHumanQ('m_Swat', { skin: qo.skin, hair: qo.hair, tint: 0x33405c, scale: 0.98 })
-          : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 });
-        else if (kind === 'boss') model = makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
-        else if (kind === 'gang') model = makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
+          : makeHumanQ('m_Suit', { skin: qo.skin, hair: qo.hair, tint: 0xaec0d8, scale: 0.97 }));
+        else if (kind === 'boss') model = (araCount() > 0 ? makeHumanA(false, 'boss') : null) ?? makeHumanQ('m_Suit', { skin: 0xd9a37e, hair: 0x15110e, tint: 0x3a3a44, scale: 1.04 });
+        else if (kind === 'gang') model = (araCount() > 0 ? makeHumanA(false, 'gang') : null) ?? makeHumanQ(pick(['m_Punk', 'm_Casual', 'm_Worker']), { ...qo, tint: pick([0xc05a5a, 0x555560, 0x8a6aaa, 0x6a8a6a, 0x303036]), scale: rand(0.94, 1.0) });
         else if (female) model = (kind === 'civ' && araCount() > 0 ? makeHumanA(true) : null) ?? makeHumanQ(pick(['w_Casual', 'w_Formal', 'w_Worker', 'w_Suit', 'w_Punk']), { ...qo, scale: rand(0.9, 0.96) });
         else if (kind === 'sunbather' || kind === 'swimmer') model = makeHumanQ('m_Beach', qo);
         else model = (kind === 'civ' && araCount() > 0 ? makeHumanA(female) : null) ?? makeHumanQ(pick(['m_Casual', 'm_Casual2', 'm_Suit', 'm_Beach', 'm_Worker']), qo);
@@ -1305,7 +1305,7 @@ export class Game {
     const pl = this.pl;
     this.hour = advanceDayHour(this.hour, dt, this.opts.dayRate);
     this.hourT += dt;
-    if (this.hourT > 0.25) { this.hourT = 0; this.world.setHour(this.hour); this.world.updateEnv(); }
+    if (this.hourT > 0.25) { this.hourT = 0; this.world.setHour(this.hour); this.world.updateEnv(); if (!this.araPlayer) this.trySwapPlayerAra(); }
     this.hitT = Math.max(0, this.hitT - dt); this.hurt = Math.max(0, this.hurt - dt * 0.9); this.flashT = Math.max(0, this.flashT - dt);
     if (!this.opts.shake) this.shake = 0;
     this.shake = Math.max(0, this.shake - dt * 2.2); this.camKick = damp(this.camKick, 0, 9, dt);
@@ -1897,7 +1897,17 @@ export class Game {
     const pl = this.pl, day = Math.floor(this.hour / 24); this.hour = (this.hour % 24 >= 8 ? day + 1 : day) * 24 + 8;
     this.world.setHour(this.hour); this.world.updateEnv(true); pl.hp = 100; this.clearWanted(); this.saveGame(true); this.toast('İyi uyudun · can doldu · oyun kaydedildi');
   }
+  private araPlayer = false;
+  private trySwapPlayerAra(i = this.outfit) {
+    if (!araPlayerReady()) return false;
+    const m = makeHumanA(false, 'civ', i);
+    if (!m) return false;
+    this.scene.remove(this.pl.model.group);
+    this.scene.add(m.group); this.applyCSM(m.group); this.pl.model = m; this.outfit = i; this.araPlayer = true;
+    return true;
+  }
   applyOutfit(i: number) {
+    if (this.araPlayer && this.trySwapPlayerAra(i)) return;
     this.scene.remove(this.pl.model.group);
     const m = glbReady() ? makeHumanQ(OUTFITS[i].file, { skin: 0xd9a37e, hair: this.hairColor }) : makeHuman(OUTFITS[i].o); this.scene.add(m.group); this.applyCSM(m.group); this.pl.model = m; this.outfit = i;
   }
