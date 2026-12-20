@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Game } from './game/Game';
-import { loadGlbAssets } from './game/glbmodels';
+import type { Game } from './game/Game';
 import type { HudState } from './game/types';
 import { Hud, Menu, Pause, Shop } from './Hud';
 import { FullscreenButton } from './FullscreenButton';
@@ -42,9 +41,13 @@ export default function App() {
     const t = setTimeout(async () => {
       try {
         if (!canvasRef.current) { setError('Canvas bulunamadı.'); return; }
-        await loadGlbAssets((d, total) => bump(total ? (d / total) * 70 : 0));
+        // JS parçalı: modeller ve oyun motoru ayrı paketlerden, yalnız gerektiğinde yüklenir.
+        const glb = await import('./game/glbmodels');
+        await glb.loadGlbAssets((d, total) => bump(total ? (d / total) * 70 : 0));
         if (dead) return;
-        game = new Game(canvasRef.current, () => miniRef.current, setHud);
+        const gameMod = await import('./game/Game');
+        if (dead) return;
+        game = new gameMod.Game(canvasRef.current, () => miniRef.current, setHud);
         gameRef.current = game;
         (window as unknown as { __game?: Game }).__game = game;
         // Shader'ları ve dokuları önceden hazırla. Hata veya zaman aşımı olsa bile

@@ -4,11 +4,10 @@ import * as THREE from 'three';
 import type { Game } from './Game';
 import { readSave } from './save';
 import { emitHud, OUTFITS } from './hudstate';
-import { SAVE_KEY, GFX_KEY } from './Game';
-import { TEX } from './glbmodels';
+import { SAVE_KEY, GFX_KEY } from './save';
 import { FXU } from './shaderfx';
 
-import { GFX_PRESETS, GFX_VER, type Gfx } from './gfxpresets';
+import { GFX_PRESETS, GFX_VER, TEX, type Gfx } from './gfxpresets';
 export { GFX_PRESETS, type Gfx, type QualityPreset } from './gfxpresets';
 
 export function loadGfx(g: Game) {

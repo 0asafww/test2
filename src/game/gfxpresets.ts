@@ -1,4 +1,6 @@
 export type QualityPreset = 'lowest' | 'low' | 'medium' | 'high' | 'custom';
+/** Doku kalitesi bütçesi (glbmodels yüklemede okur, gfx ayarı yazar). */
+export const TEX = { max: 512 };
 export const GFX_VER = 5;
 export interface Gfx { preset: QualityPreset; gv: number; scale: number; dpr: number; shadows: number; bloom: boolean; msaa: number; smaa: boolean; lights: number; dist: number; traffic: number; peds: number; tex: number; detail: number; trees: number; ao: boolean; ssr: boolean; clouds: boolean; godrays: boolean; wind: boolean; waterQ: number }
 export const GFX_PRESETS: Record<'lowest' | 'low' | 'medium' | 'high', Omit<Gfx, 'preset' | 'gv'>> = {

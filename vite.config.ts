@@ -23,6 +23,17 @@ export default defineConfig(() => {
     build: {
       assetsInlineLimit: single ? 100000000 : 4096,
       chunkSizeWarningLimit: 6000,
+      // Çok dosyalı çıktı: three ve react ayrı, uzun süreli önbelleklenebilir paketler.
+      // Oyun motoru App.tsx içinde dinamik import ile ayrı pakete bölünür.
+      rollupOptions: single ? undefined : {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/three')) return 'three';
+            if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) return 'react';
+            return undefined;
+          },
+        },
+      },
     },
   };
 });

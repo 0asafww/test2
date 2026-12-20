@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { Game } from './game/Game';
 import type { HudState } from './game/types';
-import { Game as G } from './game/Game';
+import { DEFAULT_BINDS, BIND_LABELS } from './game/input';
 import { Controls } from './Hud';
 import { GfxPanel } from './ui/GfxPanel';
 import { Icon } from './ui/icons';
@@ -65,12 +65,12 @@ export function SettingsPanel({ game, h, onDownload }: { game: Game | null; h: H
                 <Chip onClick={() => game?.resetBinds()}>Varsayılan</Chip>
               </div>
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {Object.keys(G.DEFAULT_BINDS).map((a) => (
+                {Object.keys(DEFAULT_BINDS).map((a) => (
                   <button key={a} onClick={() => rebind(a)}
                     className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl bg-white/10 px-3 py-1.5 text-left text-[15px] hover:bg-white/20">
-                    <span className="truncate opacity-80">{G.BIND_LABELS[a]}</span>
+                    <span className="truncate opacity-80">{BIND_LABELS[a]}</span>
                     <span className={'ml-2 min-w-[72px] shrink-0 rounded border px-2 py-0.5 text-center text-[12px] font-bold ' + (cap === a ? 'animate-pulse border-neon bg-neon/40' : 'border-white/30 bg-black/30')}>
-                      {cap === a ? 'TUŞA BAS…' : keyName(b?.[a] ?? G.DEFAULT_BINDS[a])}
+                      {cap === a ? 'TUŞA BAS…' : keyName(b?.[a] ?? DEFAULT_BINDS[a])}
                     </span>
                   </button>
                 ))}

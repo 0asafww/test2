@@ -1,6 +1,9 @@
 // Kayıt katmanı: şema doğrulama, sürüm göçü (v1→v2), yedek (.bak) ve bozuk kayıttan kurtarma.
 // Geçersiz durum asla iyi kaydın üzerine yazılmaz; yazmadan önce geri okuma doğrulaması yapılır.
 export const SAVE_VERSION = 3;
+/** Kayıt ve grafik ayarı anahtarları (küçük modül: arayüz paketi oyun motorunu yüklemez). */
+export const SAVE_KEY = 'neoncoast_save_v3';
+export const GFX_KEY = 'neoncoast_gfx_v1';
 export interface SaveData {
   v: number; money: number; mIdx: number; storyDone: boolean;
   owned: boolean[]; mag: number[]; reserve: number[]; hour: number;

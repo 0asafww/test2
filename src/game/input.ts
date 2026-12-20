@@ -9,6 +9,8 @@ import { DAY_RATE_DEFAULT, migrateDayRate, normalizeDayRate } from './daycycle';
 // Varsayılan tuş atamaları burada tutulur: input.ts Game'i değer olarak import etmez
 // (döngüsel bağımlılık olmasın); Game.DEFAULT_BINDS bu sabite bağlanır.
 export const DEFAULT_BINDS: Record<string, string> = { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', interact: 'KeyF', reload: 'KeyR', radio: 'KeyQ', horn: 'KeyH', cam: 'KeyV', timeskip: 'KeyT', mute: 'KeyM', map: 'KeyN' };
+/** Tuş adlarının panelde görünen etiketleri (Game sınıfından bağımsız: arayüz paketi oyunu yüklemez). */
+export const BIND_LABELS: Record<string, string> = { forward: 'İleri / Gaz', back: 'Geri / Fren', left: 'Sol', right: 'Sağ', sprint: 'Koş', jump: 'Zıpla / El freni', interact: 'Araca bin / Etkileş', reload: 'Şarjör', radio: 'Radyo', horn: 'Korna', cam: 'Araç kamerası', timeskip: 'Zamanı ileri al', mute: 'Sesi kapat', map: 'Harita' };
 
 export function rebuildRemap(g: Game) {
   g.remap = {};

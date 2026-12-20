@@ -26,6 +26,30 @@ function extrudeBody(pts: [number, number][], width: number) {
   return geo;
 }
 
+// Yol barikatı varlıkları: bir kez üretilir, tüm barikatlar paylaşır. Eskiden her
+// barikat kendi CanvasTexture'ını ve geometrilerini üretiyor, temizlikte yalnız
+// geometri serbest bırakılıyordu → her barikat bir doku sızıntısıydı.
+let roadblockKit: {
+  stripe: THREE.MeshBasicMaterial; barrier: THREE.BoxGeometry; legG: THREE.BoxGeometry;
+  legs: THREE.MeshStandardMaterial; coneG: THREE.ConeGeometry; coneM: THREE.MeshStandardMaterial;
+} | null = null;
+function getRoadblockKit() {
+  if (roadblockKit) return roadblockKit;
+  const c = document.createElement('canvas'); c.width = 128; c.height = 32;
+  const p = c.getContext('2d')!;
+  for (let i = 0; i < 8; i++) { p.fillStyle = i % 2 ? '#f2efe6' : '#d02a35'; p.fillRect(i * 16, 0, 16, 32); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  roadblockKit = {
+    stripe: new THREE.MeshBasicMaterial({ map: t, toneMapped: false }),
+    barrier: new THREE.BoxGeometry(6.6, 0.62, 0.16),
+    legG: new THREE.BoxGeometry(0.1, 1.15, 0.1),
+    legs: new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.6, metalness: 0.4 }),
+    coneG: new THREE.ConeGeometry(0.3, 0.85, 8),
+    coneM: new THREE.MeshStandardMaterial({ color: 0xe8621f, roughness: 0.7 }),
+  };
+  return roadblockKit;
+}
+
 function policeDecal() {
   const c = document.createElement('canvas'); c.width = 256; c.height = 64;
   const g = c.getContext('2d')!;
@@ -193,18 +217,7 @@ export class Pursuit {
     const ax = -tz, az = tx, x = hit.x, z = hit.z, theta = Math.atan2(-az, ax);
     if (Math.hypot(x - pl.x, z - pl.z) < 18) return;
     const grp = new THREE.Group();
-    const stripe = (() => {
-      const c = document.createElement('canvas'); c.width = 128; c.height = 32;
-      const p = c.getContext('2d')!;
-      for (let i = 0; i < 8; i++) { p.fillStyle = i % 2 ? '#f2efe6' : '#d02a35'; p.fillRect(i * 16, 0, 16, 32); }
-      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-      return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
-    })();
-    const barrier = new THREE.BoxGeometry(6.6, 0.62, 0.16);
-    const legG = new THREE.BoxGeometry(0.1, 1.15, 0.1);
-    const legs = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.6, metalness: 0.4 });
-    const coneG = new THREE.ConeGeometry(0.3, 0.85, 8);
-    const coneM = new THREE.MeshStandardMaterial({ color: 0xe8621f, roughness: 0.7 });
+    const { stripe, barrier, legG, legs, coneG, coneM } = getRoadblockKit();
     for (const off of [-3.2, 0, 3.2]) {
       const bx = x + tx * off, bz = z + tz * off;
       const bar = new THREE.Mesh(barrier, stripe); bar.position.set(bx, groundHeight(bx, bz) + 0.85, bz); bar.rotation.y = theta; grp.add(bar);
@@ -275,7 +288,7 @@ export class Pursuit {
   private clearBlock() {
     const g = this.g;
     this.pieces.length = 0;
-    if (this.block) { g.scene.remove(this.block); this.block.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); } }); this.block = null; }
+    if (this.block) { g.scene.remove(this.block); this.block = null; }
     for (const c of this.blockCars) g.removeCar(c);
     this.blockCars.length = 0;
   }

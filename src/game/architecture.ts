@@ -564,7 +564,7 @@ function cellAt(cell: number): [number, number] { return [Math.floor(cell / ATLA
 interface SkinAcc { p: number[]; n: number[]; uv: number[]; i: number[] }
 
 /** Dört duvarı, kat × aks başına atlas hücresiyle kaplar. */
-function addFacadeSkin(b: ArchBuilding, acc: SkinAcc, rowOverride?: number, colOverride?: number) {
+function addFacadeSkin(b: ArchBuilding, acc: SkinAcc, cellOverride?: number) {
   const kind: ArchKind = b.kind ?? 'house';
   const floorH = kind === 'tower' ? 3.7 : kind === 'factory' || kind === 'warehouse' ? 7.2 : kind === 'shop' ? 4.3 : 3.05;
   const floors = b.floors ?? Math.max(1, Math.round(b.h / floorH));
@@ -572,7 +572,7 @@ function addFacadeSkin(b: ArchBuilding, acc: SkinAcc, rowOverride?: number, colO
   paletteFor(b, rnd);
   const wings = planWings(b, kind, floors, floorH, rnd);
   let cell: number;
-  if (rowOverride != null) cell = rowOverride * FACADE_VARIANTS + (colOverride ?? 0);
+  if (cellOverride != null) cell = cellOverride;
   else if (b.facadeCell != null) cell = b.facadeCell;
   else cell = Math.max(0, ARCH_KINDS.indexOf(kind)) * FACADE_VARIANTS + Math.floor(rngOf((b.seed ^ 0x51ed) + 17)() * FACADE_VARIANTS) % FACADE_VARIANTS;
   const [row, col] = cellAt(cell);
@@ -901,25 +901,25 @@ export interface CivicExteriorSpec {
   kind: CivicKind; x: number; z: number; w: number; d: number; h: number; ang: number; y0: number;
   title: string; sub?: string; color: number;
 }
-const CIVIC_STYLE: Record<CivicKind, { row: number; col: number; sign: string; accent: string; glow: number }> = {
-  police: { row: 6, col: 10, sign: 'NEON POLİS MERKEZİ', accent: '#2f7bff', glow: 0x3a8bff },
-  hospital: { row: 6, col: 11, sign: 'NEON DEVLET HASTANESİ', accent: '#ff3b52', glow: 0xff4050 },
-  bank: { row: 6, col: 9, sign: 'NEON BANK', accent: '#d8b45a', glow: 0xffcf6a },
-  gun: { row: 5, col: 8, sign: 'SİLAH & MÜHİMMAT', accent: '#ff9f43', glow: 0xffa040 },
-  clothes: { row: 5, col: 7, sign: 'MODA BUTİK', accent: '#ff5fa8', glow: 0xff5fa8 },
-  garage: { row: 9, col: 5, sign: 'NEON GARAJ', accent: '#ffd23f', glow: 0xffd040 },
-  club: { row: 5, col: 6, sign: 'NEON CLUB', accent: '#ff3fa4', glow: 0xff3fa4 },
-  firestation: { row: 6, col: 8, sign: 'NEON İTFAİYE', accent: '#ff5a3a', glow: 0xff5a30 },
-  restaurant: { row: 5, col: 5, sign: 'RISTORANTE COSTA', accent: '#ffb070', glow: 0xffa050 },
-  market: { row: 5, col: 4, sign: 'NEON MARKET', accent: '#5ef2a5', glow: 0x50ffb0 },
-  barber: { row: 5, col: 3, sign: 'BERBER SALİH', accent: '#9ec7ff', glow: 0x8ec0ff },
-  gym: { row: 5, col: 2, sign: 'IRON COAST GYM', accent: '#ffcf6a', glow: 0xffc050 },
-  pizzeria: { row: 5, col: 1, sign: 'PIZZA NAPOLI', accent: '#ffb347', glow: 0xffa030 },
-  cityhall: { row: 6, col: 7, sign: 'NEON BELEDİYESİ', accent: '#ffd88a', glow: 0xffd070 },
-  school: { row: 6, col: 6, sign: 'NEON İLKÖĞRETİM OKULU', accent: '#ffd23f', glow: 0xffc840 },
-  mall: { row: 6, col: 5, sign: 'COAST PLAZA', accent: '#7dd3fc', glow: 0x70c8ff },
-  busstation: { row: 6, col: 4, sign: 'NEON OTOGAR', accent: '#38e8ff', glow: 0x30d8ff },
-  tow: { row: 9, col: 4, sign: 'KIYI ÇEKİCİ', accent: '#ffd23f', glow: 0xffc030 },
+const CIVIC_STYLE: Record<CivicKind, { row: number; col: number; sign: string; accent: string; glow: number; facade: ArchKind }> = {
+  police: { row: 6, col: 10, sign: 'NEON POLİS MERKEZİ', accent: '#2f7bff', glow: 0x3a8bff, facade: 'office' },
+  hospital: { row: 6, col: 11, sign: 'NEON DEVLET HASTANESİ', accent: '#ff3b52', glow: 0xff4050, facade: 'hotel' },
+  bank: { row: 6, col: 9, sign: 'NEON BANK', accent: '#d8b45a', glow: 0xffcf6a, facade: 'office' },
+  gun: { row: 5, col: 8, sign: 'SİLAH & MÜHİMMAT', accent: '#ff9f43', glow: 0xffa040, facade: 'shop' },
+  clothes: { row: 5, col: 7, sign: 'MODA BUTİK', accent: '#ff5fa8', glow: 0xff5fa8, facade: 'shop' },
+  garage: { row: 9, col: 5, sign: 'NEON GARAJ', accent: '#ffd23f', glow: 0xffd040, facade: 'factory' },
+  club: { row: 5, col: 6, sign: 'NEON CLUB', accent: '#ff3fa4', glow: 0xff3fa4, facade: 'shop' },
+  firestation: { row: 6, col: 8, sign: 'NEON İTFAİYE', accent: '#ff5a3a', glow: 0xff5a30, facade: 'factory' },
+  restaurant: { row: 5, col: 5, sign: 'RISTORANTE COSTA', accent: '#ffb070', glow: 0xffa050, facade: 'shop' },
+  market: { row: 5, col: 4, sign: 'NEON MARKET', accent: '#5ef2a5', glow: 0x50ffb0, facade: 'shop' },
+  barber: { row: 5, col: 3, sign: 'BERBER SALİH', accent: '#9ec7ff', glow: 0x8ec0ff, facade: 'shop' },
+  gym: { row: 5, col: 2, sign: 'IRON COAST GYM', accent: '#ffcf6a', glow: 0xffc050, facade: 'shop' },
+  pizzeria: { row: 5, col: 1, sign: 'PIZZA NAPOLI', accent: '#ffb347', glow: 0xffa030, facade: 'shop' },
+  cityhall: { row: 6, col: 7, sign: 'NEON BELEDİYESİ', accent: '#ffd88a', glow: 0xffd070, facade: 'office' },
+  school: { row: 6, col: 6, sign: 'NEON İLKÖĞRETİM OKULU', accent: '#ffd23f', glow: 0xffc840, facade: 'apartment' },
+  mall: { row: 6, col: 5, sign: 'COAST PLAZA', accent: '#7dd3fc', glow: 0x70c8ff, facade: 'apartment' },
+  busstation: { row: 6, col: 4, sign: 'NEON OTOGAR', accent: '#38e8ff', glow: 0x30d8ff, facade: 'office' },
+  tow: { row: 9, col: 4, sign: 'KIYI ÇEKİCİ', accent: '#ffd23f', glow: 0xffc030, facade: 'factory' },
 };
 
 /** Hizmet binası dış cephesi: cephe atlası + tabela + giriş sundurması + çatı.
@@ -953,9 +953,12 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
   const top = y0 + floors * floorH;
   const G = new THREE.Group();
   G.position.set(spec.x, 0, spec.z); G.rotation.y = spec.ang;
-  // cephe atlası ile dört duvar
+  // Cephe atlası ile dört duvar: yapı tipine uygun mimari (dükkân/ofis/otel/fabrika)
+  // ve her binaya konuma bağlı farklı varyant → iki hizmet binası aynı cepheyle görünmez.
   const acc: SkinAcc = { p: [], n: [], uv: [], i: [] };
-  addFacadeSkin({ x: 0, z: 0, w, d, h, ang: 0, y0, seed: 4400 + st.row * 97 + st.col * 13, kind: 'office', floors, face: 1 }, acc, st.row, st.col);
+  const hsh = Math.abs((Math.floor(spec.x * 31) * 73856093) ^ (Math.floor(spec.z * 31) * 19349663) ^ (st.row * 83492791 + st.col * 297121507)) % FACADE_VARIANTS;
+  const cell = ARCH_KINDS.indexOf(st.facade) * FACADE_VARIANTS + hsh;
+  addFacadeSkin({ x: 0, z: 0, w, d, h, ang: 0, y0, seed: 4400 + st.row * 97 + st.col * 13 + hsh * 7, kind: st.facade, floors, face: 1 }, acc, cell);
   // atlas hücre yüksekliğini bina kat yüksekliğine ölçekle; zemin katı zemine oturt
   const ky = floorH / 3.05;
   for (let k = 1; k < acc.p.length; k += 3) { const dy = acc.p[k] - y0; acc.p[k] = y0 + (dy < 0.01 ? -0.6 : dy * ky); }
@@ -965,6 +968,19 @@ export function buildCivicExterior(spec: CivicExteriorSpec, mats: ArchMaterials)
   wg.setAttribute('uv', new THREE.Float32BufferAttribute(acc.uv, 2));
   wg.setIndex(acc.i); wg.computeBoundingSphere();
   const walls = new THREE.Mesh(wg, mats.facadeAtlas); walls.receiveShadow = true; walls.castShadow = false; G.add(walls);
+  // Taş kaide (doku + kabartma): bina zeminine gerçek malzeme dokusu katar.
+  {
+    const pg = new THREE.BoxGeometry(w + 0.18, 1.15, d + 0.18);
+    const uv = pg.getAttribute('uv');
+    const us = Math.max(w, d) / 5.5;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * us, uv.getY(i) * 0.85);
+    const tint = new THREE.Color(0xffffff).lerp(new THREE.Color(spec.color), 0.16);
+    const n = pg.getAttribute('position').count, ca = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { ca[i * 3] = tint.r; ca[i * 3 + 1] = tint.g; ca[i * 3 + 2] = tint.b; }
+    pg.setAttribute('color', new THREE.BufferAttribute(ca, 3));
+    const plinth = new THREE.Mesh(pg, mats.stone);
+    plinth.position.set(0, y0 + 0.575, 0); plinth.receiveShadow = true; plinth.castShadow = false; G.add(plinth);
+  }
   // çatı + korkuluk + renkli bant
   const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.35, d + 0.5), mats.towerRoof);
   roof.position.y = top + 0.16; roof.receiveShadow = true; G.add(roof);

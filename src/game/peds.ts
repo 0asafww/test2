@@ -612,7 +612,25 @@ export function stepPed(g: Game, p: Ped, dt: number) {
   const pedFar = Math.min(g.isTouch ? 105 : 150, 85 + g.gfx.dist * 0.08);
   const visible = cd2 < 400 || (cd2 < pedFar * pedFar && g.inView(p.x, p.y + 1.1, p.z, 1.6));
   p.model.group.visible = visible;
+  // Uzak LOD: 36 m ötesinde ayrıntılı iskelet yerine tek mesh'li ucuz siluet çizilir
+  // (histerezis: 30 m'ye yaklaşınca ayrıntılı modele dönülür). Görünmeyen NPC'de
+  // iskelet/poz güncellemesi de tamamen durur.
+  const lodMesh = m.lod;
+  let cheap = false;
+  if (lodMesh) {
+    const enter = g.isTouch ? 28 * 28 : 36 * 36, exit = g.isTouch ? 22 * 22 : 30 * 30;
+    cheap = lodMesh.visible ? cd2 > exit : cd2 > enter;
+    if (cheap !== lodMesh.visible) { lodMesh.visible = cheap; m.rig.visible = !cheap; }
+  }
   const sp = Math.hypot(p.vx, p.vz);
+  if (cheap) {
+    // Gölge yok, aksesuar yok, iskelet animasyonu yok. Konum/duruş aynı kalır.
+    const cr = p.state === 'cover' || p.stance === 'crouch' ? 0.72 : 1;
+    m.group.scale.y = (m.group.scale.y || 1) + (cr - (m.group.scale.y || 1)) * Math.min(1, dt * 6);
+    m.group.position.set(p.x, p.y, p.z); m.group.rotation.y = p.yaw;
+    // yakın NPC adım sesi (30 m'den uzakta zaten duyulmaz; atla)
+    return;
+  }
   const sw = Math.sin(p.phase * (3 + sp * 1.5)) * clamp(sp * 0.18, 0, 0.9);
   let rigX = 0, rigY = 0, rigZ = 0;
   m.legL.rotation.x = sw; m.legR.rotation.x = -sw;

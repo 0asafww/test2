@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchBody } from './shaderfx';
 
 export type CarType = 'sport' | 'sedan' | 'suv' | 'police' | 'taxi' | 'van' | 'bus' | 'ambulance' | 'firetruck' | 'boat' | 'moto';
@@ -388,6 +389,58 @@ export interface HumanModel {
   guns: THREE.Group[];
   anim?: import('./glbmodels').GlbAnim;
   skinned?: boolean;
+  /** Uzak mesafe LOD'u: tek mesh'li ucuz insan silueti (ayrıntılı iskelet gizlenir). */
+  lod?: THREE.Mesh;
+}
+
+// ---- Uzak NPC LOD'u: tek çizim çağrısı, ~100 üçgen, renkler köşeye pişer.
+const cheapMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02 });
+const cheapGeo = new Map<string, THREE.BufferGeometry>();
+const CHEAP_CACHE_MAX = 96;
+function buildCheapGeo(shirt: number, pants: number, skin: number, hair: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const col = new THREE.Color();
+  const add = (w: number, h: number, d: number, hex: number, x: number, y: number, z: number, rx = 0) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    if (rx) g.rotateX(rx);
+    g.translate(x, y, z);
+    g.deleteAttribute('uv');
+    col.setHex(hex);
+    const n = g.getAttribute('position').count, arr = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    parts.push(g);
+  };
+  // Yürüyüş duruşu: kollar/bacaklar zıt fazda; uzaktan siluet canlı okunur.
+  add(0.15, 0.86, 0.18, pants, -0.1, 0.45, 0.08, 0.26);
+  add(0.15, 0.86, 0.18, pants, 0.1, 0.45, -0.08, -0.26);
+  add(0.16, 0.1, 0.25, 0x151515, -0.1, 0.05, 0.2);
+  add(0.16, 0.1, 0.25, 0x151515, 0.1, 0.05, -0.2);
+  add(0.42, 0.62, 0.24, shirt, 0, 1.2, 0);
+  add(0.12, 0.6, 0.13, shirt, -0.27, 1.18, -0.1, -0.3);
+  add(0.12, 0.6, 0.13, shirt, 0.27, 1.18, 0.1, 0.3);
+  add(0.1, 0.08, 0.1, skin, 0, 1.52, 0);
+  add(0.24, 0.27, 0.24, skin, 0, 1.66, 0);
+  add(0.27, 0.1, 0.27, hair, 0, 1.81, -0.01);
+  const g = mergeGeometries(parts, false);
+  for (const q of parts) if (q !== g) q.dispose();
+  if (!g) return new THREE.BufferGeometry();
+  g.computeBoundingSphere();
+  return g;
+}
+/** Tek mesh'li ucuz insan (uzak NPC LOD). Geometri renk kümesine göre önbellekte paylaşılır. */
+export function makeCheapHuman(shirt: number, pants: number, skin: number, hair: number): THREE.Mesh {
+  const key = `${shirt}|${pants}|${skin}|${hair}`;
+  let geo = cheapGeo.get(key);
+  if (!geo) {
+    if (cheapGeo.size >= CHEAP_CACHE_MAX) { for (const q of cheapGeo.values()) q.dispose(); cheapGeo.clear(); }
+    geo = buildCheapGeo(shirt, pants, skin, hair);
+    cheapGeo.set(key, geo);
+  }
+  const m = new THREE.Mesh(geo, cheapMat);
+  m.castShadow = false; m.receiveShadow = false; m.frustumCulled = true;
+  m.visible = false; m.userData.noShadow = true; m.userData.cheap = true;
+  return m;
 }
 function part(geo: THREE.BufferGeometry, m: THREE.Material, sx: number, sy: number, sz: number, x = 0, y = 0, z = 0, shadow = true) {
   const me = new THREE.Mesh(geo, m);

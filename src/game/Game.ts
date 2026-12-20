@@ -46,7 +46,7 @@ import type { Car, Ped, Pickup, Rocket, HudState, ShopState, ShopItem, ToastKind
 import { WEAPONS, OUTFITS, clock as hudClock, toast as hudToast, setBanner as hudSetBanner, makeHud as hudMakeHud, emitHud as hudEmit } from './hudstate';
 import { loadGfx as gfxLoadGfx, setPreset as gfxSetPreset, setGfx as gfxSetGfx, applyGfx as gfxApplyGfx, perfTick as gfxPerfTick, GFX_PRESETS, type Gfx, type QualityPreset } from './gfx';
 import { loadDisc as mmLoadDisc, updateDisc as mmUpdateDisc, mapToggleFilter as mmMapToggleFilter, mapAddPin as mmMapAddPin, toggleMap as mmToggleMap, mapCenterOnMission as mmMapCenterOnMission, mapCenterOnPlayer as mmMapCenterOnPlayer, mapPan as mmMapPan, mapZoom as mmMapZoom, mapTap as mmMapTap, clearWaypoint as mmClearWaypoint, setWaypoint as mmSetWaypoint, peopleNearby as mmPeopleNearby, placesNearby as mmPlacesNearby, drawFullMap as mmDrawFullMap, buildMapCanvas as mmBuildMapCanvas, updateGps as mmUpdateGps, drawMinimap as mmDrawMinimap, updateBeams as mmUpdateBeams } from './minimap';
-import { DEFAULT_BINDS, setBind as inSetBind, resetBinds as inResetBinds, setOpt as inSetOpt, loadOpts as inLoadOpts, rm as inRm, touchLook as inTouchLook, touchFire as inTouchFire, touchAim as inTouchAim, skipDialog as inSkipDialog, audioResume as inAudioResume, hornOff as inHornOff, hudMode as inHudMode, isInCar as inIsInCar, nextWeapon as inNextWeapon, handleKeyDown as inHandleKeyDown, bindInput as inBindInput } from './input';
+import { DEFAULT_BINDS, BIND_LABELS, setBind as inSetBind, resetBinds as inResetBinds, setOpt as inSetOpt, loadOpts as inLoadOpts, rm as inRm, touchLook as inTouchLook, touchFire as inTouchFire, touchAim as inTouchAim, skipDialog as inSkipDialog, audioResume as inAudioResume, hornOff as inHornOff, hudMode as inHudMode, isInCar as inIsInCar, nextWeapon as inNextWeapon, handleKeyDown as inHandleKeyDown, bindInput as inBindInput } from './input';
 export { WEAPONS, GFX_PRESETS, type Gfx, type QualityPreset };
 
 const GradeShader = {
@@ -109,7 +109,7 @@ import { FireManager } from './fires';
 import { BeachCrowd } from './beachcrowd';
 import { Cafe } from './cafe';
 import { Venues } from './venues';
-import { SAVE_VERSION, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, slotKey, type SaveData, type SlotInfo } from './save';
+import { SAVE_VERSION, SAVE_KEY, GFX_KEY, migrate, readSave, writeSave, readSlot, writeSlot, slotInfo, slotKey, type SaveData, type SlotInfo } from './save';
 import { HOUSES, houseDoor, houseSite, houseSites, houseSpotLabel, houseSpotColor } from './housing';
 import { Houses } from './houses';
 import { Businesses } from './business';
@@ -119,7 +119,7 @@ import { SITES, siteByVenue, roadsideSpot } from './sitemap';
 import { Ledger } from './economy';
 import { money as fmtMoney } from '../ui/format';
 import { nextWantedLevel } from './wanted';
-export const SAVE_KEY = 'neoncoast_save_v3', GFX_KEY = 'neoncoast_gfx_v1';
+export { SAVE_KEY, GFX_KEY };
 function disposeTree(o: THREE.Object3D, geo = true) {
   o.traverse((c) => {
     const m = c as THREE.Mesh & { isSprite?: boolean };
@@ -321,7 +321,7 @@ export class Game {
   mapOpen = false; waypoint: [number, number] | null = null;
   // ---- Seçenekler / tuş atama / mobil sürüş girdisi
   static DEFAULT_BINDS: Record<string, string> = DEFAULT_BINDS;
-  static BIND_LABELS: Record<string, string> = { forward: 'İleri / Gaz', back: 'Geri / Fren', left: 'Sol', right: 'Sağ', sprint: 'Koş', jump: 'Zıpla / El freni', interact: 'Araca bin / Etkileş', reload: 'Şarjör', radio: 'Radyo', horn: 'Korna', cam: 'Araç kamerası', timeskip: 'Zamanı ileri al', mute: 'Sesi kapat', map: 'Harita' };
+  static BIND_LABELS: Record<string, string> = BIND_LABELS;
   binds: Record<string, string> = { ...Game.DEFAULT_BINDS };
   remap: Record<string, string> = {};
   captureBind: ((code: string) => void) | null = null;
