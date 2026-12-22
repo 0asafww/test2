@@ -650,7 +650,6 @@ export class Game {
     this.camSnap = true;
     this.cam0 = null;
     this.startMission(0);
-    this.startAtHome();
     this.snapCamera();
     this.requestLock();
     this.hud.mode = 'playing';
@@ -2011,7 +2010,6 @@ export class Game {
       this.teleportPlayer(sv ? sv.x : LOC.safe[0], sv ? sv.z : LOC.safe[1], 0);
       this.hud.mission = 'Serbest Dolaşım'; this.hud.objective = 'Şehir senin! Araç çal, tekne sür, görevlere katıl.';
     } else this.startMission(this.mIdx, true);
-    this.startAtHome(); // kayıttan devam da evinden başlar
     this.snapCamera();
     this.requestLock(); this.hud.mode = 'playing'; this.emitHud(true);
   }
