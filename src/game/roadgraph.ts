@@ -76,14 +76,57 @@ export class RoadGraph {
     const n = this.nodes[this.nearest(x, z)];
     return [n.x, n.z];
   }
+  private anchor(x: number, z: number) {
+    const net = WM.roads;
+    const hit = net.nearest(x, z, 240, true);
+    if (hit) return { edge: hit.edge, i: hit.i };
+    const n = net.nodes[this.nearest(x, z)];
+    if (!n || !n.edges.length) return null;
+    const e = net.edges[n.edges[0]];
+    return { edge: e.id, i: e.a === n.id ? 0 : e.xs.length - 1 };
+  }
+  private slice(edge: number, from: number, to: number): [number, number][] {
+    const e = WM.roads.edges[edge], step = from <= to ? 1 : -1;
+    const out: [number, number][] = [];
+    for (let i = from; ; i += step) {
+      out.push([e.xs[i], e.zs[i]]);
+      if (i === to) break;
+    }
+    return out;
+  }
+  private span(edge: number, from: number, to: number) {
+    const pts = this.slice(edge, from, to);
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    return len;
+  }
   route(fx: number, fz: number, tx: number, tz: number): [number, number][] | null {
-    const s0 = this.snap(fx, fz), s1 = this.snap(tx, tz);
-    const p = this.path(this.nearest(s0[0], s0[1]), this.nearest(s1[0], s1[1]));
-    if (!p) return null;
-    const pts: [number, number][] = [[fx, fz], s0];
-    for (const id of p) pts.push([this.nodes[id].x, this.nodes[id].z]);
-    pts.push(s1, [tx, tz]);
-    return pts;
+    const net = WM.roads;
+    const s = this.anchor(fx, fz), t = this.anchor(tx, tz);
+    if (!s || !t) return null;
+    const se = net.edges[s.edge], te = net.edges[t.edge];
+    const ends = (e: typeof se, i: number): [number, number, number][] => [[e.a, 0, this.span(e.id, i, 0)], [e.b, e.xs.length - 1, this.span(e.id, i, e.xs.length - 1)]];
+    let best: { cost: number; path: number[]; si: number; ti: number } | null = null;
+    for (const [sn, si, sl] of ends(se, s.i)) for (const [tn, ti, tl] of ends(te, t.i)) {
+      const path = this.path(sn, tn);
+      if (!path) continue;
+      let cost = sl + tl;
+      for (let k = 1; k < path.length; k++) cost += this.edges[this.edgeBetween(path[k - 1], path[k])].len;
+      if (!best || cost < best.cost) best = { cost, path, si, ti };
+    }
+    let road: [number, number][];
+    if (s.edge === t.edge && (!best || this.span(s.edge, s.i, t.i) <= best.cost)) road = this.slice(s.edge, s.i, t.i);
+    else {
+      if (!best) return null;
+      road = this.slice(s.edge, s.i, best.si);
+      for (let k = 1; k < best.path.length; k++) {
+        const e = net.edges[this.edgeBetween(best.path[k - 1], best.path[k])];
+        const forward = e.a === best.path[k - 1];
+        road.push(...this.slice(e.id, forward ? 0 : e.xs.length - 1, forward ? e.xs.length - 1 : 0).slice(1));
+      }
+      road.push(...this.slice(t.edge, best.ti, t.i).slice(1));
+    }
+    return [[fx, fz], ...road, [tx, tz]];
   }
   private tangent(edge: number, i: number, dir: number): [number, number] {
     const e = WM.roads.edges[edge], n = e.xs.length;

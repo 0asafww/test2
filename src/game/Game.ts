@@ -333,7 +333,7 @@ export class Game {
   private loadOpts() { inLoadOpts(this); }
   rm(code: string) { return inRm(this, code); }
   mapView = { x: 0, z: 0, z0: 1.2 };
-  mapFilter: Record<string, boolean> = { service: true, mission: true, fun: true, pins: true };
+  mapFilter: Record<string, boolean> = { police: true, fire: true, health: true, bank: true, shop: true, transport: true, fun: true, mission: true, home: true, pins: true };
   pins: [number, number][] = [];
   disc = new Set<number>(); discT = 0; discSaveT = 0;
   private loadDisc() { mmLoadDisc(this); }

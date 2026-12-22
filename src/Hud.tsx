@@ -324,19 +324,19 @@ export function Hud({ h, miniRef }: { h: HudState; miniRef: RefObject<HTMLCanvas
         <div key={h.areaKey} className="mb-1 flex items-center gap-1.5 tracking-[0.18em] text-white" style={{ fontFamily: FONT, fontSize: touch ? 15 : 20, textShadow: '0 2px 0 #000', animation: 'areaIn 4s ease-out forwards' }}>
           <Icon name="pin" size={touch ? 12 : 15} className="opacity-70" /> {h.area}
         </div>
-        <div className="relative overflow-hidden rounded-lg border-2 border-white/75 bg-black/50 shadow-[0_0_22px_rgba(0,0,0,0.8)]">
+        <div className="relative overflow-hidden rounded-3xl border-2 border-[#3a3d48] bg-[#08090c] shadow-[0_0_22px_rgba(0,0,0,0.8)]">
           <canvas ref={miniRef} width={300} height={168} className="block" style={{ width: miniW, height: miniH }} />
           {h.gps && (
-            <div className="absolute bottom-0.5 left-0.5 flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-white">
-              <Icon name="locate" size={11} className="text-[#8ab4f8]" />
+            <div className="absolute bottom-1.5 left-2.5 flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[11px] font-bold text-white">
+              <Icon name="locate" size={11} className="text-[#ffa51f]" />
               <span className="num">{fmtDist(h.gps.dist)}</span> · <span className="num">{fmtEta(h.gps.eta)}</span>
             </div>
           )}
           {!touch && (
-            <div className="absolute right-0.5 top-0.5 flex gap-1 text-[10px] font-bold tracking-wider text-white/80">
-              <span className="rounded bg-black/60 px-1.5">N · HARİTA</span>
-              <span className="rounded bg-black/60 px-1.5">P · TEL</span>
-              <span className="rounded bg-black/60 px-1.5">C · OMUZ</span>
+            <div className="absolute right-2.5 top-1.5 flex gap-1 text-[10px] font-bold tracking-wider text-white/80">
+              <span className="rounded-full bg-black/60 px-2">N · HARİTA</span>
+              <span className="rounded-full bg-black/60 px-2">P · TEL</span>
+              <span className="rounded-full bg-black/60 px-2">C · OMUZ</span>
             </div>
           )}
         </div>
