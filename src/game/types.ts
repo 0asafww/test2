@@ -22,6 +22,7 @@ export interface Car {
   fleeing?: boolean; sink?: number; wakeT?: number; waitRed?: number;
   /** 0..1 depo; yalnız oyuncunun sürdüğü araçta tükenir. */
   fuel?: number;
+  gear?: number; rpm?: number; shiftT?: number; spin?: number; lock?: number; slipF?: number; slipR?: number; markT?: number; heave?: number; heaveV?: number; lastAx?: number; lodOn?: boolean;
 }
 
 export type PedKind = 'civ' | 'gang' | 'cop' | 'ally' | 'doc' | 'boss' | 'hostage' | 'swimmer' | 'sunbather';

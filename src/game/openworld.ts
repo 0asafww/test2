@@ -9,6 +9,7 @@ import { boxContains, type Colliders } from './physics';
 import { buildTrails } from './trails';
 import { disposeGroup } from './architecture';
 import { buildBuildingsGeometry, createArchMaterials, disposeArchMaterials, type ArchKind, type ArchMaterials } from './architecture';
+import { cloneTex, type PbrPack } from './pbrtex';
 import { buildVegetation, buildParkGeometry, buildFurniture, vegMaterial } from './vegetation';
 import { JOB_PARCEL_USES, HOME_PARCEL_USES, parcelDist } from './urbanparcels';
 import { houseSites } from './housing';
@@ -590,7 +591,7 @@ export class OpenWorld {
     return m;
   }
 
-  constructor(private scene: THREE.Scene, private col: Colliders, waterMat: THREE.Material, lampMat: THREE.MeshBasicMaterial) {
+  constructor(private scene: THREE.Scene, private col: Colliders, waterMat: THREE.Material, lampMat: THREE.MeshBasicMaterial, pack?: PbrPack) {
     this.waterMat = waterMat;
     this.lampMat = lampMat;
     this.scene.add(this.group);
@@ -621,7 +622,7 @@ export class OpenWorld {
     grain.anisotropy = 8;
     this.terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grain, roughness: 0.96, metalness: 0 });
     this.noiseTex = createNoiseTexture(256);
-    patchTerrain(this.terrainMat, this.noiseTex);
+    patchTerrain(this.terrainMat, this.noiseTex, pack?.sets.grass.color, pack?.sets.dirt.color);
     const asphalt = canvasTexture(1024, 256, (g) => {
       g.fillStyle = '#282a2e'; g.fillRect(0, 0, 1024, 256);
       // İnce agrega + hafif yama/tekerlek izi: düz gri yerine gerçek asfalt dokusu.
@@ -712,6 +713,37 @@ export class OpenWorld {
     });
     asphalt.anisotropy = 8;
     this.roadMat = new THREE.MeshStandardMaterial({ map: asphalt, roughness: 0.82, metalness: 0.04, color: 0xe8e8e8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    {
+      const asph = pack?.sets.asphalt;
+      const ac = cloneTex(asph?.color ?? null, 1), an = cloneTex(asph?.normal ?? null, 1), ar = cloneTex(asph?.rough ?? null, 1);
+      if (ac && an && ar) {
+        this.roadMat.roughness = 1;
+        this.roadMat.onBeforeCompile = (sh) => {
+          sh.uniforms.uAsC = { value: ac };
+          sh.uniforms.uAsN = { value: an };
+          sh.uniforms.uAsR = { value: ar };
+          sh.vertexShader = sh.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vRoadW;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+          sh.fragmentShader = sh.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vRoadW;\nuniform sampler2D uAsC;\nuniform sampler2D uAsN;\nuniform sampler2D uAsR;')
+            .replace('#include <color_fragment>', `#include <color_fragment>
+              vec2 ruv = vRoadW.xz * 0.16;
+              vec3 rc = texture2D(uAsC, ruv).rgb;
+              float rl = dot(rc, vec3(0.333));
+              diffuseColor.rgb *= mix(0.9, 1.55, smoothstep(0.08, 0.42, rl));`)
+            .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+              roughnessFactor = clamp(roughnessFactor * mix(0.8, 1.15, texture2D(uAsR, vRoadW.xz * 0.16).r), 0.06, 1.0);`)
+            .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+              {
+                vec3 rn = texture2D(uAsN, vRoadW.xz * 0.16).xyz * 2.0 - 1.0;
+                float rnear = 1.0 - smoothstep(18.0, 85.0, length(vViewPosition));
+                normal = normalize(normal + vec3(rn.x, 0.0, rn.y) * 0.45 * rnear);
+              }`);
+        };
+        this.roadMat.customProgramCacheKey = () => 'roadpbr1';
+      }
+    }
     // Kaldırım/zebra/kavşak yamaları asfaltın ÜSTÜNDE kalsın: negatif offset
     // yoldan daha güçlü olmalı, yoksa ince yüzeyler z-fighting ile kayboluyor.
     this.plainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
@@ -726,14 +758,20 @@ export class OpenWorld {
       g.fillRect(0, 0, 128, 2); g.fillRect(0, 62, 128, 3); g.fillRect(0, 0, 2, 128); g.fillRect(62, 0, 3, 128);
       g.fillStyle = '#cfcdc6'; g.fillRect(24, 24, 16, 16);
     });
-    this.walkMat = new THREE.MeshStandardMaterial({ map: pave, vertexColors: true, roughness: 0.9, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const pv = pack?.sets.paving;
+    this.walkMat = (pv?.color && pv.normal && pv.rough)
+      ? new THREE.MeshStandardMaterial({ map: cloneTex(pv.color, 2), normalMap: cloneTex(pv.normal, 2), roughnessMap: cloneTex(pv.rough, 2), normalScale: new THREE.Vector2(0.85, 0.85), vertexColors: true, roughness: 1, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+      : new THREE.MeshStandardMaterial({ map: pave, vertexColors: true, roughness: 0.9, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     const concrete = canvasTexture(128, 128, (g) => {
       g.fillStyle = '#c9c9c4'; g.fillRect(0, 0, 128, 128);
       for (let i = 0; i < 2400; i++) { const v = 170 + Math.floor(Math.random() * 60); g.fillStyle = `rgba(${v},${v},${v - 4},0.5)`; g.fillRect(Math.random() * 128, Math.random() * 128, 1 + Math.random() * 2, 1 + Math.random() * 2); }
       for (let i = 0; i < 6; i++) { const gr = g.createRadialGradient(Math.random() * 128, Math.random() * 128, 0, Math.random() * 128, Math.random() * 128, 40); gr.addColorStop(0, 'rgba(90,90,86,0.12)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
       g.fillStyle = 'rgba(60,60,56,0.35)'; g.fillRect(0, 63, 128, 2); g.fillRect(0, 0, 128, 1);
     });
-    this.structMat = new THREE.MeshStandardMaterial({ map: concrete, vertexColors: true, roughness: 0.92, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    const cn = pack?.sets.concrete;
+    this.structMat = (cn?.color && cn.normal && cn.rough)
+      ? new THREE.MeshStandardMaterial({ map: cloneTex(cn.color, 1), normalMap: cloneTex(cn.normal, 1), roughnessMap: cloneTex(cn.rough, 1), normalScale: new THREE.Vector2(0.7, 0.7), vertexColors: true, roughness: 1, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+      : new THREE.MeshStandardMaterial({ map: concrete, vertexColors: true, roughness: 0.92, metalness: 0.02, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
     const facade = canvasTexture(128, 128, (g) => {
       g.fillStyle = '#f2f2f0'; g.fillRect(0, 0, 128, 128);
       for (let i = 0; i < 700; i++) { const v = 215 + Math.floor(Math.random() * 30); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
@@ -1011,7 +1049,7 @@ export class OpenWorld {
     g.computeBoundingSphere();
     this.stats.terrainTris += d.idx.length / 3;
     const m = new THREE.Mesh(g, this.terrainMat);
-    m.receiveShadow = false;
+    m.receiveShadow = true;
     m.matrixAutoUpdate = false;
     return m;
   }

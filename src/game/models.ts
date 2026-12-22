@@ -2,22 +2,9 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchBody } from './shaderfx';
 
-export type CarType = 'sport' | 'sedan' | 'suv' | 'police' | 'taxi' | 'van' | 'bus' | 'ambulance' | 'firetruck' | 'boat' | 'moto';
-export interface CarSpec { len: number; wid: number; maxSpeed: number; accel: number; hp: number; mass: number; wheelR: number }
-export const CAR_SPECS: Record<CarType, CarSpec> = {
-  sport: { len: 4.5, wid: 1.95, maxSpeed: 58, accel: 24, hp: 1000, mass: 1.0, wheelR: 0.34 },
-  sedan: { len: 4.8, wid: 1.85, maxSpeed: 40, accel: 14, hp: 900, mass: 1.1, wheelR: 0.33 },
-  suv: { len: 4.9, wid: 2.0, maxSpeed: 38, accel: 14, hp: 1100, mass: 1.4, wheelR: 0.4 },
-  police: { len: 4.8, wid: 1.9, maxSpeed: 50, accel: 19, hp: 1000, mass: 1.2, wheelR: 0.34 },
-  taxi: { len: 4.8, wid: 1.85, maxSpeed: 38, accel: 14, hp: 900, mass: 1.1, wheelR: 0.33 },
-  van: { len: 5.4, wid: 2.1, maxSpeed: 31, accel: 10, hp: 1100, mass: 1.8, wheelR: 0.37 },
-  // Şehir otobüsü: uzun, ağır, yavaş hızlanan; duraklarda durmak için freni güçlü.
-  bus: { len: 10.2, wid: 2.55, maxSpeed: 27, accel: 7, hp: 2400, mass: 4.2, wheelR: 0.5 },
-  ambulance: { len: 5.6, wid: 2.1, maxSpeed: 44, accel: 15, hp: 1100, mass: 1.8, wheelR: 0.37 },
-  firetruck: { len: 7.2, wid: 2.5, maxSpeed: 38, accel: 11, hp: 1600, mass: 2.6, wheelR: 0.5 },
-  boat: { len: 7.4, wid: 2.5, maxSpeed: 36, accel: 13, hp: 800, mass: 1.4, wheelR: 0.3 },
-  moto: { len: 2.15, wid: 0.62, maxSpeed: 62, accel: 34, hp: 420, mass: 0.45, wheelR: 0.31 },
-};
+import { CAR_SPECS, type CarSpec, type CarType, type DriveKind } from './carspecs';
+export { CAR_SPECS };
+export type { CarSpec, CarType, DriveKind };
 
 export interface CarModel {
   group: THREE.Group;
@@ -30,7 +17,79 @@ export interface CarModel {
   bodyMat: THREE.MeshPhysicalMaterial;
   beams: THREE.Mesh[];
   glow?: THREE.Mesh;
+  lod?: THREE.Object3D;
+  detail?: THREE.Group;
   spec: CarSpec;
+}
+
+const lodMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.22 });
+const lodGeo = new Map<string, THREE.BufferGeometry>();
+function buildCarLodGeo(type: CarType, color: number): THREE.BufferGeometry {
+  const spec = CAR_SPECS[type];
+  const len = spec.len, wid = spec.wid, R = spec.wheelR;
+  const tall = type === 'bus' ? 2.95 : type === 'firetruck' ? 2.85 : type === 'van' || type === 'ambulance' ? 2.25 : type === 'suv' ? 1.78 : type === 'moto' ? 1.1 : 1.46;
+  const belt = type === 'moto' ? 0.82 : R + (tall - R) * 0.48;
+  const parts: THREE.BufferGeometry[] = [];
+  const col = new THREE.Color();
+  const add = (w: number, h: number, d: number, hex: number, x: number, y: number, z: number) => {
+    const g = new THREE.BoxGeometry(w, h, d);
+    g.translate(x, y, z);
+    g.deleteAttribute('uv');
+    col.setHex(hex);
+    const n = g.getAttribute('position').count, arr = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { arr[i * 3] = col.r; arr[i * 3 + 1] = col.g; arr[i * 3 + 2] = col.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+    parts.push(g);
+  };
+  const dark = 0x14171c, glass = 0x1b2a38, tire = 0x0b0b0d, lampF = 0xf2e8cf, lampR = 0x8a1212;
+  if (type === 'moto') {
+    add(wid, 0.34, len * 0.62, color, 0, belt, 0);
+    add(wid * 0.78, 0.2, len * 0.42, dark, 0, belt - 0.28, 0);
+    for (const z of [len * 0.36, -len * 0.36]) add(0.14, R * 2, R * 2, tire, 0, R, z);
+    add(0.2, 0.14, 0.08, lampF, 0, belt + 0.05, len * 0.45);
+    return finishLod(parts);
+  }
+  const long = type === 'van' || type === 'bus' || type === 'ambulance' || type === 'firetruck';
+  add(wid, belt - R * 0.55, len, color, 0, (belt + R * 0.55) / 2, 0);
+  add(wid * 0.9, 0.16, len * 0.96, dark, 0, R * 0.55, 0);
+  if (long) {
+    add(wid * 0.94, tall - belt, len * 0.94, color, 0, (tall + belt) / 2, -len * 0.02);
+    const wn = type === 'bus' ? 0.66 : 0.56;
+    add(wid * 0.955, (tall - belt) * 0.42, len * wn, glass, 0, belt + (tall - belt) * 0.52, len * 0.22);
+    if (type === 'bus' || type === 'firetruck') add(wid * 0.96, (tall - belt) * 0.3, len * 0.5, glass, 0, belt + (tall - belt) * 0.55, -len * 0.18);
+  } else {
+    const cabLen = len * 0.5, cabW = wid * 0.84, top = tall - belt;
+    add(cabW, top, cabLen, glass, 0, (tall + belt) / 2, len * 0.03);
+    add(cabW * 1.02, 0.09, cabLen * 0.72, color, 0, tall - 0.02, len * 0.02);
+    add(wid * 0.98, 0.07, len * 0.2, color, 0, belt + 0.02, -len * 0.36);
+  }
+  for (const sx of [-1, 1]) {
+    add(0.2, 0.12, 0.1, lampF, sx * (wid / 2 - 0.36), belt - 0.11, len / 2 + 0.02);
+    add(0.22, 0.11, 0.1, lampR, sx * (wid / 2 - 0.34), belt - 0.06, -len / 2 - 0.02);
+  }
+  const zW = len * (long ? 0.31 : 0.3);
+  for (const z of [zW, -zW]) for (const sx of [-1, 1]) add(0.26, R * 2, R * 2, tire, sx * (wid / 2 - 0.12), R, z);
+  return finishLod(parts);
+}
+function finishLod(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const g = mergeGeometries(parts, false);
+  for (const q of parts) if (q !== g) q.dispose();
+  if (!g) return new THREE.BufferGeometry();
+  g.computeBoundingSphere();
+  return g;
+}
+export function makeCarLod(type: CarType, color: number): THREE.Mesh {
+  const key = `${type}|${color}`;
+  let geo = lodGeo.get(key);
+  if (!geo) {
+    if (lodGeo.size >= 64) { for (const q of lodGeo.values()) q.dispose(); lodGeo.clear(); }
+    geo = buildCarLodGeo(type, color);
+    lodGeo.set(key, geo);
+  }
+  const m = new THREE.Mesh(geo, lodMat);
+  m.castShadow = true; m.receiveShadow = false; m.frustumCulled = true;
+  m.visible = false; m.name = 'car-lod';
+  return m;
 }
 
 export const beamMat = new THREE.MeshBasicMaterial({
@@ -347,6 +406,8 @@ export function makeCar(type: CarType, color: number): CarModel {
     glow.position.y = 0.06; group.add(glow);
   }
   // tekerlekler
+  const detail = new THREE.Group();
+  group.add(detail);
   const spins: THREE.Object3D[] = [], steers: THREE.Object3D[] = [];
   const R = spec.wheelR, ww = 0.26;
   const zF = spec.len * 0.3, zR = -spec.len * 0.3;
@@ -359,10 +420,12 @@ export function makeCar(type: CarType, color: number): CarModel {
     const spoke = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.04, R * 1.1, 0.06), blackMat);
     const spoke2 = spoke.clone(); spoke2.rotation.x = Math.PI / 2;
     spin.add(tire, rim, spoke, spoke2);
-    steer.add(spin); group.add(steer);
+    steer.add(spin); detail.add(steer);
     spins.push(spin); if (front) steers.push(steer);
   }
-  return { group, body, spins, steers, head, tail, bar, bodyMat, beams: body.userData.beams as THREE.Mesh[], glow, spec };
+  const lod = makeCarLod(type, color);
+  group.add(lod);
+  return { group, body, spins, steers, head, tail, bar, bodyMat, beams: body.userData.beams as THREE.Mesh[], glow, spec, lod, detail };
 }
 
 // ---------------- İnsanlar ----------------

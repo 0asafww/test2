@@ -7,6 +7,7 @@ import { MAP_N } from './mapgen';
 import { OpenWorld } from './openworld';
 import { setVegWind, updateVegWind } from './vegetation';
 import { SITES } from './sitemap';
+import type { PbrPack } from './pbrtex';
 
 export const LOC = WM.locs;
 
@@ -91,6 +92,7 @@ export class World {
   private pmrem: THREE.PMREMGenerator;
   private envScene = new THREE.Scene();
   private rt?: THREE.WebGLRenderTarget;
+  private hdrEnv?: THREE.Texture;
   private lastEnv = -99;
   private scene: THREE.Scene;
   indoor = false;
@@ -105,9 +107,16 @@ export class World {
   private tmpA = new THREE.Color();
   private renderer: THREE.WebGLRenderer;
 
-  constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, col: Colliders) {
+  constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, col: Colliders, pack?: PbrPack) {
     this.scene = scene; this.col = col; this.renderer = renderer;
     this.pmrem = new THREE.PMREMGenerator(renderer);
+    if (pack?.hdr) {
+      const rt = this.pmrem.fromEquirectangular(pack.hdr);
+      this.hdrEnv = rt.texture;
+      this.rt = rt;
+    }
+    const hdrFallback = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat);
+    hdrFallback.needsUpdate = true;
     // Sis: ufukta gökyüzüyle kaynaşır; yakın plakayı yıkamasın diye yakını ileri alındı
     scene.fog = new THREE.Fog(0x888888, 120, 1100);
 
@@ -118,10 +127,11 @@ export class World {
         top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, bot: { value: new THREE.Color() },
         sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunCol: { value: new THREE.Color(1, 0.7, 0.4) }, night: { value: 0 },
         uTime: { value: 0 }, uCover: { value: 0.4 }, uOver: { value: 0 },
+        uHdr: { value: pack?.hdr ?? hdrFallback }, uHdrMix: { value: 0 },
       },
       vertexShader: `varying vec3 vDir; void main(){ vDir=normalize(position); vec4 p=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*p; gl_Position.z=gl_Position.w; }`,
       fragmentShader: `
-        varying vec3 vDir; uniform vec3 top,mid,bot,sunDir,sunCol; uniform float night,uTime,uCover,uOver;
+        varying vec3 vDir; uniform vec3 top,mid,bot,sunDir,sunCol; uniform float night,uTime,uCover,uOver,uHdrMix; uniform sampler2D uHdr;
         float hash(vec3 p){ p=fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
         float h2(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
         float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
@@ -163,6 +173,14 @@ export class World {
             float rim=smoothstep(0.55,0.78,n)*smoothstep(0.62,0.22,t)*0.30;
             col=mix(col,cc+sunCol*rim*(1.0-night),dens*smoothstep(0.0,0.16,d.y)*0.92);
           }
+          if(uHdrMix>0.001){
+            vec2 huv=vec2(atan(d.x,d.z)*0.15915494+0.5,asin(clamp(d.y,-1.0,1.0))*0.31830989+0.5);
+            vec3 hc=texture2D(uHdr,huv).rgb;
+            hc=min(hc,vec3(3.5))*0.58;
+            float hl=dot(hc,vec3(0.299,0.587,0.114));
+            hc=mix(vec3(hl),hc,1.0-night*0.8);
+            col=mix(col,hc,uHdrMix);
+          }
           col=mix(col,vec3(dot(col,vec3(0.33)))*vec3(0.78,0.82,0.9),uOver*0.55);
           gl_FragColor=vec4(col,1.0);
         }`,
@@ -180,6 +198,7 @@ export class World {
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
     sc.left = -60; sc.right = 60; sc.top = 60; sc.bottom = -60; sc.near = 20; sc.far = 360;
+    sc.updateProjectionMatrix();
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.06;
     scene.add(this.sun, this.sun.target);
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x444466, 0.6);
@@ -257,7 +276,7 @@ export class World {
       blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, fog: false, toneMapped: false,
     });
 
-    this.open = new OpenWorld(scene, col, this.waterMat, this.lampMat);
+    this.open = new OpenWorld(scene, col, this.waterMat, this.lampMat, pack);
     this.winMats.push(this.open.windowMat);
     // Prosedürel binaların gece yanan pencere camları da saat döngüsüne bağlanır.
     this.winMats.push(this.open.archMats.lit);
@@ -397,6 +416,7 @@ export class World {
     (u.sunDir.value as THREE.Vector3).copy(this.sunDir);
     (u.sunCol.value as THREE.Color).copy(sunCol);
     u.night.value = this.night;
+    u.uHdrMix.value = smooth(-0.02, 0.28, y) * 0.82 * (1 - this.wet * 0.35);
     this.fogCol.copy(u.bot.value as THREE.Color).lerp(u.mid.value as THREE.Color, 0.25);
     // Night street estetiği: gece pusunu biraz daha koyu/mavi yap.
     this.fogCol.lerp(new THREE.Color(0.06, 0.08, 0.18), this.night * 0.4);
@@ -446,10 +466,15 @@ export class World {
   updateEnv(force = false) {
     if (!force && Math.abs(this.hour - this.lastEnv) < 0.4 && !(this.hour < this.lastEnv - 5)) return;
     this.lastEnv = this.hour;
+    const sc = this.scene as THREE.Scene & { environmentIntensity?: number };
+    if (this.hdrEnv) {
+      this.scene.environment = this.hdrEnv;
+      sc.environmentIntensity = 0.22 + 0.5 * (1 - this.night);
+      return;
+    }
     const old = this.rt;
     this.rt = this.pmrem.fromScene(this.envScene, 0, 0.1, 1000);
     this.scene.environment = this.rt.texture;
-    const sc = this.scene as THREE.Scene & { environmentIntensity?: number };
     sc.environmentIntensity = 0.55;
     old?.dispose();
   }

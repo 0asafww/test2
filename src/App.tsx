@@ -43,11 +43,14 @@ export default function App() {
         if (!canvasRef.current) { setError('Canvas bulunamadı.'); return; }
         // JS parçalı: modeller ve oyun motoru ayrı paketlerden, yalnız gerektiğinde yüklenir.
         const glb = await import('./game/glbmodels');
-        await glb.loadGlbAssets((d, total) => bump(total ? (d / total) * 70 : 0));
+        await glb.loadGlbAssets((d, total) => bump(total ? (d / total) * 55 : 0));
+        if (dead) return;
+        const pbr = await import('./game/pbrtex');
+        const pack = await pbr.loadPbrPack((d, total) => bump(55 + (total ? (d / total) * 13 : 0)));
         if (dead) return;
         const gameMod = await import('./game/Game');
         if (dead) return;
-        game = new gameMod.Game(canvasRef.current, () => miniRef.current, setHud);
+        game = new gameMod.Game(canvasRef.current, () => miniRef.current, setHud, pack);
         gameRef.current = game;
         (window as unknown as { __game?: Game }).__game = game;
         // Shader'ları ve dokuları önceden hazırla. Hata veya zaman aşımı olsa bile
@@ -114,7 +117,7 @@ export default function App() {
         <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-ink px-6 text-white">
           <div className="animate-pulse text-5xl tracking-[0.3em] md:text-6xl" style={{ fontFamily: "'Bebas Neue', Impact, sans-serif" }}>NEON COAST</div>
           <div className="mt-3 flex items-center gap-2 text-[11px] tracking-[0.34em] text-pink-300 md:text-[12px]" role="status" aria-live="polite">
-            {phase === 'modeller' ? 'ŞEHİR VE MODELLER YÜKLENİYOR' : phase === 'grafik' ? 'GRAFİK HAZIRLANIYOR' : 'HAZIR'}
+            {phase === 'modeller' ? 'ŞEHİR, MODELLER VE DOKULAR YÜKLENİYOR' : phase === 'grafik' ? 'GRAFİK HAZIRLANIYOR' : 'HAZIR'}
             <span className="num">%{Math.round(pct)}</span>
           </div>
           <div className="mt-4 h-2.5 w-[min(78vw,320px)] overflow-hidden rounded-full border border-white/15 bg-white/10">

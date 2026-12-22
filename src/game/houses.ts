@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import type { Game } from './Game';
 import { HOUSES, houseSites, type HouseSite, type HouseStyle } from './housing';
 import { styleOf } from './districtstyle';
+import { cloneTex, getPbrPack } from './pbrtex';
 
 type C3 = [number, number, number];
 const lin = (css: string, k = 1): C3 => { const c = new THREE.Color(css); return [c.r * k, c.g * k, c.b * k]; };
@@ -73,15 +74,28 @@ function emitHouse(g: Geo, s: HouseSite) {
   g.box(2.7, 0.14, 1.3, 0, 2.55, fz - 0.6, roofC);
   for (const sx of [-1, 1]) g.box(0.12, 2.5, 0.12, sx * 1.22, 1.25, fz - 1.12, trim);
 
+  const garage = (s.style === 'modern' || s.style === 'cati' || s.style === 'endustriyel' || s.style === 'bahce') && w >= 9.2;
   // ---- pencereler: ön (her kat), yanlar ve arka
   for (let fl = 0; fl < s.floors; fl++) {
     const y = fl * 3.05 + 1.62;
     for (const sx of [-1, 1]) {
       const wx = sx * w * 0.3;
+      if (garage && fl === 0 && sx > 0) {
+        const gy0 = 0.08, gh = 2.16, gw = 2.5;
+        g.box(gw + 0.24, gh + 0.24, 0.1, wx, gy0 + gh / 2 + 0.04, fz - 0.02, trim);
+        g.box(gw, gh, 0.12, wx, gy0 + gh / 2, fz - 0.06, shade(accent, 0.62));
+        for (let k = 1; k < 5; k++) g.box(gw - 0.1, 0.05, 0.14, wx, gy0 + (gh * k) / 5, fz - 0.08, shade(accent, 0.42));
+        g.box(0.12, gh, 0.14, wx, gy0 + gh / 2, fz - 0.08, trim);
+        g.box(gw + 0.3, 0.1, 0.9, wx, 2.46, fz - 0.42, roofC);
+        continue;
+      }
       g.box(1.26, 1.3, 0.09, wx, y, fz - 0.03, GLASS);
       g.box(1.5, 0.12, 0.14, wx, y + 0.74, fz - 0.04, trim);
       g.box(1.5, 0.12, 0.14, wx, y - 0.74, fz - 0.04, trim);
       g.box(0.08, 1.4, 0.14, wx, y, fz - 0.05, trim);
+      g.box(0.06, 1.3, 0.1, wx - 0.32, y, fz - 0.06, trim);
+      g.box(0.06, 1.3, 0.1, wx + 0.32, y, fz - 0.06, trim);
+      g.box(1.3, 0.06, 0.1, wx, y + 0.16, fz - 0.06, trim);
     }
     // yan cephe
     const zs = d >= 9.4 ? [zc - d * 0.24, zc + d * 0.24] : [zc];
@@ -139,6 +153,16 @@ function emitHouse(g: Geo, s: HouseSite) {
     g.box(0.6, hip ? 1.8 : 1.5, 0.6, -w * 0.22, H + rise * 0.75, zc - d * 0.16, shade(wall, 0.7));
   }
 
+  // ---- veranda korkuluğu, duvar lambaları, oluk ve yağmur borusu
+  for (const sx of [-1, 1]) {
+    for (const pz of [fz - 0.32, fz - 0.72, fz - 1.1]) g.box(0.07, 0.95, 0.07, sx * 1.28, 0.56, pz, trim);
+    g.box(0.09, 0.07, 0.92, sx * 1.28, 1.02, fz - 0.71, trim);
+    g.box(0.09, 0.05, 0.86, sx * 1.28, 0.62, fz - 0.71, trim);
+    g.box(0.14, 0.24, 0.12, sx * (w / 2 - 0.3), 2.15, fz - 0.1, shade(wall, 0.35));
+    g.box(0.1, 0.16, 0.08, sx * (w / 2 - 0.3), 2.15, fz - 0.17, mix(trim, [1.0, 0.86, 0.56], 0.7));
+    g.box(0.11, H + 0.1, 0.1, sx * (w / 2 + 0.03), (H + 0.1) / 2, fz - 0.08, shade(trim, 0.78));
+    g.box(0.11, 0.11, d + 0.44, sx * (w / 2 + 0.03), eaveY + 0.12, zc, shade(trim, 0.78));
+  }
   // ---- çit: önde kapı boşluğu, yanlar ve arka — türü ve boyu semt kimliğinden
   const fst = styleOf(s.districtKind);
   const gz = 0.38, fw = 0.34, fh = fst.fenceH;
@@ -178,6 +202,29 @@ export class Houses {
 
   constructor(private g: Game) {
     this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.03, side: THREE.DoubleSide });
+    const pk = getPbrPack();
+    const plC = cloneTex(pk?.sets.plaster.color ?? null, 1), brC = cloneTex(pk?.sets.bricks.color ?? null, 1), plR = cloneTex(pk?.sets.plaster.rough ?? null, 1);
+    if (plC && brC && plR) {
+      this.mat.roughness = 1;
+      this.mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uPlC = { value: plC };
+        sh.uniforms.uBrC = { value: brC };
+        sh.uniforms.uPlR = { value: plR };
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vHouseW;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHouseW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vHouseW;\nuniform sampler2D uPlC;\nuniform sampler2D uBrC;\nuniform sampler2D uPlR;')
+          .replace('#include <color_fragment>', `#include <color_fragment>
+            vec3 hp = texture2D(uPlC, vec2((vHouseW.x + vHouseW.z) * 0.21, vHouseW.y * 0.21)).rgb;
+            vec3 hb = texture2D(uBrC, vec2((vHouseW.x - vHouseW.z) * 0.19 + vHouseW.y * 0.07, vHouseW.y * 0.19 + (vHouseW.x + vHouseW.z) * 0.12)).rgb;
+            vec3 ht = mix(hp, hb, 0.18);
+            diffuseColor.rgb *= mix(0.62, 1.56, dot(ht, vec3(0.333)));`)
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+            roughnessFactor = clamp(roughnessFactor * mix(0.82, 1.12, texture2D(uPlR, vec2((vHouseW.x + vHouseW.z) * 0.21, vHouseW.y * 0.21)).r), 0.05, 1.0);`);
+      };
+      this.mat.customProgramCacheKey = () => 'housepbr1';
+    }
     this.saleMat = this.signMat('SATILIK', '#0e3a24', '#8effc0', '#20c470');
     this.ownedMat = this.signMat('SİZİN EVİN', '#3e2206', '#ffe2a0', '#ffb340');
     for (const s of houseSites()) this.build(s);
