@@ -1,10 +1,11 @@
-// Tam ekran harita (Google Maps tarzı): sürükle, yakınlaştır, dokun → waypoint, rota + mesafe/süre.
 import { useEffect, useRef, useState } from 'react';
 import type { Game } from './game/Game';
+import { MAP_GROUPS, spotCat } from './game/minimap';
 import type { HudState } from './game/types';
 
 export function MapView({ h, game }: { h: HudState; game: Game | null }) {
   const [, bump] = useState(0);
+  const [legend, setLegend] = useState(() => window.innerWidth >= 640);
   const cv = useRef<HTMLCanvasElement>(null);
   const ptrs = useRef(new Map<number, { x: number; y: number }>());
   const moved = useRef(0); const pinch = useRef(0);
@@ -38,37 +39,65 @@ export function MapView({ h, game }: { h: HudState; game: Game | null }) {
     }
     pinch.current = 0;
   };
-  const btn = 'pointer-events-auto rounded-full bg-white/95 px-4 py-2 text-[15px] font-semibold text-slate-800 shadow-lg active:scale-95';
+  const row = 'flex w-full items-center gap-2 border-b border-white/10 bg-black/70 px-3 py-2 text-left text-[15px] font-bold tracking-wide text-white active:scale-95';
   const dist = h.gps ? (h.gps.dist >= 1000 ? (h.gps.dist / 1000).toFixed(1) + ' km' : h.gps.dist + ' m') : '';
+  const present = new Set(game.spots.map((sp) => spotCat(game, sp.id)));
+  if (game.pins.length) present.add('pins');
+  const groups = MAP_GROUPS.filter((g) => present.has(g.k));
+  const gpsButton = () => {
+    if (h.gps?.wp) game.clearWaypoint();
+    else game.setWaypoint(game.mapView.x, game.mapView.z);
+    bump((n) => n + 1);
+  };
   return (
-    <div className="absolute inset-0 z-[60] select-none bg-[#0a2a44]" style={{ fontFamily: 'Rajdhani, system-ui, sans-serif', touchAction: 'none' }}>
+    <div className="absolute inset-0 z-[60] select-none bg-[#08090c]" style={{ fontFamily: 'Rajdhani, system-ui, sans-serif', touchAction: 'none' }}>
       <canvas ref={cv} className="absolute inset-0 h-full w-full" style={{ touchAction: 'none' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
         onWheel={(e) => game.mapZoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, cv.current!)} />
-      <div className="pointer-events-none absolute left-0 right-0 top-0 flex items-start justify-between p-3" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))' }}>
-        <div className="pointer-events-auto rounded-2xl bg-white/95 px-4 py-2 text-slate-800 shadow-lg">
-          <div className="text-lg font-bold leading-tight">Harita</div>
-          <div className="text-xs text-slate-500">Dokun: waypoint koy · Sürükle: kaydır · Sıkıştır: yakınlaş</div>
+      <div className="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/70" />
+      <div className="pointer-events-none absolute left-0 top-0 flex items-center gap-2 p-3" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))', paddingLeft: 'max(12px, env(safe-area-inset-left))' }}>
+        <button aria-label="Kapat" className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-md bg-white text-xl text-black active:scale-95" onClick={() => game.toggleMap(false)}>◀</button>
+        <div className="flex h-11 items-center gap-4 rounded-md bg-black/70 px-4 text-white">
+          <span className="text-lg font-bold tracking-[0.2em]">HARİTA</span>
+          <span className="num text-lg font-bold text-[#5ef2a5]">$ {h.money.toLocaleString('tr-TR')}</span>
         </div>
-        <button className={btn} onClick={() => game.toggleMap(false)}>✕ Kapat</button>
       </div>
-      <div className="pointer-events-none absolute bottom-0 left-0 right-0 flex flex-col gap-2 p-3" style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}>
-        {h.gps && (
-          <div className="pointer-events-auto self-center rounded-2xl bg-white/95 px-5 py-2 text-slate-800 shadow-lg">
-            <span className="text-2xl font-bold text-[#1a73e8]">{h.gps.eta} dk</span> <span className="text-lg text-slate-600">· {dist}</span>
-            <span className="ml-2 text-sm text-slate-500">{h.gps.wp ? 'Waypoint' : 'Görev hedefi'}</span>
+      <div className="pointer-events-none absolute left-0 top-[72px] flex w-44 flex-col" style={{ paddingLeft: 'max(12px, env(safe-area-inset-left))' }}>
+        <div className="pointer-events-auto overflow-hidden rounded-md">
+          <button className={row} onClick={() => game.mapCenterOnPlayer()}>➤ KONUMUM</button>
+          <button className={row} onClick={() => game.mapCenterOnMission()}>◎ GÖREV</button>
+          <button className={row} onClick={() => { game.mapAddPin(); bump((n) => n + 1); }}>● PİN EKLE</button>
+        </div>
+        <div className="pointer-events-auto mt-2 flex gap-2">
+          <button aria-label="Yakınlaştır" className="h-10 w-10 rounded-md bg-black/70 text-xl font-bold text-white active:scale-95" onClick={() => game.mapZoom(1.35, cv.current!)}>＋</button>
+          <button aria-label="Uzaklaştır" className="h-10 w-10 rounded-md bg-black/70 text-xl font-bold text-white active:scale-95" onClick={() => game.mapZoom(1 / 1.35, cv.current!)}>－</button>
+        </div>
+      </div>
+      <div className="pointer-events-none absolute right-0 top-0 flex w-60 max-w-[55vw] flex-col items-end p-3" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))', paddingRight: 'max(12px, env(safe-area-inset-right))' }}>
+        <button className="pointer-events-auto flex h-11 items-center gap-2 rounded-t-md border-b-2 border-[#ffa51f] bg-[#5a2313]/90 px-4 text-base font-bold text-white" onClick={() => setLegend((v) => !v)}>
+          İşaretçiler <span>{legend ? '▲' : '▼'}</span>
+        </button>
+        {legend && (
+          <div className="pointer-events-auto w-full overflow-y-auto" style={{ maxHeight: 'calc(100vh - 190px)', touchAction: 'pan-y' }}>
+            {groups.map((g) => (
+              <button key={g.k} className={'mb-0.5 flex w-full items-center justify-end gap-2 bg-black/70 px-3 py-1.5 text-[14px] font-bold text-white ' + (game.mapFilter[g.k] ? '' : 'opacity-40 line-through')} onClick={() => { game.mapToggleFilter(g.k); bump((n) => n + 1); }}>
+                <span className="truncate">{g.label}</span>
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-sm text-black" style={{ background: g.color }}>{g.icon}</span>
+              </button>
+            ))}
           </div>
         )}
-        <div className="flex flex-wrap justify-center gap-2">
-          <button className={btn} onClick={() => game.mapCenterOnPlayer()}>📍 Konumum</button>
-          <button className={btn} onClick={() => game.mapCenterOnMission()}>🎯 Görev</button>
-          <button className={btn} onClick={() => { game.mapAddPin(); bump((n) => n + 1); }}>📌 Pin</button>
-          {([['service', '🏥 Hizmet'], ['mission', '🏁 Aktivite'], ['fun', '🎮 Eğlence'], ['pins', '📌 Pinler']] as const).map(([k, l]) => (
-            <button key={k} className={btn + (game.mapFilter[k] ? '' : ' !bg-white/50 !text-slate-500 line-through')} onClick={() => { game.mapToggleFilter(k); bump((n) => n + 1); }}>{l}</button>
-          ))}
-          <button className={btn} onClick={() => game.mapZoom(1.35, cv.current!)}>＋</button>
-          <button className={btn} onClick={() => game.mapZoom(1 / 1.35, cv.current!)}>－</button>
-          {h.gps?.wp && <button className={btn + ' !bg-[#ea4335] !text-white'} onClick={() => game.clearWaypoint()}>Waypoint sil</button>}
+      </div>
+      <div className="pointer-events-none absolute bottom-0 left-0 right-0 flex items-end justify-between gap-2 p-3" style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))', paddingLeft: 'max(12px, env(safe-area-inset-left))', paddingRight: 'max(12px, env(safe-area-inset-right))' }}>
+        <div className="rounded-md bg-black/70 px-3 py-2 text-white">
+          {h.gps ? (
+            <><span className="text-xl font-bold text-[#ffa51f]">{h.gps.eta} dk</span> <span className="text-base text-white/80">· {dist} · {h.gps.wp ? 'Waypoint' : 'Görev hedefi'}</span></>
+          ) : (
+            <span className="text-sm text-white/70">Dokun: hedef koy · Sürükle: kaydır</span>
+          )}
         </div>
+        <button className="pointer-events-auto flex h-14 shrink-0 items-center gap-2 rounded-md bg-black/80 px-6 text-xl font-bold tracking-wide text-white active:scale-95" onClick={gpsButton}>
+          <span className="text-[#ffd23f]">●</span> {h.gps?.wp ? "GPS'İ SİL" : "GPS'İ AYARLA"}
+        </button>
       </div>
     </div>
   );
