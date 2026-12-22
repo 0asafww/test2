@@ -619,7 +619,7 @@ export class SoundEngine {
   // ---------------------------------------------------------------- sürekli sesler
   private lastGear = 0;
   private shiftT = 0;
-  setEngine(speed: number, throttle: number, on: boolean, vol = 1, kind: 'car' | 'moto' = 'car') {
+  setEngine(speed: number, throttle: number, on: boolean, vol = 1, kind: 'car' | 'moto' = 'car', rpmIn?: number) {
     if (!this.started) return;
     const t = this.ctx.currentTime;
     if (!on) { this.engGain.gain.setTargetAtTime(0, t, 0.1); this.motoGain.gain.setTargetAtTime(0, t, 0.1); return; }
@@ -629,7 +629,7 @@ export class SoundEngine {
     while (g < 5 && speed > gears[g + 1]) g++;
     if (g !== this.lastGear) { this.shiftT = kind === 'moto' ? 0.14 : 0.22; this.lastGear = g; }
     this.shiftT = Math.max(0, this.shiftT - 0.016);
-    const rpm = clamp01((speed - gears[g]) / (gears[g + 1] - gears[g]) * 0.8 + 0.2 + throttle * 0.05) * (this.shiftT > 0 ? 0.72 : 1);
+    const rpm = (rpmIn !== undefined ? clamp01(rpmIn) : clamp01((speed - gears[g]) / (gears[g + 1] - gears[g]) * 0.8 + 0.2 + throttle * 0.05)) * (this.shiftT > 0 ? 0.72 : 1);
     if (this.shiftT > 0) throttle *= 0.2;
     if (kind === 'moto') {
       // sentez: temel frekans devirle artar (46 → ~250 Hz), vites atışında düşer

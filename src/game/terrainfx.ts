@@ -91,6 +91,13 @@ const DETAIL = `
     + ((nc.b - 0.5) * 0.30 + (nd.a - 0.5) * 0.24) * nearK
     + (ne.g - 0.5) * 0.30 * nearK * green;
   diffuseColor.rgb *= lum;
+  vec3 tcG = texture2D(uGrass, q * 0.105).rgb;
+  vec3 tcD = texture2D(uDirt, q * 0.125).rgb;
+  vec3 tc = mix(tcD, tcG, green);
+  float tl = dot(tc, vec3(0.333));
+  float tMid = 1.0 - smoothstep(45.0, 260.0, dv);
+  diffuseColor.rgb *= mix(1.0, mix(0.62, 1.55, smoothstep(0.10, 0.48, tl)), tMid);
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * tc * 2.1, 0.42 * tMid);
   // Çim yaprağı damarları: ince, uzun, rüzgâr yönünde hafif çizgiler.
   float blade = smoothstep(0.58, 0.86, ne.b) * green * nearK;
   diffuseColor.rgb *= 1.0 + (blade - 0.3) * 0.32;
@@ -170,16 +177,20 @@ export function patchWall(mat: THREE.MeshStandardMaterial) {
   mat.customProgramCacheKey = () => 'wallfx2';
 }
 
-export function patchTerrain(mat: THREE.MeshStandardMaterial, noise: THREE.Texture) {
+export function patchTerrain(mat: THREE.MeshStandardMaterial, noise: THREE.Texture, grass?: THREE.Texture | null, dirt?: THREE.Texture | null) {
+  const fallback = new THREE.DataTexture(new Uint8Array([150, 150, 150, 255]), 1, 1, THREE.RGBAFormat);
+  fallback.needsUpdate = true;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNoise = { value: noise };
+    sh.uniforms.uGrass = { value: grass ?? fallback };
+    sh.uniforms.uDirt = { value: dirt ?? fallback };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;')
       .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvWN = normalize((modelMatrix * vec4(objectNormal, 0.0)).xyz);')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;\nuniform sampler2D uNoise;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;\nuniform sampler2D uNoise;\nuniform sampler2D uGrass;\nuniform sampler2D uDirt;')
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DETAIL);
   };
-  mat.customProgramCacheKey = () => 'terrainfx3';
+  mat.customProgramCacheKey = () => 'terrainfx4';
 }

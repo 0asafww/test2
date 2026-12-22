@@ -8,7 +8,7 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import cityUrl from '../assets/models/city.glb?url';
 import cityLodUrl from '../assets/models/city_lod.glb?url';
 import { TEX } from './gfxpresets';
-import { makeGun, makeCheapHuman, beamMat, beamGeo, addHeadlightFX, setQCarFactory, type HumanModel, type CarModel, type CarType, CAR_SPECS } from './models';
+import { makeGun, makeCheapHuman, makeCarLod, beamMat, beamGeo, addHeadlightFX, setQCarFactory, type HumanModel, type CarModel, type CarType, CAR_SPECS } from './models';
 
 // Quaternius (CC0) düşük çokgenli insan/araç paketleri: dosya adı -> URL (çok dosyalı çıktıda ayrı yüklenir)
 const Q_URLS = (import.meta as unknown as { glob: (p: string, o: object) => Record<string, string> }).glob('../assets/models/{m,w,c,k,f}_*.glb', { query: '?url', import: 'default', eager: true });
@@ -593,11 +593,15 @@ function makeQCar(type: CarType, color: number): CarModel | null {
   const spins: THREE.Object3D[] = [], steers: THREE.Object3D[] = [];
   const wheels: THREE.Object3D[] = [];
   root.traverse((n) => { if (/wheel/i.test(n.name) && n.parent === root) wheels.push(n); });
+  const detail = new THREE.Group();
+  group.add(detail);
   for (const w of wheels) {
-    const front = /front/i.test(w.name);
+    const wp = new THREE.Vector3();
+    w.getWorldPosition(wp);
+    const front = /front|[\-_\s]f(?:r|l|ront)?(?:[\-_\s]|$)/i.test(w.name) || (size.z > 0.01 && (wp.z - (bb.min.z + bb.max.z) / 2) * sc > 0);
     const spin = new THREE.Group(), steer = new THREE.Group();
     steer.position.copy(w.position); w.position.set(0, 0, 0);
-    root.remove(w); spin.add(w); steer.add(spin); root.add(steer);
+    root.remove(w); spin.add(w); steer.add(spin); detail.add(steer);
     spins.push(spin); if (front) steers.push(steer);
   }
   // Her gövde parçasını özgün geometrisiyle çiz; araç grubu zaten mesafede cull edilir.
@@ -608,11 +612,19 @@ function makeQCar(type: CarType, color: number): CarModel | null {
     }
     return bodyMat;
   };
+  const glassM = new THREE.MeshPhysicalMaterial({ color: 0x0e1822, metalness: 0.55, roughness: 0.06, clearcoat: 1, envMapIntensity: 1.5 });
+  const chromeM = new THREE.MeshStandardMaterial({ color: 0xb9bec7, metalness: 1, roughness: 0.2, envMapIntensity: 1.3 });
+  const rubberM = new THREE.MeshStandardMaterial({ color: 0x0b0b0c, roughness: 0.92, metalness: 0.02 });
+  const rimM = new THREE.MeshStandardMaterial({ color: 0xc6cad1, metalness: 0.95, roughness: 0.24, envMapIntensity: 1.3 });
   const swap = (mat: THREE.Material) => {
     if (mat.name === 'Paint') return paintFor(mat);
     if (mat.name === 'LampHead') return head;
     if (mat.name === 'LampTail') return tail;
-    const sm = mat as THREE.MeshStandardMaterial; if (sm.isMeshStandardMaterial) { sm.metalness = Math.min(sm.metalness, 0.35); }
+    if (/glass|window|windshield/i.test(mat.name)) return glassM;
+    if (/chrome/i.test(mat.name)) return chromeM;
+    if (/tire|tyre|rubber/i.test(mat.name)) return rubberM;
+    if (/rim|alloy|wheel/i.test(mat.name)) return rimM;
+    const sm = mat as THREE.MeshStandardMaterial; if (sm.isMeshStandardMaterial) { sm.metalness = Math.min(sm.metalness, 0.35); sm.roughness = Math.max(0.35, sm.roughness); }
     return mat;
   };
   // Özgün mesh hiyerarşisi korunur; hatalı GLB alt-sınırları araç gövdesini
@@ -625,10 +637,13 @@ function makeQCar(type: CarType, color: number): CarModel | null {
   });
   if (!bodyMat) bodyMat = new THREE.MeshPhysicalMaterial({ color });
   polishPaint(bodyMat);
+  for (const w of wheels) w.traverse((n) => { const m = n as THREE.Mesh; if (!m.isMesh) return; const mt = m.material as THREE.MeshStandardMaterial; if (!mt || !mt.isMeshStandardMaterial) return; if (/tire|tyre|rubber/i.test(mt.name)) m.material = rubberM; else if (/rim|alloy|wheel/i.test(mt.name)) m.material = rimM; });
   const H = size.y * sc, L = spec.len;
   const beams: THREE.Mesh[] = [];
   for (const sx of [-1, 1]) { const bm = new THREE.Mesh(beamGeo, beamMat); bm.position.set(sx * 0.6, H * 0.4, L / 2 - 0.1); bm.rotation.x = 0.07; bm.visible = false; body.add(bm); beams.push(bm); }
   addHeadlightFX(body, [-spec.wid / 2 + 0.38, spec.wid / 2 - 0.38], H * 0.4, L / 2 - 0.1, beams);
+  const lod = makeCarLod(type, color);
+  group.add(lod);
   let bar: CarModel['bar'];
   if (type === 'police' || type === 'ambulance' || type === 'firetruck') {
     const red = new THREE.MeshBasicMaterial({ color: 0x220000 }), blue = new THREE.MeshBasicMaterial({ color: 0x000022 });
@@ -637,7 +652,7 @@ function makeQCar(type: CarType, color: number): CarModel | null {
     r.position.set(-0.24, H + 0.02, -0.1); b.position.set(0.24, H + 0.02, -0.1); body.add(r, b);
     bar = { red, blue };
   }
-  return { group, body, spins, steers, head, tail, bar, bodyMat, beams, spec };
+  return { group, body, spins, steers, head, tail, bar, bodyMat, beams, spec, lod, detail };
 }
 setQCarFactory((type, color) => {
   return makeQCar(type, color);

@@ -108,6 +108,12 @@ export class Particles {
   private si = 0;
   private fi = 0;
   density = 1;
+  private marks: { life: number; w: number; l: number; x: number; y: number; z: number; yaw: number }[] = [];
+  private markMesh: THREE.InstancedMesh;
+  private markNext = 0;
+  private markDummy = new THREE.Object3D();
+  private markZero = new THREE.Matrix4().makeScale(0, 0, 0);
+  private readonly markN = 240;
   constructor(scene: THREE.Scene) {
     const tex = softTexture();
     const mk = (additive: boolean, n: number, arr: Particle[]) => {
@@ -121,6 +127,26 @@ export class Particles {
     };
     mk(false, 180, this.smoke);
     mk(true, 220, this.fire);
+    const markGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const markMat = new THREE.MeshBasicMaterial({ color: 0x070707, transparent: true, opacity: 0.52, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    this.markMesh = new THREE.InstancedMesh(markGeo, markMat, this.markN);
+    this.markMesh.frustumCulled = false;
+    this.markMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const z = new THREE.Object3D(); z.scale.set(0, 0, 0); z.updateMatrix();
+    for (let i = 0; i < this.markN; i++) { this.markMesh.setMatrixAt(i, z.matrix); this.marks.push({ life: 0, w: 0, l: 0, x: 0, y: 0, z: 0, yaw: 0 }); }
+    this.markMesh.instanceMatrix.needsUpdate = true;
+    scene.add(this.markMesh);
+  }
+  skidMark(x: number, y: number, z: number, yaw: number, w: number, l: number, alpha: number) {
+    const i = this.markNext;
+    this.markNext = (i + 1) % this.markN;
+    this.marks[i].life = 18 + alpha * 8; this.marks[i].w = w; this.marks[i].l = l; this.marks[i].x = x; this.marks[i].y = y; this.marks[i].z = z; this.marks[i].yaw = yaw;
+    this.markDummy.position.set(x, y, z);
+    this.markDummy.rotation.set(0, yaw, 0);
+    this.markDummy.scale.set(w, 1, l);
+    this.markDummy.updateMatrix();
+    this.markMesh.setMatrixAt(i, this.markDummy.matrix);
+    this.markMesh.instanceMatrix.needsUpdate = true;
   }
   private spawn(arr: Particle[], idx: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, color: number | THREE.Color, a0: number, grav: number, drag: number) {
     const p = arr[idx];
@@ -179,6 +205,21 @@ export class Particles {
     for (const p of first) p.s.visible = false;
   }
   update(dt: number) {
+    let touched = false;
+    for (let i = 0; i < this.markN; i++) {
+      const mk = this.marks[i];
+      if (mk.life <= 0) continue;
+      mk.life -= dt;
+      touched = true;
+      if (mk.life <= 0) { this.markMesh.setMatrixAt(i, this.markZero); continue; }
+      const k = Math.min(1, mk.life / 2.5);
+      this.markDummy.position.set(mk.x, mk.y, mk.z);
+      this.markDummy.rotation.set(0, mk.yaw, 0);
+      this.markDummy.scale.set(mk.w * k, 1, mk.l * k);
+      this.markDummy.updateMatrix();
+      this.markMesh.setMatrixAt(i, this.markDummy.matrix);
+    }
+    if (touched) this.markMesh.instanceMatrix.needsUpdate = true;
     for (const arr of [this.smoke, this.fire]) {
       for (const p of arr) {
         if (!p.active) continue;

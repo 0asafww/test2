@@ -80,17 +80,23 @@ export function applyGfx(g: Game) {
   // FXAA: yalnız SMAA kapalıyken ve kenar yumuşatma hiç yoksa anlamlıdır.
   if (g.fxaa) g.fxaa.enabled = !gf.smaa && gf.msaa === 0 && ppOn;
   // Gölge yumuşaklığı: Orta PCF, Yüksek PCFSoft.
-  g.renderer.shadowMap.type = gf.shadows >= 2 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+  const prevType = g.renderer.shadowMap.type;
+  g.renderer.shadowMap.type = THREE.PCFShadowMap;
   if (g.grade) g.grade.uniforms.lite.value = (gf.preset === 'low' || gf.preset === 'lowest') ? 1 : 0;
   const sun = g.world.sun;
-  const csmOn = !!g.csm && gf.shadows >= 2;
-  if (g.csm) for (const l of g.csm.lights) { l.castShadow = csmOn; l.visible = csmOn; }
-  sun.castShadow = !csmOn && gf.shadows > 0;
-  // Gölge düzeyi değişti: sahnedeki her materyal CSM'e bağlı olmalı (yalnız
-  // doğdukları anda hazırlanan materyaller eski düzeyde kalıyordu).
-  if (csmOn) g.applyCSM(g.scene);
+  if (g.csm) for (const l of g.csm.lights) { l.castShadow = false; l.visible = false; }
+  const prevCast = sun.castShadow;
+  sun.castShadow = gf.shadows > 0;
   const ms = gf.shadows >= 3 ? 4096 : gf.shadows === 2 ? 2048 : 1024;
-  if (sun.shadow.mapSize.x !== ms) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
+  const sizeChanged = sun.shadow.mapSize.x !== ms;
+  if (sizeChanged) { sun.shadow.mapSize.set(ms, ms); sun.shadow.map?.dispose(); (sun.shadow as unknown as { map: unknown }).map = null; }
+  if (prevCast !== sun.castShadow || sizeChanged || prevType !== g.renderer.shadowMap.type) {
+    g.scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      for (const mt of Array.isArray(m.material) ? m.material : [m.material]) if (mt) mt.needsUpdate = true;
+    });
+  }
   // Bina/yol görünürlüğü sisin içinde bitmeli: kesim (viewFar·lodK) sis bitiminden önce kalmalı.
   // TAVAN (640 m): yüksek preset'te dist 1100 iken bölge kesimi de 1100+ oluyordu — kamera
   // dönerken yarım şehir birden frustum'a girip kareyi kilitliyordu (dönüş takılması).

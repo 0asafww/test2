@@ -456,6 +456,30 @@ export function buildVegetation(ctx: VegCtx): VegResult {
   return { mesh, near, trees, palms, bushes, flowers: flowersN, grasses, trunks };
 }
 
+let leafTexCache: THREE.CanvasTexture | null = null;
+function leafTex() {
+  if (leafTexCache) return leafTexCache;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#9a9a9a'; g.fillRect(0, 0, 128, 128);
+  let s = 1337;
+  const rnd = () => { s = (s * 1664525 + 1013904223) | 0; return ((s >>> 8) & 0xffffff) / 0x1000000; };
+  for (let i = 0; i < 420; i++) {
+    const x = rnd() * 128, y = rnd() * 128, a = rnd() * Math.PI, r = 2 + rnd() * 5;
+    const v = Math.floor(70 + rnd() * 150);
+    g.fillStyle = `rgba(${v},${v},${v},0.62)`;
+    g.beginPath(); g.ellipse(x, y, r * 1.9, r * 0.72, a, 0, Math.PI * 2); g.fill();
+  }
+  for (let i = 0; i < 90; i++) {
+    const x = rnd() * 128, y = rnd() * 128, a = rnd() * Math.PI;
+    g.strokeStyle = 'rgba(215,215,215,0.4)'; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 6, y + Math.sin(a) * 4); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.needsUpdate = true;
+  leafTexCache = t;
+  return t;
+}
 let sharedMat: THREE.MeshStandardMaterial | null = null;
 /** Rüzgâr uniform'ları: onBeforeCompile sonrası doldurulur. */
 export const vegWindUniforms: { uTime?: { value: number }; uWind?: { value: number } } = {};
@@ -465,20 +489,31 @@ export function vegMaterial() {
     sharedMat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = { value: 0 };
       shader.uniforms.uWind = { value: 1 };
+      shader.uniforms.uLeaf = { value: leafTex() };
       vegWindUniforms.uTime = shader.uniforms.uTime;
       vegWindUniforms.uWind = shader.uniforms.uWind;
-      // Uniform bildirimleri: uTime/uWind gövdede kullanılıyor, eksikse shader derlenmez.
       shader.vertexShader = shader.vertexShader.replace(
         '#include <common>',
-        '#include <common>\nuniform float uTime;\nuniform float uWind;',
+        '#include <common>\nuniform float uTime;\nuniform float uWind;\nvarying vec3 vVegW;',
       ).replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         float _h = max(0.0, transformed.y);
-        float _sway = sin(uTime*1.7 + transformed.x*0.35 + transformed.z*0.27) * 0.06 * _h * uWind;
+        float _gust = sin(uTime*0.8 + transformed.x*0.07 + transformed.z*0.05) * 0.5 + 0.5;
+        float _sway = (sin(uTime*1.9 + transformed.x*0.42 + transformed.z*0.33) * 0.085 + _gust * 0.055) * _h * uWind;
         transformed.x += _sway;
-        transformed.z += _sway * 0.35;`
+        transformed.z += _sway * 0.35;
+        vVegW = (modelMatrix * vec4(transformed, 1.0)).xyz;`
         );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vVegW;\nuniform sampler2D uLeaf;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          {
+            float lv = texture2D(uLeaf, vVegW.xz * 0.34 + vVegW.y * 0.22).r;
+            float lv2 = texture2D(uLeaf, vVegW.xz * 1.15 + vVegW.y * 0.63 + 0.37).r;
+            float lmask = smoothstep(0.015, 0.11, diffuseColor.g - diffuseColor.r * 0.72);
+            diffuseColor.rgb *= mix(1.0, mix(0.72, 1.28, lv * 0.62 + lv2 * 0.38), lmask * 0.85);
+          }`);
     };
     extendVeg(sharedMat);
   }

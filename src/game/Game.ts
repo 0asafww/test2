@@ -282,7 +282,7 @@ export class Game {
   get frozen() { return this.phoneOpen || this.mapOpen || this.housingOpen || !!this.interior?.busy || !!this.romance?.busy || (this.dialog.active && this.dialog.blocking) || this.mode !== 'playing' || this.bustedT > 0 || this.downT > 0; }
 
   // kamera
-  camYaw = -Math.PI / 2; camPitch = -0.12; camKick = 0; shake = 0; camMode = 0; mouseIdle = 0; camRoll = 0;
+  camYaw = -Math.PI / 2; camPitch = -0.12; camKick = 0; shake = 0; camMode = 0; mouseIdle = 0; camRoll = 0; camDist?: number;
   /** Omuz kamerası hangi tarafta (1 = sağ, -1 = sol). C tuşu değiştirir. */
   camSide = 1;
   private camPos = new THREE.Vector3();
@@ -416,7 +416,7 @@ export class Game {
   /** Hayvan sevme/besleme animasyonu: t kalan süre, feed = mama verme. */
   petAct: { t: number; feed: boolean } | null = null;
 
-  constructor(canvas: HTMLCanvasElement, getMini: () => HTMLCanvasElement | null, onHud: (h: HudState) => void) {
+  constructor(canvas: HTMLCanvasElement, getMini: () => HTMLCanvasElement | null, onHud: (h: HudState) => void, pack?: import('./pbrtex').PbrPack) {
     this.canvas = canvas; this.getMini = getMini; this.onHud = onHud;
     const pr = isTouchDevice() ? 1 : Math.min(window.devicePixelRatio || 1, GFX_PRESETS.medium.dpr);
     const w = window.innerWidth, h = window.innerHeight;
@@ -462,7 +462,7 @@ export class Game {
       // geçiş hiç oluşturulmaz (bellek + sürücü); sonradan açılırsa eklenir.
     }
 
-    this.world = new World(this.scene, this.renderer, this.col);
+    this.world = new World(this.scene, this.renderer, this.col, pack);
     this.csm = new CSM({
       camera: this.camera, parent: this.scene, cascades: 3, shadowMapSize: 1024,
       lightDirection: new THREE.Vector3(0, -1, 0), lightNear: 1, lightFar: 2000, lightMargin: 200,
@@ -1237,13 +1237,8 @@ export class Game {
       if (m && m.uniforms?.uTime) m.uniforms.uTime.value = this.clockT;
     }
     this.world.update(dt, this.clockT, this.camera, this.worldTarget.set(this.pl.x, 0, this.pl.z));
-    if (this.csm) {
+    if (this.csm && this.csm.lights[0]?.visible) {
       this.csm.lightDirection.copy(this.world.sunDir).negate();
-      if (this.gfx.shadows >= 2) {
-        this.world.sun.intensity = 0;
-        const sunI = this.world.sunBase * (1 - 0.55 * this.world.wet);
-        for (const l of this.csm.lights) { l.color.copy(this.world.sun.color); l.intensity = sunI / this.csm.lights.length; }
-      }
       this.csm.update();
     }
     // post
@@ -3203,8 +3198,11 @@ export class Game {
       // Öngörü: pivot aracın birkaç santim ilerisinde; kamera gecikmesi azalır.
       pivot = _camPivot.set(car.x + car.vx * 0.05, car.y + (car.type === 'moto' ? 1.05 : 1.3), car.z + car.vz * 0.05);
       // motosiklette kamera daha yakın: motor hissi. Hızda yalnız çok az açılır (titreme yok).
-      dist = (car.type === 'moto' ? (this.camMode === 1 ? 3.7 : 4.6) : (this.camMode === 1 ? 4.8 : 5.8)) + Math.min(speed, 55) * 0.028;
-      fov = 61 + Math.min(speed, 60) * 0.3;
+      const baseDist = car.type === 'moto' ? (this.camMode === 1 ? 3.7 : 4.6) : (this.camMode === 1 ? 5.2 : 6.3);
+      const targetDist = baseDist + Math.min(speed, 60) * 0.042 + (car.type === 'bus' || car.type === 'firetruck' ? 2.2 : 0);
+      this.camDist = this.camDist === undefined ? targetDist : damp(this.camDist, targetDist, 3.5, dt);
+      dist = this.camDist;
+      fov = 60 + Math.min(speed, 60) * 0.42;
       if (this.camMode === 2) {
         pivot.set(car.x + Math.sin(car.yaw) * 0.4, car.y + 1.2, car.z + Math.cos(car.yaw) * 0.4); dist = 0.01; fov = 74 + Math.min(speed, 60) * 0.2;
         yaw = car.yaw + (this.camYaw - car.yaw) * 0.0; this.camYaw = damp(this.camYaw, car.yaw, 4, dt);
@@ -3258,8 +3256,7 @@ export class Game {
       if (this.camFarT > 2) { this.camPos.copy(desired); this.camFarT = 0; }
     } else this.camFarT = 0;
     // Araçta kamera gövdeye sıkı bağlı: yüksek lerp = gecikme ve sallanma yok.
-    if (car) this.camPos.lerp(desired, Math.min(1, 22 * dt)); else this.camPos.lerp(desired, Math.min(1, 24 * dt));
-    if (this.camMode === 2 && car) this.camPos.copy(desired);
+    if (car) this.camPos.lerp(desired, Math.min(1, 26 * dt)); else this.camPos.lerp(desired, Math.min(1, 24 * dt));
     cam.position.copy(this.camPos);
     // yürüyüş sallanması (head bob): hıza bağlı, çok küçük
     if (!car && !this.swimming && this.camMode !== 3) {
@@ -3340,7 +3337,7 @@ export class Game {
     a.setRadioLevel(!!c);
     if (c && !c.dead) {
       const vF = Math.abs(c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw));
-      a.setEngine(vF, Math.max(0, c.throttle), true, 1, c.type === 'moto' ? 'moto' : 'car');
+      a.setEngine(vF, Math.max(0, c.throttle), true, 1, c.type === 'moto' ? 'moto' : 'car', c.rpm !== undefined ? c.rpm / (CAR_SPECS[c.type].rpmMax * 0.92) : undefined);
       a.setSkid(c.skid);
     } else { a.setEngine(0, 0, false); a.setSkid(0); }
     // SOLUNUM: koşarken kondisyon azalınca nefes sesi (eskiyorken kaba, dinlenince sakin)
