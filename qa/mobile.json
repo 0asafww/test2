@@ -1,0 +1,139 @@
+{
+  "when": "2026-12-22T08:18:28.489Z",
+  "note": "Dokunmatik emülasyon (hasTouch, 390x844 ve 844x390). `overlaps` HUD bloklarının kesişimidir; `outside` ekran dışına taşanları listeler.",
+  "runs": [
+    {
+      "name": "portrait",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "hud": {
+        "screen": {
+          "w": 390,
+          "h": 844
+        },
+        "rects": {
+          "mission": {
+            "x": 14,
+            "y": 12,
+            "w": 159,
+            "h": 26
+          },
+          "toasts": {
+            "x": 14,
+            "y": 42,
+            "w": 242,
+            "h": 102
+          },
+          "objective": null,
+          "money": {
+            "x": 324,
+            "y": 35,
+            "w": 52,
+            "h": 30
+          },
+          "car": null,
+          "minimap": {
+            "x": 106,
+            "y": 158,
+            "w": 220,
+            "h": 181
+          },
+          "prompt": {
+            "x": 165,
+            "y": 523,
+            "w": 60,
+            "h": 35
+          },
+          "mini": null,
+          "subtitle": null
+        },
+        "overlaps": [],
+        "outside": [],
+        "touch": true,
+        "buttons": 16,
+        "visibleButtons": 13,
+        "phoneBadge": 1
+      },
+      "phone": {
+        "open": true,
+        "card": {
+          "w": 340,
+          "h": 690,
+          "x": 25,
+          "y": 154
+        },
+        "apps": 10,
+        "unread": 1
+      }
+    },
+    {
+      "name": "landscape",
+      "viewport": {
+        "width": 844,
+        "height": 390
+      },
+      "hud": {
+        "screen": {
+          "w": 844,
+          "h": 390
+        },
+        "rects": {
+          "mission": {
+            "x": 14,
+            "y": 12,
+            "w": 159,
+            "h": 26
+          },
+          "toasts": {
+            "x": 14,
+            "y": 42,
+            "w": 473,
+            "h": 63
+          },
+          "objective": null,
+          "money": {
+            "x": 778,
+            "y": 35,
+            "w": 52,
+            "h": 30
+          },
+          "car": null,
+          "minimap": {
+            "x": 612,
+            "y": 158,
+            "w": 220,
+            "h": 192
+          },
+          "prompt": {
+            "x": 392,
+            "y": 242,
+            "w": 60,
+            "h": 35
+          },
+          "mini": null,
+          "subtitle": null
+        },
+        "overlaps": [],
+        "outside": [],
+        "touch": true,
+        "buttons": 16,
+        "visibleButtons": 13,
+        "phoneBadge": 1
+      },
+      "phone": {
+        "open": true,
+        "card": {
+          "w": 340,
+          "h": 351,
+          "x": 472,
+          "y": 20
+        },
+        "apps": 10,
+        "unread": 1
+      }
+    }
+  ],
+  "errors": []
+}
