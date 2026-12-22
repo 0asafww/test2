@@ -218,16 +218,54 @@ export function buildMapCanvas(gm: Game) {
   g.imageSmoothingEnabled = true;
   g.drawImage(tex, X(-half - cell / 2), Z(-half - cell / 2), (n * cell) * s, (n * cell) * s);
   g.lineCap = 'round'; g.lineJoin = 'round';
+  const curve = (pts: [number, number][]) => {
+    g.moveTo(X(pts[0][0]), Z(pts[0][1]));
+    for (let i = 1; i < pts.length - 1; i++) g.quadraticCurveTo(X(pts[i][0]), Z(pts[i][1]), X((pts[i][0] + pts[i + 1][0]) / 2), Z((pts[i][1] + pts[i + 1][1]) / 2));
+    const last = pts[pts.length - 1];
+    g.lineTo(X(last[0]), Z(last[1]));
+  };
   const stroke = (col: string, w: number, filter: (cls: number, deck: number) => boolean) => {
     g.strokeStyle = col; g.lineWidth = w * s;
     for (const e of WM.roads.edges) {
       g.beginPath();
-      let open = false;
-      for (let i = 0; i < e.xs.length; i++) {
-        if (!filter(e.cls, e.deck[i])) { open = false; continue; }
-        if (!open) { g.moveTo(X(e.xs[i]), Z(e.zs[i])); open = true; } else g.lineTo(X(e.xs[i]), Z(e.zs[i]));
+      let run: [number, number][] = [];
+      for (let i = 0; i <= e.xs.length; i++) {
+        if (i < e.xs.length && filter(e.cls, e.deck[i])) { run.push([e.xs[i], e.zs[i]]); continue; }
+        if (run.length > 1) curve(run);
+        run = [];
       }
       g.stroke();
+    }
+  };
+  const corners = (col: string, grow: number, widths: Record<number, number>) => {
+    g.fillStyle = col;
+    for (const n of WM.roads.nodes) {
+      if (n.edges.length < 2) continue;
+      const arms = n.edges.map((id) => {
+        const e = WM.roads.edges[id], fromA = e.a === n.id, last = e.xs.length - 1;
+        let j = fromA ? 0 : last;
+        const dirj = fromA ? 1 : -1;
+        while (j + dirj >= 0 && j + dirj <= last && Math.hypot(e.xs[j] - n.x, e.zs[j] - n.z) < 14) j += dirj;
+        const a2 = Math.atan2(e.zs[j] - n.z, e.xs[j] - n.x);
+        return { a: a2, h: widths[e.cls] / 2 + grow };
+      }).sort((p, q) => p.a - q.a);
+      for (let k = 0; k < arms.length; k++) {
+        const p = arms[k], q = arms[(k + 1) % arms.length];
+        let gap = q.a - p.a;
+        if (gap <= 0) gap += Math.PI * 2;
+        if (gap < 0.5 || gap > Math.PI - 0.15) continue;
+        const ux = Math.cos(p.a), uz = Math.sin(p.a), vx = Math.cos(q.a), vz = Math.sin(q.a);
+        const sn = Math.sin(gap);
+        const alongP = (q.h + p.h * Math.cos(gap)) / sn, alongQ = (p.h + q.h * Math.cos(gap)) / sn;
+        const cx = n.x + ux * alongP - uz * p.h, cz = n.z + uz * alongP + ux * p.h;
+        const r = 9;
+        g.beginPath();
+        g.moveTo(X(n.x), Z(n.z));
+        g.lineTo(X(cx + ux * r), Z(cz + uz * r));
+        g.quadraticCurveTo(X(cx), Z(cz), X(n.x + vx * (alongQ + r) + vz * q.h), Z(n.z + vz * (alongQ + r) - vx * q.h));
+        g.closePath();
+        g.fill();
+      }
     }
   };
   g.fillStyle = '#2a2c34'; g.strokeStyle = '#363944'; g.lineWidth = 0.6 * s;
@@ -242,7 +280,9 @@ export function buildMapCanvas(gm: Game) {
   }
   const W: Record<number, number> = { [RC.Highway]: 14, [RC.Arterial]: 11, [RC.Street]: 8 };
   for (const cls of [RC.Street, RC.Arterial, RC.Highway]) stroke('#0b0c10', W[cls] + 4, (k) => k === cls);
+  corners('#0b0c10', 2, W);
   const ROAD_COL: Record<number, string> = { [RC.Highway]: '#b4b7c2', [RC.Arterial]: '#8e919c', [RC.Street]: '#6a6d78' };
+  corners(ROAD_COL[RC.Street], 0, W);
   for (const cls of [RC.Street, RC.Arterial, RC.Highway]) stroke(ROAD_COL[cls], W[cls], (k) => k === cls);
   stroke('#0b0c10', 8, (_k, d) => d === DECK.Bridge);
   stroke('#d5d8e2', 4.4, (_k, d) => d === DECK.Bridge);
@@ -261,9 +301,10 @@ export function updateGps(gm: Game, dtS: number) {
   const key = m[0].toFixed(0) + ',' + m[1].toFixed(0);
   if (gm.gpsT > 0 && key === gm.gpsKey) return;
   gm.gpsT = 1; gm.gpsKey = key;
-  const d = Math.hypot(m[0] - gm.targetPos.x, m[1] - gm.targetPos.z);
+  const from = gm.world.indoor && lastOut.set ? lastOut : gm.targetPos;
+  const d = Math.hypot(m[0] - from.x, m[1] - from.z);
   if (gm.waypoint && d < 12) { gm.waypoint = null; gm.toast('Waypoint\'e ulaştın'); gm.gpsRoute = null; gm.gpsSummary = null; return; }
-  gm.gpsRoute = d < 45 ? null : ROADS.route(gm.targetPos.x, gm.targetPos.z, m[0], m[1]);
+  gm.gpsRoute = d < 45 ? null : ROADS.route(from.x, from.z, m[0], m[1]);
   if (!gm.gpsRoute) { gm.gpsSummary = null; return; }
   let len = 0; for (let i = 1; i < gm.gpsRoute.length; i++) len += Math.hypot(gm.gpsRoute[i][0] - gm.gpsRoute[i - 1][0], gm.gpsRoute[i][1] - gm.gpsRoute[i - 1][1]);
   const v = gm.inCar ? 16 : 5.5; gm.gpsSummary = { dist: Math.round(len), eta: Math.max(1, Math.round(len / v / 60)), wp: !!gm.waypoint };

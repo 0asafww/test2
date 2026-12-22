@@ -39,7 +39,7 @@ export function MapView({ h, game }: { h: HudState; game: Game | null }) {
     }
     pinch.current = 0;
   };
-  const row = 'flex w-full items-center gap-2 border-b border-white/10 bg-black/70 px-3 py-2 text-left text-[15px] font-bold tracking-wide text-white active:scale-95';
+  const row = 'flex w-full items-center gap-2 rounded-full border border-white/10 bg-black/75 px-4 py-2 text-left text-[15px] font-bold tracking-wide text-white active:scale-95';
   const dist = h.gps ? (h.gps.dist >= 1000 ? (h.gps.dist / 1000).toFixed(1) + ' km' : h.gps.dist + ' m') : '';
   const present = new Set(game.spots.map((sp) => spotCat(game, sp.id)));
   if (game.pins.length) present.add('pins');
@@ -55,47 +55,47 @@ export function MapView({ h, game }: { h: HudState; game: Game | null }) {
         onWheel={(e) => game.mapZoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, cv.current!)} />
       <div className="pointer-events-none absolute left-1/2 top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/70" />
       <div className="pointer-events-none absolute left-0 top-0 flex items-center gap-2 p-3" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))', paddingLeft: 'max(12px, env(safe-area-inset-left))' }}>
-        <button aria-label="Kapat" className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-md bg-white text-xl text-black active:scale-95" onClick={() => game.toggleMap(false)}>◀</button>
-        <div className="flex h-11 items-center gap-4 rounded-md bg-black/70 px-4 text-white">
+        <button aria-label="Kapat" className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-full bg-white text-xl text-black active:scale-95" onClick={() => game.toggleMap(false)}>◀</button>
+        <div className="flex h-11 items-center gap-4 rounded-full bg-black/75 px-5 text-white">
           <span className="text-lg font-bold tracking-[0.2em]">HARİTA</span>
           <span className="num text-lg font-bold text-[#5ef2a5]">$ {h.money.toLocaleString('tr-TR')}</span>
         </div>
       </div>
       <div className="pointer-events-none absolute left-0 top-[72px] flex w-44 flex-col" style={{ paddingLeft: 'max(12px, env(safe-area-inset-left))' }}>
-        <div className="pointer-events-auto overflow-hidden rounded-md">
+        <div className="pointer-events-auto flex flex-col gap-1.5">
           <button className={row} onClick={() => game.mapCenterOnPlayer()}>➤ KONUMUM</button>
           <button className={row} onClick={() => game.mapCenterOnMission()}>◎ GÖREV</button>
           <button className={row} onClick={() => { game.mapAddPin(); bump((n) => n + 1); }}>● PİN EKLE</button>
         </div>
         <div className="pointer-events-auto mt-2 flex gap-2">
-          <button aria-label="Yakınlaştır" className="h-10 w-10 rounded-md bg-black/70 text-xl font-bold text-white active:scale-95" onClick={() => game.mapZoom(1.35, cv.current!)}>＋</button>
-          <button aria-label="Uzaklaştır" className="h-10 w-10 rounded-md bg-black/70 text-xl font-bold text-white active:scale-95" onClick={() => game.mapZoom(1 / 1.35, cv.current!)}>－</button>
+          <button aria-label="Yakınlaştır" className="h-10 w-10 rounded-full bg-black/75 text-xl font-bold text-white active:scale-95" onClick={() => game.mapZoom(1.35, cv.current!)}>＋</button>
+          <button aria-label="Uzaklaştır" className="h-10 w-10 rounded-full bg-black/75 text-xl font-bold text-white active:scale-95" onClick={() => game.mapZoom(1 / 1.35, cv.current!)}>－</button>
         </div>
       </div>
       <div className="pointer-events-none absolute right-0 top-0 flex w-60 max-w-[55vw] flex-col items-end p-3" style={{ paddingTop: 'max(12px, env(safe-area-inset-top))', paddingRight: 'max(12px, env(safe-area-inset-right))' }}>
-        <button className="pointer-events-auto flex h-11 items-center gap-2 rounded-t-md border-b-2 border-[#ffa51f] bg-[#5a2313]/90 px-4 text-base font-bold text-white" onClick={() => setLegend((v) => !v)}>
+        <button className="pointer-events-auto flex h-11 items-center gap-2 rounded-full border border-[#ffa51f] bg-[#5a2313]/90 px-5 text-base font-bold text-white" onClick={() => setLegend((v) => !v)}>
           İşaretçiler <span>{legend ? '▲' : '▼'}</span>
         </button>
         {legend && (
-          <div className="pointer-events-auto w-full overflow-y-auto" style={{ maxHeight: 'calc(100vh - 190px)', touchAction: 'pan-y' }}>
+          <div className="pointer-events-auto mt-2 w-full overflow-y-auto rounded-3xl bg-black/70 p-1.5" style={{ maxHeight: 'calc(100vh - 190px)', touchAction: 'pan-y' }}>
             {groups.map((g) => (
-              <button key={g.k} className={'mb-0.5 flex w-full items-center justify-end gap-2 bg-black/70 px-3 py-1.5 text-[14px] font-bold text-white ' + (game.mapFilter[g.k] ? '' : 'opacity-40 line-through')} onClick={() => { game.mapToggleFilter(g.k); bump((n) => n + 1); }}>
+              <button key={g.k} className={'mb-0.5 flex w-full items-center justify-end gap-2 rounded-full px-2 py-1 active:bg-white/10 text-[14px] font-bold text-white ' + (game.mapFilter[g.k] ? '' : 'opacity-40 line-through')} onClick={() => { game.mapToggleFilter(g.k); bump((n) => n + 1); }}>
                 <span className="truncate">{g.label}</span>
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-sm text-black" style={{ background: g.color }}>{g.icon}</span>
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm text-black" style={{ background: g.color }}>{g.icon}</span>
               </button>
             ))}
           </div>
         )}
       </div>
       <div className="pointer-events-none absolute bottom-0 left-0 right-0 flex items-end justify-between gap-2 p-3" style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))', paddingLeft: 'max(12px, env(safe-area-inset-left))', paddingRight: 'max(12px, env(safe-area-inset-right))' }}>
-        <div className="rounded-md bg-black/70 px-3 py-2 text-white">
+        <div className="rounded-full bg-black/75 px-5 py-2 text-white">
           {h.gps ? (
             <><span className="text-xl font-bold text-[#ffa51f]">{h.gps.eta} dk</span> <span className="text-base text-white/80">· {dist} · {h.gps.wp ? 'Waypoint' : 'Görev hedefi'}</span></>
           ) : (
             <span className="text-sm text-white/70">Dokun: hedef koy · Sürükle: kaydır</span>
           )}
         </div>
-        <button className="pointer-events-auto flex h-14 shrink-0 items-center gap-2 rounded-md bg-black/80 px-6 text-xl font-bold tracking-wide text-white active:scale-95" onClick={gpsButton}>
+        <button className="pointer-events-auto flex h-14 shrink-0 items-center gap-2 rounded-full border border-white/10 bg-black/80 px-7 text-xl font-bold tracking-wide text-white active:scale-95" onClick={gpsButton}>
           <span className="text-[#ffd23f]">●</span> {h.gps?.wp ? "GPS'İ SİL" : "GPS'İ AYARLA"}
         </button>
       </div>
